@@ -1,0 +1,236 @@
+"use strict";
+
+const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { readFile, stat } = require("node:fs/promises");
+const { homedir } = require("node:os");
+const { join } = require("node:path");
+const { createInterface } = require("node:readline");
+const { createQueueSubmissions, SubmissionConflict } = require("./queue-submissions.cjs");
+
+const desktopCodex = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
+const threadIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const queueChanged = "The queued message changed or has already started. Refresh the queue and try again.";
+
+class QueueConflict extends Error {}
+
+function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
+  let connection;
+  let nextId = 0;
+
+  function connect() {
+    // This process opens the same native queue as Desktop. It never resumes
+    // a thread, so Desktop retains ownership of all execution and dispatch.
+    const child = spawn(command, ["app-server", "--listen", "stdio://"], {
+      env,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    const pending = new Map();
+    let idleTimer;
+
+    let closed = false;
+    function close(error) {
+      if (closed) return;
+      closed = true;
+      if (connection?.child === child) connection = undefined;
+      clearTimeout(idleTimer);
+      for (const { reject, timer } of pending.values()) {
+        clearTimeout(timer);
+        reject(error);
+      }
+      pending.clear();
+      child.stdin.end();
+      child.kill();
+    }
+
+    child.once("error", close);
+    child.stdin.once("error", close);
+    child.once("exit", () => close(new Error("Codex queue connection closed.")));
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
+      }
+      const request = pending.get(message.id);
+      if (!request) return;
+      pending.delete(message.id);
+      clearTimeout(request.timer);
+      if (message.error) request.reject(Object.assign(new Error(message.error.message), { rpcError: true }));
+      else request.resolve(message.result);
+      if (!pending.size) idleTimer = setTimeout(() => close(new Error("Idle queue connection.")), 20_000);
+    });
+
+    function request(method, params) {
+      if (closed) return Promise.reject(new Error("Codex queue connection closed."));
+      clearTimeout(idleTimer);
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => close(new Error("Codex queue request timed out.")), 8_000);
+        pending.set(id, { resolve, reject, timer });
+        child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+      });
+    }
+
+    const ready = request("initialize", {
+      clientInfo: { name: "mobilecodex_queue", version: "1.0.0" },
+      capabilities: { experimentalApi: true },
+    }).then(() => {
+      child.stdin.write('{"method":"initialized"}\n');
+    });
+    return { child, ready, request, close };
+  }
+
+  return {
+    async request(method, params) {
+      const current = connection ??= connect();
+      await current.ready;
+      return current.request(method, params);
+    },
+    close() {
+      connection?.close(new Error("Codex queue connection closed."));
+    },
+  };
+}
+
+function getQueueMessage(item) {
+  const textInputs = item.input.filter((part) => part.type === "text");
+  return {
+    id: item.id,
+    ...(item.clientUserMessageId ? { clientUserMessageId: item.clientUserMessageId } : {}),
+    text: textInputs.map((part) => part.text).join("\n"),
+    revision: createHash("sha256").update(JSON.stringify(item.input)).digest("hex"),
+    editable: textInputs.length === 1 && !textInputs[0].text_elements?.length,
+    deletable: true,
+  };
+}
+
+function createDesktopQueue({
+  client = createQueueClient(),
+  statePath = join(process.env.CODEX_HOME || join(homedir(), ".codex"), ".codex-global-state.json"),
+  submissionsPath = join(process.env.YEP_DATA_DIR || join(homedir(), ".yep-anywhere"), "desktop-queue-submissions"),
+} = {}) {
+  const mutations = new Map();
+  let legacyCache;
+
+  async function nativeItems(threadId) {
+    const items = [];
+    let cursor;
+    do {
+      const page = await client.request("thread/queue/list", { threadId, cursor });
+      items.push(...page.data);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return items;
+  }
+
+  const submissions = createQueueSubmissions({ directory: submissionsPath, client, nativeItems });
+
+  async function legacyItems(threadId) {
+    // Old Desktop builds also persisted interrupted follow-ups separately.
+    // The legacy IPC edit replaces the entire list, so keep this view read-only.
+    const file = await stat(statePath).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!file) return [];
+    const version = `${file.ino}:${file.mtimeMs}:${file.size}`;
+    if (legacyCache?.version !== version) {
+      legacyCache = {
+        version,
+        queue: readFile(statePath, "utf8").then((raw) => JSON.parse(raw)["queued-follow-ups"]),
+      };
+    }
+    const cache = legacyCache;
+    const queue = await cache.queue.catch((error) => {
+      if (legacyCache === cache) legacyCache = undefined;
+      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    });
+    const items = queue?.[threadId];
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter((item) => typeof item?.id === "string" && typeof item.text === "string")
+      .map(({ id, text }) => ({ id, text, editable: false, deletable: false, legacy: true }));
+  }
+
+  return {
+    add: submissions.add,
+    async list(threadId) {
+      const [native, legacy] = await Promise.all([nativeItems(threadId), legacyItems(threadId)]);
+      const nativeIds = new Set(native.flatMap(({ id, clientUserMessageId }) => [id, clientUserMessageId]));
+      return [...native.map(getQueueMessage), ...legacy.filter(({ id }) => !nativeIds.has(id))];
+    },
+    async change(threadId, id, revision, text) {
+      const previous = mutations.get(threadId);
+      const mutation = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
+        const item = (await nativeItems(threadId)).find((entry) => entry.id === id);
+        if (!item || getQueueMessage(item).revision !== revision) throw new QueueConflict(queueChanged);
+        const params = { threadId, queuedSubmissionId: id };
+        if (text === undefined) {
+          const result = await client.request("thread/queue/delete", params);
+          if (!result.deleted) throw new QueueConflict(queueChanged);
+        } else {
+          if (!getQueueMessage(item).editable) throw new QueueConflict("Edit this message on the Mac to preserve its formatting.");
+          const input = item.input.map((part) => part.type === "text" ? { ...part, text } : part);
+          await client.request("thread/queue/update", { ...params, input });
+        }
+      });
+      mutations.set(threadId, mutation);
+      try {
+        await mutation;
+      } finally {
+        if (mutations.get(threadId) === mutation) mutations.delete(threadId);
+      }
+    },
+  };
+}
+
+function installDesktopQueueRoutes(app, { queue = createDesktopQueue() } = {}) {
+  const path = "/api/mobilecodex/desktop-queue/:threadId";
+  const authorize = async (c, next) => {
+    // Only the host owner's authenticated session can access the Mac queue.
+    if (c.get("yaPrincipal")?.kind !== "superuser") return c.json({ error: "Forbidden" }, 403);
+    if (!threadIdPattern.test(c.req.param("threadId"))) return c.json({ error: "Invalid conversation ID" }, 400);
+    await next();
+  };
+  const respond = async (c, action) => {
+    try {
+      return c.json(await action());
+    } catch (error) {
+      if (error instanceof SubmissionConflict) return c.json({ error: error.message }, 409);
+      if (error instanceof QueueConflict || /queued submission not found/i.test(error.message)) {
+        return c.json({ error: queueChanged }, 409);
+      }
+      if (/thread not found|thread .* is archived|ephemeral thread|user message queue is unavailable/i.test(error.message)) {
+        return c.json({ error: "This conversation has no available Mac queue." }, 404);
+      }
+      return c.json({ error: "The Mac queue could not be reached." }, 503);
+    }
+  };
+  app.get(path, authorize, (c) => respond(c, async () => ({
+    messages: await queue.list(c.req.param("threadId")),
+    canAdd: true,
+  })));
+  app.post(path, authorize, async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body.clientUserMessageId !== "string" || !threadIdPattern.test(body.clientUserMessageId)
+      || typeof body.text !== "string" || !body.text.trim() || body.text.length > 100_000) {
+      return c.json({ error: "Invalid queue submission." }, 400);
+    }
+    return respond(c, () => queue.add(c.req.param("threadId"), body.clientUserMessageId, [{ type: "text", text: body.text }]));
+  });
+  app.patch(path, authorize, async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body.id !== "string" || body.id.length > 128
+      || typeof body.revision !== "string" || !/^[0-9a-f]{64}$/.test(body.revision)
+      || (body.text !== null && (typeof body.text !== "string" || !body.text.trim() || body.text.length > 100_000))) {
+      return c.json({ error: "Invalid queue change." }, 400);
+    }
+    return respond(c, async () => {
+      await queue.change(c.req.param("threadId"), body.id, body.revision, body.text ?? undefined);
+      return { updated: true };
+    });
+  });
+}
+
+module.exports = { createQueueClient, createDesktopQueue, installDesktopQueueRoutes };

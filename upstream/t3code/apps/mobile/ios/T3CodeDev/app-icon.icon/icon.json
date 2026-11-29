@@ -1,0 +1,22 @@
+{
+  "fill": {
+    "solid": "srgb:0.980,0.200,0.008,1.000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "baton.png",
+          "name": "MobileLink"
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}
