@@ -1,13 +1,13 @@
 {
   "fill": {
-    "solid": "srgb:0.980,0.200,0.008,1.000"
+    "solid": "srgb:1.000,1.000,1.000,1.000"
   },
   "groups": [
     {
       "layers": [
         {
           "glass": false,
-          "image-name": "baton.png",
+          "image-name": "mobilelink.png",
           "name": "MobileLink"
         }
       ]

@@ -18,17 +18,10 @@ const runtimeVersionPolicy =
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
-// Compiled into the native project. Without a relay, Observe's native side could dispatch to
-// Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
-  : "https://observe.invalid";
-
 const appIcon = "./assets/mobilelink/icon.png";
 const foregroundIcon = "./assets/mobilelink/foreground.png";
 const monochromeIcon = "./assets/mobilelink/monochrome.png";
 const iconBackground = "#FFFFFF";
-const splashImage = "./assets/jiebang/foreground.png";
 const splashBackground = "#FA3302";
 
 if (
@@ -47,21 +40,18 @@ const VARIANT_CONFIG = {
     scheme: "t3code-dev",
     iosBundleIdentifier: "com.t3tools.t3code.dev",
     androidPackage: "io.github.daetzcoder.mobilelink.dev",
-    relyingParty: "clerk.t3.codes",
   },
   preview: {
     appName: "MobileLink Preview",
     scheme: "t3code-preview",
     iosBundleIdentifier: "com.t3tools.t3code.preview",
     androidPackage: "io.github.daetzcoder.mobilelink.preview",
-    relyingParty: "clerk.t3.codes",
   },
   production: {
     appName: "MobileLink",
     scheme: "t3code",
     iosBundleIdentifier: "com.t3tools.t3code",
     androidPackage: "io.github.daetzcoder.mobilelink",
-    relyingParty: "clerk.t3.codes",
   },
 } as const;
 
@@ -89,11 +79,6 @@ const dmSansFonts = {
   regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
   medium: "@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf",
   bold: "@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf",
-} as const;
-
-const mesloFonts = {
-  regular: "./assets/fonts/MesloLGS-NF-Regular.ttf",
-  bold: "./assets/fonts/MesloLGS-NF-Bold.ttf",
 } as const;
 
 const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
@@ -224,13 +209,9 @@ const config: ExpoConfig = {
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
-    // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
+    // Avoid Personal Team fallback: it cannot sign App Groups or push entitlements.
     appleTeamId: "ARK85ZXQ4Z",
-    associatedDomains: [
-      `applinks:${variant.relyingParty}`,
-      `webcredentials:${variant.relyingParty}`,
-      `applinks:${HOSTED_APP_HOST}`,
-    ],
+    associatedDomains: [`applinks:${HOSTED_APP_HOST}`],
     entitlements: {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
     },
@@ -299,8 +280,6 @@ const config: ExpoConfig = {
             dmSansFonts.regular,
             dmSansFonts.medium,
             dmSansFonts.bold,
-            mesloFonts.regular,
-            mesloFonts.bold,
           ],
         },
         android: {
@@ -322,14 +301,6 @@ const config: ExpoConfig = {
                 { path: dmSansFonts.bold, weight: 700 },
               ],
             },
-            {
-              // One family for both weights, as on iOS, so fontWeight picks the bold file.
-              fontFamily: "MesloLGS-NF-Regular",
-              fontDefinitions: [
-                { path: mesloFonts.regular, weight: 400 },
-                { path: mesloFonts.bold, weight: 700 },
-              ],
-            },
           ],
         },
       },
@@ -347,8 +318,6 @@ const config: ExpoConfig = {
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
-    // Gate Clerk here: withoutIosPersonalTeamCapabilities runs too early to strip its entitlement.
-    ["@clerk/expo", { theme: "./clerk-theme.json", appleSignIn: !isIosPersonalTeamBuild }],
     "expo-web-browser",
     [
       "expo-quick-actions",
@@ -382,19 +351,19 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        image: splashImage,
+        image: foregroundIcon,
         resizeMode: "contain",
         backgroundColor: splashBackground,
         imageWidth: 220,
         dark: {
-          image: splashImage,
+          image: foregroundIcon,
           backgroundColor: splashBackground,
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
-          image: splashImage,
+          image: foregroundIcon,
           imageWidth: 288,
-          dark: { image: splashImage },
+          dark: { image: foregroundIcon },
         },
       },
     ],
@@ -438,26 +407,8 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
-    relay: {
-      url: repoEnv.T3CODE_RELAY_URL ?? null,
-    },
-    clerk: {
-      publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
-      jwtTemplate: repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null,
-    },
-    // Clerk reads these exact names at prebuild. Omit unset values: manifest null becomes truthy {}.
-    EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
-    EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
-    observability: {
-      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? "https://api.axiom.co/v1/traces",
-      tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET ?? null,
-      tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
-    },
     eas: {
       projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
-      observe: { endpointUrl: observeEndpointUrl },
     },
   },
   owner: "pingdotgg",

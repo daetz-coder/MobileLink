@@ -1,30 +1,6 @@
 PODS:
   - boost (1.84.0):
     - ReactNativeDependencies
-  - ClerkExpo (0.4.8):
-    - ExpoModulesCore
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-Core-prebuilt
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - Yoga
   - DoubleConversion (1.1.6):
     - ReactNativeDependencies
   - EASClient (58.0.2):
@@ -152,31 +128,6 @@ PODS:
     - Yoga
   - ExpoApplication (58.1.2):
     - ExpoModulesCore
-  - ExpoAppMetrics (58.0.15):
-    - ExpoModulesCore
-    - EXUpdatesInterface
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-Core-prebuilt
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - Yoga
   - ExpoAsset (58.0.21):
     - ExpoModulesCore
   - ExpoAudio (58.0.12):
@@ -253,32 +204,6 @@ PODS:
     - ExpoModulesCore
   - ExpoNotifications (58.1.9):
     - ExpoModulesCore
-  - ExpoObserve (58.0.19):
-    - EASClient
-    - ExpoAppMetrics
-    - ExpoModulesCore
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-Core-prebuilt
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - Yoga
   - ExpoPasteInput (1.0.0):
     - ExpoModulesCore
   - ExpoQuickActions (6.0.2):
@@ -2708,8 +2633,6 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - T3TerminalNative (0.0.0):
-    - ExpoModulesCore
   - T3VoiceTranscription (1.0.0):
     - ExpoModulesCore
   - T3WebSocket (1.0.0):
@@ -2719,7 +2642,6 @@ PODS:
 
 DEPENDENCIES:
   - boost (from `build/rndeps-facades/boost`)
-  - "ClerkExpo (from `../../../node_modules/.pnpm/@clerk+expo-native-components@0.4.8_patch_hash=7a808b92da8460750b85818552e13be3fb73d111_33c6e7d865bbaa2d2b296edd9431096b/node_modules/@clerk/expo-native-components/ios`)"
   - DoubleConversion (from `build/rndeps-facades/DoubleConversion`)
   - "EASClient (from `../../../node_modules/.pnpm/expo-eas-client@58.0.2/node_modules/expo-eas-client/ios`)"
   - "EXConstants (from `../../../node_modules/.pnpm/expo-constants@58.0.16_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-col_5bfe97f7845cedd86bcbb11e920d498e/node_modules/expo-constants/ios`)"
@@ -2731,7 +2653,6 @@ DEPENDENCIES:
   - "expo-dev-menu (from `../../../node_modules/.pnpm/expo-dev-menu@58.0.13_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-colo_2f38d70da440c832246fe668ba2e97b1/node_modules/expo-dev-menu`)"
   - "expo-dev-menu-interface (from `../../../node_modules/.pnpm/expo-dev-menu-interface@58.0.2_expo@58.0.26/node_modules/expo-dev-menu-interface/ios`)"
   - "ExpoApplication (from `../../../node_modules/.pnpm/expo-application@58.1.2_expo@58.0.26/node_modules/expo-application/ios`)"
-  - "ExpoAppMetrics (from `../../../node_modules/.pnpm/expo-app-metrics@58.0.15_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-c_6fb183d5560b3e4f4b738ad104cc43c5/node_modules/expo-app-metrics/ios`)"
   - "ExpoAsset (from `../../../node_modules/.pnpm/expo-asset@58.0.21_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-color@8_a09c42388a747b5c249f034a1184e0fc/node_modules/expo-asset/ios`)"
   - "ExpoAudio (from `../../../node_modules/.pnpm/expo-audio@58.0.12_patch_hash=ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33_df1c5d16eed6bbfe14c31cd29714f761/node_modules/expo-audio/ios`)"
   - "ExpoBlur (from `../../../node_modules/.pnpm/expo-blur@58.0.6_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-color@8.1_1e25e48ca78eeb39680e49183428d77a/node_modules/expo-blur/ios`)"
@@ -2756,7 +2677,6 @@ DEPENDENCIES:
   - "ExpoModulesWorkletsAdapter (from `../../../node_modules/.pnpm/expo-modules-core@58.1.0_patch_hash=664c5922b030643a22ce05bb70f7b24565a100a9fdb3881f869_fe270baa4972cf2519383c8611fb0a27/node_modules/expo-modules-core`)"
   - "ExpoNetwork (from `../../../node_modules/.pnpm/expo-network@58.0.5_patch_hash=159c2d760d1cd5102e95df51c20600111e7a72096ef0daea8215d50c_940db912f4685475b5598851cfcc30b9/node_modules/expo-network/ios`)"
   - "ExpoNotifications (from `../../../node_modules/.pnpm/expo-notifications@58.1.9_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-_855225262e392508011deb12592e98af/node_modules/expo-notifications/ios`)"
-  - "ExpoObserve (from `../../../node_modules/.pnpm/expo-observe@58.0.19_aee24e912b6e3ac796609785852a8436/node_modules/expo-observe/ios`)"
   - "ExpoPasteInput (from `../../../node_modules/.pnpm/expo-paste-input@0.2.2_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-col_e7c4dc918a30fc531cb03dae7792ca55/node_modules/expo-paste-input/ios`)"
   - "ExpoQuickActions (from `../../../node_modules/.pnpm/expo-quick-actions@6.0.2_expo@58.0.26_supports-color@8.1.1_typescript@6.0.3/node_modules/expo-quick-actions/ios`)"
   - "ExpoSecureStore (from `../../../node_modules/.pnpm/expo-secure-store@58.0.3_expo@58.0.26/node_modules/expo-secure-store/ios`)"
@@ -2876,7 +2796,6 @@ DEPENDENCIES:
   - T3PreviewTunnel (from `../modules/t3-preview-tunnel/ios`)
   - T3ReviewDiffNative (from `../modules/t3-review-diff`)
   - T3SourceText (from `../modules/t3-source-text`)
-  - T3TerminalNative (from `../modules/t3-terminal`)
   - T3VoiceTranscription (from `../modules/t3-voice-transcription/ios`)
   - T3WebSocket (from `../modules/t3-web-socket/ios`)
   - Yoga (from `build/rncore-facades/Yoga`)
@@ -2890,8 +2809,6 @@ SPEC REPOS:
 EXTERNAL SOURCES:
   boost:
     :path: build/rndeps-facades/boost
-  ClerkExpo:
-    :path: "../../../node_modules/.pnpm/@clerk+expo-native-components@0.4.8_patch_hash=7a808b92da8460750b85818552e13be3fb73d111_33c6e7d865bbaa2d2b296edd9431096b/node_modules/@clerk/expo-native-components/ios"
   DoubleConversion:
     :path: build/rndeps-facades/DoubleConversion
   EASClient:
@@ -2914,8 +2831,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/expo-dev-menu-interface@58.0.2_expo@58.0.26/node_modules/expo-dev-menu-interface/ios"
   ExpoApplication:
     :path: "../../../node_modules/.pnpm/expo-application@58.1.2_expo@58.0.26/node_modules/expo-application/ios"
-  ExpoAppMetrics:
-    :path: "../../../node_modules/.pnpm/expo-app-metrics@58.0.15_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-c_6fb183d5560b3e4f4b738ad104cc43c5/node_modules/expo-app-metrics/ios"
   ExpoAsset:
     :path: "../../../node_modules/.pnpm/expo-asset@58.0.21_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-color@8_a09c42388a747b5c249f034a1184e0fc/node_modules/expo-asset/ios"
   ExpoAudio:
@@ -2964,8 +2879,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/expo-network@58.0.5_patch_hash=159c2d760d1cd5102e95df51c20600111e7a72096ef0daea8215d50c_940db912f4685475b5598851cfcc30b9/node_modules/expo-network/ios"
   ExpoNotifications:
     :path: "../../../node_modules/.pnpm/expo-notifications@58.1.9_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-_855225262e392508011deb12592e98af/node_modules/expo-notifications/ios"
-  ExpoObserve:
-    :path: "../../../node_modules/.pnpm/expo-observe@58.0.19_aee24e912b6e3ac796609785852a8436/node_modules/expo-observe/ios"
   ExpoPasteInput:
     :path: "../../../node_modules/.pnpm/expo-paste-input@0.2.2_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-col_e7c4dc918a30fc531cb03dae7792ca55/node_modules/expo-paste-input/ios"
   ExpoQuickActions:
@@ -3199,8 +3112,6 @@ EXTERNAL SOURCES:
     :path: "../modules/t3-review-diff"
   T3SourceText:
     :path: "../modules/t3-source-text"
-  T3TerminalNative:
-    :path: "../modules/t3-terminal"
   T3VoiceTranscription:
     :path: "../modules/t3-voice-transcription/ios"
   T3WebSocket:
@@ -3210,7 +3121,6 @@ EXTERNAL SOURCES:
 
 SPEC CHECKSUMS:
   boost: 8502bfdc46e2804408af2e163049ece181009af4
-  ClerkExpo: 9fa14b5ec2385967839b191dfc3d873b6c752315
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
   EASClient: 672e41a9aa3481e4f4efbea7fc001573d9a7fa85
   EXConstants: aeda76f4be923fc719522ae162dd0b8c6483f9cc
@@ -3222,7 +3132,6 @@ SPEC CHECKSUMS:
   expo-dev-menu: 00a1108ee5f998295013524ae8d132801433075e
   expo-dev-menu-interface: a0ae020737b9f6de39689628181ffd572881cca9
   ExpoApplication: c83355b2f69f996b5d26b64fef39228e7f1e1208
-  ExpoAppMetrics: 205e820c4ffc24427d477e287be70c0f5baa199d
   ExpoAsset: eda9e4844b55b78d4e71a0e2de767a038f3a0806
   ExpoAudio: 04b22b00783fe443c15121138f827b808fdf8c71
   ExpoBlur: 66054b2033e8520e11c59e528bef3f2c9d78baf7
@@ -3247,7 +3156,6 @@ SPEC CHECKSUMS:
   ExpoModulesWorkletsAdapter: c7c9b10f3c80230f18043440e4624010d705a242
   ExpoNetwork: d6af33a2d31d3d48652b28ac3d67ac85b1cb04f4
   ExpoNotifications: fa890b1d743fd72ca15c52ac9f9f23c76860e228
-  ExpoObserve: 41f83851040d1b248c9412165fd832f76ca9760e
   ExpoPasteInput: e8eba5274ad513ba3e02ceb71ad6524bf2e46ce1
   ExpoQuickActions: edf2c5bc044f83dc9e9ed4dc4de7fe4a5b1b0422
   ExpoSecureStore: 76bccb307911bd866852e6161dda9b1e8e281b99
@@ -3367,7 +3275,6 @@ SPEC CHECKSUMS:
   T3PreviewTunnel: 64444558a9d56ff7314c9f2226105f9112b9a9f7
   T3ReviewDiffNative: 1b9d27b1c2afe489c34d44774ebbeee1ff9ccc93
   T3SourceText: dee71491bf763faae7b0d968ff82ff0a5544eb5d
-  T3TerminalNative: 9b1ba06e71168517e98d42fc3847317106e8863c
   T3VoiceTranscription: 64b0ab4bea1bd481f5ae918f35d72f95449775fe
   T3WebSocket: 3aeeeb9b36a2550b8c94b69f30cb7f8443f98861
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e

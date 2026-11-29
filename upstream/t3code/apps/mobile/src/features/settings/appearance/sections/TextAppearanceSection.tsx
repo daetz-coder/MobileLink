@@ -2,7 +2,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 
 import { Menu } from "../../../../components/ui/Menu";
-import type { MobileFontId, MobileMonoFontId } from "../../../../lib/fontFamilies";
+import type { MobileFontId } from "../../../../lib/fontFamilies";
 import {
   BASE_FONT_SIZE_STEP,
   MAX_BASE_FONT_SIZE,
@@ -35,24 +35,8 @@ const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
   { id: "dm-sans", label: msg("DM Sans", { $context: "font choice: the DM Sans typeface name" }) },
 ];
 
-const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
-  {
-    id: "system",
-    label: msg("System", { $context: "font choice: the device's own system font" }),
-    detail: Platform.OS === "ios" ? "SF Mono" : undefined,
-  },
-  {
-    id: "meslo",
-    label: msg("MesloLGS NF", { $context: "font choice: the MesloLGS NF typeface name" }),
-    detail: msg("Includes Nerd Font symbols", {
-      $context: "font choice detail: the font has terminal prompt icons",
-    }),
-  },
-];
-
 function FontMenuRow<Id extends string>(props: {
   readonly disabled: boolean;
-  readonly icon: "textformat" | "chevron.left.forwardslash.chevron.right";
   readonly label: string;
   readonly choices: ReadonlyArray<FontChoice<Id>>;
   readonly selected: Id;
@@ -75,8 +59,8 @@ function FontMenuRow<Id extends string>(props: {
       }}
     >
       <SettingsRow
+        icon="textformat"
         disabled={props.disabled}
-        icon={props.icon}
         label={props.label}
         valuePosition="trailing"
         value={selected === undefined ? undefined : m(selected.label)}
@@ -93,8 +77,6 @@ export function TextAppearanceSection() {
     setBaseFontSize,
     fontId,
     setFontId,
-    monoFontId,
-    setMonoFontId,
     mathRenderingEnabled,
     setMathRenderingEnabled,
   } = useAppearancePreferences();
@@ -116,21 +98,10 @@ export function TextAppearanceSection() {
       />
       <FontMenuRow
         disabled={!isReady}
-        icon="textformat"
         label={gt("Font", { $context: "settings row for the app typeface" })}
         choices={FONT_CHOICES}
         selected={fontId}
         onSelect={setFontId}
-      />
-      <FontMenuRow
-        disabled={!isReady}
-        icon="chevron.left.forwardslash.chevron.right"
-        label={gt("Monospace font", {
-          $context: "settings row for the typeface of code, diffs, and the terminal",
-        })}
-        choices={MONO_FONT_CHOICES}
-        selected={monoFontId}
-        onSelect={setMonoFontId}
       />
       <SettingsSwitchRow
         disabled={!isReady}

@@ -10,7 +10,6 @@ import {
 const initialState: MobileThemeRuntimeState = {
   baseFontSize: 16,
   fontId: "dm-sans",
-  monoFontId: "system",
   themeAppearance: "light",
   themeMode: "system",
 };
@@ -37,15 +36,12 @@ describe("mobileThemeRuntime", () => {
     });
   });
 
-  it("swaps the mono family variable when the mono font changes", () => {
-    const operations = createMobileThemeRuntimeOperations(initialState, {
-      ...initialState,
-      monoFontId: "meslo",
-    });
+  it("uses the system monospace font", () => {
+    const operations = createMobileThemeRuntimeOperations(null, initialState);
 
     expect(operations[0]).toMatchObject({
       kind: "update-text-variables",
-      variables: { "--font-mono": "MesloLGS-NF-Regular" },
+      variables: { "--font-mono": "ui-monospace" },
     });
   });
 });

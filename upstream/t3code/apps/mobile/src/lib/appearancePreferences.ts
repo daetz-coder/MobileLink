@@ -1,11 +1,4 @@
 import { MOBILE_CODE_SURFACE, MOBILE_TYPOGRAPHY } from "./typography";
-import {
-  DEFAULT_TERMINAL_FONT_SIZE,
-  MAX_TERMINAL_FONT_SIZE,
-  MIN_TERMINAL_FONT_SIZE,
-  TERMINAL_FONT_SIZE_STEP,
-  normalizeTerminalFontSize,
-} from "../features/terminal/terminalPreferences";
 
 export const DEFAULT_BASE_FONT_SIZE = MOBILE_TYPOGRAPHY.body.fontSize;
 export const MIN_BASE_FONT_SIZE = 11;
@@ -19,17 +12,14 @@ export const CODE_FONT_SIZE_STEP = 1;
 
 export interface AppearancePreferences {
   readonly baseFontSize: number;
-  readonly terminalFontSize: number | null;
   readonly codeFontSize: number | null;
   readonly codeWordBreak: boolean;
 }
 
 export interface ResolvedAppearance {
   readonly baseFontSize: number;
-  readonly terminalFontSize: number;
   readonly codeFontSize: number;
   readonly codeWordBreak: boolean;
-  readonly isTerminalFontSizeCustom: boolean;
   readonly isCodeFontSizeCustom: boolean;
 }
 
@@ -82,11 +72,6 @@ function normalizeCodeWordBreak(value: boolean | null | undefined): boolean {
   return value === true;
 }
 
-function deriveTerminalFontSize(baseFontSize: number): number {
-  const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
-  return normalizeTerminalFontSize(Math.round(DEFAULT_TERMINAL_FONT_SIZE * scale * 2) / 2);
-}
-
 function deriveCodeFontSize(baseFontSize: number): number {
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
   return normalizeCodeFontSize(Math.round(DEFAULT_CODE_FONT_SIZE * scale));
@@ -95,7 +80,6 @@ function deriveCodeFontSize(baseFontSize: number): number {
 interface StoredAppearancePreferences {
   readonly baseFontSize?: number | null | undefined;
   readonly markdownFontSize?: number | null | undefined;
-  readonly terminalFontSize?: number | null | undefined;
   readonly codeFontSize?: number | null | undefined;
   readonly codeWordBreak?: boolean | null | undefined;
 }
@@ -105,10 +89,6 @@ export function resolveAppearancePreferences(
 ): AppearancePreferences {
   return {
     baseFontSize: normalizeBaseFontSize(stored?.baseFontSize ?? stored?.markdownFontSize),
-    terminalFontSize:
-      typeof stored?.terminalFontSize === "number" && Number.isFinite(stored.terminalFontSize)
-        ? normalizeTerminalFontSize(stored.terminalFontSize)
-        : null,
     codeFontSize:
       typeof stored?.codeFontSize === "number" && Number.isFinite(stored.codeFontSize)
         ? normalizeCodeFontSize(stored.codeFontSize)
@@ -120,11 +100,8 @@ export function resolveAppearancePreferences(
 export function resolveAppearance(preferences: AppearancePreferences): ResolvedAppearance {
   return {
     baseFontSize: preferences.baseFontSize,
-    terminalFontSize:
-      preferences.terminalFontSize ?? deriveTerminalFontSize(preferences.baseFontSize),
     codeFontSize: preferences.codeFontSize ?? deriveCodeFontSize(preferences.baseFontSize),
     codeWordBreak: preferences.codeWordBreak,
-    isTerminalFontSizeCustom: preferences.terminalFontSize !== null,
     isCodeFontSizeCustom: preferences.codeFontSize !== null,
   };
 }
@@ -231,11 +208,3 @@ export function resolveNativeMarkdownTypography(baseFontSize: number): NativeMar
     ],
   };
 }
-
-export function stepTerminalFontSize(current: number, direction: -1 | 1): number {
-  const next =
-    direction === -1 ? current - TERMINAL_FONT_SIZE_STEP : current + TERMINAL_FONT_SIZE_STEP;
-  return normalizeTerminalFontSize(next);
-}
-
-export { MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, TERMINAL_FONT_SIZE_STEP };

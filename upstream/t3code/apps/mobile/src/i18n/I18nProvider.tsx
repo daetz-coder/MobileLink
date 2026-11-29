@@ -1,4 +1,4 @@
-import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { resolveLocaleSelection, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { GTProvider, initializeGT, useLocale } from "gt-react-native";
@@ -19,16 +19,7 @@ export function useFormattingLocale(): string {
 // Required on demand: Metro runs every statically imported module at startup, and only one
 // locale's catalog is ever used.
 const CATALOGS: Readonly<Record<string, () => unknown>> = {
-  es: () => require("./translations/es.json"),
   zh: () => require("./translations/zh.json"),
-  "pt-BR": () => require("./translations/pt-BR.json"),
-  fr: () => require("./translations/fr.json"),
-  de: () => require("./translations/de.json"),
-  ja: () => require("./translations/ja.json"),
-  ko: () => require("./translations/ko.json"),
-  pl: () => require("./translations/pl.json"),
-  ru: () => require("./translations/ru.json"),
-  sv: () => require("./translations/sv.json"),
 };
 
 initializeGT({
@@ -57,9 +48,9 @@ function readSystemLocales(): ReadonlyArray<string> {
 
 export function useLanguagePreference(): string {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  return AsyncResult.isSuccess(preferences)
-    ? (preferences.value.language ?? DEFAULT_LOCALE)
-    : DEFAULT_LOCALE;
+  const saved = AsyncResult.isSuccess(preferences) ? preferences.value.language : undefined;
+  if (saved === undefined) return DEFAULT_LOCALE;
+  return SUPPORTED_LOCALES.includes(saved) ? saved : SYSTEM_LANGUAGE;
 }
 
 /** Translates the app into the saved language; "system" follows the device. Mounted once in App. */

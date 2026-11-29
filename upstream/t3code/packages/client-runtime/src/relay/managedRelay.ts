@@ -573,6 +573,9 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
   });
 }
 
+/** Provides the compatibility service without configuring a relay or making network calls. */
+export const layerDisabled = Layer.succeed(ManagedRelayClient, disabledManagedRelayClient(""));
+
 /** @public */
 export const make = Effect.fn("ManagedRelayClient.make")(function* (
   options: ManagedRelayClientLayerOptions,

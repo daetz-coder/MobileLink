@@ -25,7 +25,7 @@ jobs:
       - name: Install mobile workspace
         run: |
           npm install --global "$(node -p 'require("./package.json").packageManager')"
-          pnpm install --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/scripts...
+          pnpm install --frozen-lockfile
       - name: Build standalone ARM64 test APK
         working-directory: upstream/t3code/apps/mobile
         run: |

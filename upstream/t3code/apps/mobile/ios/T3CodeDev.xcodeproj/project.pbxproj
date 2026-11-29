@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		0190BA41CA3F49DDA545F6C7 /* MesloLGS-NF-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3A6138C96EE64ADAAF3D105C /* MesloLGS-NF-Bold.ttf */; };
 		0DF484F9887D4045A04C3BFE /* ShareProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B11C7BAAAC349FFABB21D3D /* ShareProtocol.swift */; };
 		1280B7B9281A4E7CA76FFBA9 /* DMSans_400Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9197DEF34C1546DF828A0978 /* DMSans_400Regular.ttf */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
@@ -20,7 +19,6 @@
 		42882FA1885417A2077ED8E6 /* libPods-ExpoWidgetsTarget.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 2AD678A34A36BFC24CDDE904 /* libPods-ExpoWidgetsTarget.a */; };
 		4A5F6A77E3F1ADF6E3D91D11 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F417B17B26860840F7E2AD70 /* ExpoModulesProvider.swift */; };
 		580B8EFE579E034929BB3D03 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E553C8EBCF8C8C8CD63D16A /* ExpoModulesProvider.swift */; };
-		5B523AE12AB84722A688910A /* MesloLGS-NF-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F2D2F1093CFA4CA1B60969A6 /* MesloLGS-NF-Regular.ttf */; };
 		B63E2510419A499B84D4D147 /* ShareIntoFileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61DF7A9C411F4A3292447EAF /* ShareIntoFileStore.swift */; };
 		B68630CD8399BA15D07173AD /* libPods-T3CodeDev.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 7796CE6322CDFDC549B46C11 /* libPods-T3CodeDev.a */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
@@ -82,7 +80,6 @@
 		350059CECE5C48758FB32A27 /* ExpoWidgetsTarget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = undefined; name = ExpoWidgetsTarget.appex; path = ExpoWidgetsTarget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		353AFE3F15174939ADF7E024 /* ExpoWidgetsTarget.entitlements */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = ExpoWidgetsTarget.entitlements; path = ExpoWidgetsTarget.entitlements; sourceTree = "<group>"; };
 		3A21EA0DAE6B402FA88BFB0E /* app-icon.icon */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "app-icon.icon"; path = "T3CodeDev/app-icon.icon"; sourceTree = "<group>"; };
-		3A6138C96EE64ADAAF3D105C /* MesloLGS-NF-Bold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "MesloLGS-NF-Bold.ttf"; path = "../assets/fonts/MesloLGS-NF-Bold.ttf"; sourceTree = "<group>"; };
 		4361E5CFF1BD4A55A8DFA617 /* ShareIntoViewController.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = ShareIntoViewController.swift; path = ShareIntoViewController.swift; sourceTree = "<group>"; };
 		4368A784D3104BB0BBCBCBFC /* DMSans_700Bold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = DMSans_700Bold.ttf; path = "../../../node_modules/.pnpm/@expo-google-fonts+dm-sans@0.4.2/node_modules/@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf"; sourceTree = "<group>"; };
 		5B318544870A49599D6EB148 /* AgentActivity.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = AgentActivity.swift; path = AgentActivity.swift; sourceTree = "<group>"; };
@@ -104,7 +101,6 @@
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = T3CodeDev/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748432D0307B40044C1D9 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = T3CodeDev/SceneDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* T3CodeDev-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "T3CodeDev-Bridging-Header.h"; path = "T3CodeDev/T3CodeDev-Bridging-Header.h"; sourceTree = "<group>"; };
-		F2D2F1093CFA4CA1B60969A6 /* MesloLGS-NF-Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "MesloLGS-NF-Regular.ttf"; path = "../assets/fonts/MesloLGS-NF-Regular.ttf"; sourceTree = "<group>"; };
 		F417B17B26860840F7E2AD70 /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-T3CodeDev/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
 		F70B4350D8D9410EBFB2BC42 /* expo-sharing-extension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = undefined; name = "expo-sharing-extension.appex"; path = "expo-sharing-extension.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 		F73CBFE5F04740F7B45EE396 /* Info.plist */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.xml; name = Info.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -261,8 +257,6 @@
 				9197DEF34C1546DF828A0978 /* DMSans_400Regular.ttf */,
 				0C7465B572B94947B52DA42F /* DMSans_500Medium.ttf */,
 				4368A784D3104BB0BBCBCBFC /* DMSans_700Bold.ttf */,
-				F2D2F1093CFA4CA1B60969A6 /* MesloLGS-NF-Regular.ttf */,
-				3A6138C96EE64ADAAF3D105C /* MesloLGS-NF-Bold.ttf */,
 			);
 			name = Resources;
 			path = "";
@@ -413,8 +407,6 @@
 				1280B7B9281A4E7CA76FFBA9 /* DMSans_400Regular.ttf in Resources */,
 				3A1EE5DAE3D14FFF9BB18FEB /* DMSans_500Medium.ttf in Resources */,
 				1FFD44B7F9204ECE84074BAE /* DMSans_700Bold.ttf in Resources */,
-				5B523AE12AB84722A688910A /* MesloLGS-NF-Regular.ttf in Resources */,
-				0190BA41CA3F49DDA545F6C7 /* MesloLGS-NF-Bold.ttf in Resources */,
 				FF321C51175860A549A69D7F /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -600,12 +592,10 @@
 				"${PODS_CONFIGURATION_BUILD_DIR}/EXConstants/EXConstants.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/EXConstants/ExpoConstants_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/EXUpdates/EXUpdates.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoAppMetrics/ExpoAppMetrics_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoApplication/ExpoApplication_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoDevice/ExpoDevice_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoFileSystem/ExpoFileSystem_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoNotifications/ExpoNotifications_privacy.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoObserve/ExpoObserve_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoWidgets/ExpoWidgets.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/GoogleUtilities/GoogleUtilities_Privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/RNSVG/RNSVGFilters.bundle",
@@ -624,12 +614,10 @@
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/EXConstants.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoConstants_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/EXUpdates.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoAppMetrics_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoApplication_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoDevice_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoFileSystem_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoNotifications_privacy.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoObserve_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoWidgets.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleUtilities_Privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/RNSVGFilters.bundle",

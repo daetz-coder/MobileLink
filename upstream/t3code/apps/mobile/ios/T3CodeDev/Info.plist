@@ -40,82 +40,6 @@
     </array>
     <key>CFBundleVersion</key>
     <string>1</string>
-    <key>ClerkExpoVersion</key>
-    <string>4.17.6</string>
-    <key>ClerkTheme</key>
-    <dict>
-      <key>colors</key>
-      <dict>
-        <key>primary</key>
-        <string>#1b4ed8</string>
-        <key>background</key>
-        <string>#fcfcfc</string>
-        <key>input</key>
-        <string>#ffffff</string>
-        <key>danger</key>
-        <string>#c10007</string>
-        <key>success</key>
-        <string>#059669</string>
-        <key>warning</key>
-        <string>#bb4d00</string>
-        <key>foreground</key>
-        <string>#27272a</string>
-        <key>mutedForeground</key>
-        <string>#71717b</string>
-        <key>primaryForeground</key>
-        <string>#ffffff</string>
-        <key>inputForeground</key>
-        <string>#27272a</string>
-        <key>neutral</key>
-        <string>#fafafa</string>
-        <key>border</key>
-        <string>#e4e4e7</string>
-        <key>ring</key>
-        <string>#1b4ed8</string>
-        <key>muted</key>
-        <string>#fafafa</string>
-        <key>shadow</key>
-        <string>#000000</string>
-      </dict>
-      <key>darkColors</key>
-      <dict>
-        <key>primary</key>
-        <string>#346bf1</string>
-        <key>background</key>
-        <string>#0a0a0a</string>
-        <key>input</key>
-        <string>#111111</string>
-        <key>danger</key>
-        <string>#ff6467</string>
-        <key>success</key>
-        <string>#34d399</string>
-        <key>warning</key>
-        <string>#ffb900</string>
-        <key>foreground</key>
-        <string>#f5f5f5</string>
-        <key>mutedForeground</key>
-        <string>#818181</string>
-        <key>primaryForeground</key>
-        <string>#ffffff</string>
-        <key>inputForeground</key>
-        <string>#f5f5f5</string>
-        <key>neutral</key>
-        <string>#111111</string>
-        <key>border</key>
-        <string>#191919</string>
-        <key>ring</key>
-        <string>#346bf1</string>
-        <key>muted</key>
-        <string>#111111</string>
-        <key>shadow</key>
-        <string>#000000</string>
-      </dict>
-      <key>design</key>
-      <dict>
-        <key>borderRadius</key>
-        <integer>18</integer>
-      </dict>
-    </dict>
     <key>ExpoSensors_disableMotionPermission</key>
     <true/>
     <key>ExpoShareIntoAppGroupId</key>
@@ -160,8 +84,6 @@
       <string>DMSans_400Regular.ttf</string>
       <string>DMSans_500Medium.ttf</string>
       <string>DMSans_700Bold.ttf</string>
-      <string>MesloLGS-NF-Regular.ttf</string>
-      <string>MesloLGS-NF-Bold.ttf</string>
     </array>
     <key>UIApplicationSceneManifest</key>
     <dict>

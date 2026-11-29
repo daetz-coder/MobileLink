@@ -9,28 +9,15 @@ const repositoryRoot = NodePath.resolve(appDirectory, "../..");
 const outputDirectory = NodePath.join(appDirectory, "assets/context-chip-icons");
 const generatedModulePath = NodePath.join(appDirectory, "src/lib/contextChipIcons.generated.ts");
 
-const requireFromWeb = NodeModule.createRequire(
-  NodePath.join(repositoryRoot, "apps/web/package.json"),
-);
 const requireFromScripts = NodeModule.createRequire(
   NodePath.join(repositoryRoot, "scripts/package.json"),
 );
 const sharp = requireFromScripts("sharp");
 const lucideIconsDirectory = NodePath.join(
-  NodePath.dirname(requireFromWeb.resolve("lucide-react/package.json")),
+  NodePath.dirname(requireFromScripts.resolve("lucide-react/package.json")),
   "dist/esm/icons",
 );
-const webChipSource = NodeFS.readFileSync(
-  NodePath.join(repositoryRoot, "apps/web/src/components/composerInlineChip.ts"),
-  "utf8",
-);
-const skillSvg = webChipSource.match(/SKILL_CHIP_ICON_SVG = `([\s\S]*?)`;/)?.[1];
-
-if (!skillSvg) {
-  throw new Error(
-    "Could not read SKILL_CHIP_ICON_SVG from apps/web/src/components/composerInlineChip.ts",
-  );
-}
+const skillSvg = NodeFS.readFileSync(new URL("./icon-sources/skill.svg", import.meta.url), "utf8");
 
 const lucideIcons = [
   "bot",

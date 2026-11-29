@@ -4,11 +4,13 @@
 
 ## T3 Code 原生手机 App
 
-手机 App 源码在 `upstream/t3code/apps/mobile`，固定上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、DSH、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，地址预填为现有阿里云中转，配对码从 Mac 的 `~/.mobilecodex/pairing-key` 取得。配对码仅输入 App，不写入源码或安装包。
+手机 App 源码在 `upstream/t3code/apps/mobile`，移动端源码裁自上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、DSH、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，地址预填为现有阿里云中转，配对码从 Mac 的 `~/.mobilecodex/pairing-key` 取得。配对码仅输入 App，不写入源码或安装包。
 
 Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列操作转换为 Codex 桌面接口。会话标识来自 Mac。展开已发送的用户消息，点铅笔，在编辑器里修改并发送更正。队列面板的编辑会更新原队列项，Mac 已经改动或开始执行的条目会拒绝过期编辑。历史消息分批读取。浏览器入口仍提供旧版网页。
 
-在 Mac 安装服务使用 `bash scripts/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm --filter @t3tools/mobile... install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
+原生 App 提供简体中文和英文。连接 Mac 时使用该 Mac 的配对码。
+
+在 Mac 安装服务使用 `bash scripts/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
 
 安装移动端依赖后，设置 `CHECK_HOST` 为已部署服务地址，运行 `node upstream/t3code/apps/mobile/scripts/check-mobilecodex-host.mjs` 可验证 T3 原版数据格式和分页。运行 `node scripts/native-roundtrip.mjs` 会创建临时目录和隔离的桌面会话，验证追加更正、编辑队列及版本冲突，并归档该测试会话。
 

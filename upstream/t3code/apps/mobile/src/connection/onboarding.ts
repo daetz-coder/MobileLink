@@ -4,6 +4,7 @@ import {
   createRuntimeCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { RemotePairingUrlInvalidError } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
 
 import { safePairingTarget } from "../features/connection/pairing";
@@ -26,7 +27,10 @@ export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
   }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) =>
-        Effect.try(() => safePairingTarget(input.pairingUrl)).pipe(
+        Effect.try({
+          try: () => safePairingTarget(input.pairingUrl),
+          catch: (cause) => new RemotePairingUrlInvalidError({ cause }),
+        }).pipe(
           Effect.flatMap(() => onboarding.registerPairing(input)),
         ),
       ),

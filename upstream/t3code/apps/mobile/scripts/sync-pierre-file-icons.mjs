@@ -7,18 +7,9 @@ import { getBuiltInSpriteSheet } from "@pierre/trees";
 
 const scriptDirectory = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const appDirectory = NodePath.resolve(scriptDirectory, "..");
-const repositoryRoot = NodePath.resolve(appDirectory, "../..");
 const outputDirectory = NodePath.join(appDirectory, "assets/file-icons");
 const generatedModulePath = NodePath.join(appDirectory, "src/lib/markdownFileIcons.generated.ts");
-const webIconSource = NodeFS.readFileSync(
-  NodePath.join(repositoryRoot, "apps/web/src/pierre-icons.ts"),
-  "utf8",
-);
-const customSprite = webIconSource.match(/const T3_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
-
-if (!customSprite) {
-  throw new Error("Could not read the T3 Pierre icon sprite from apps/web/src/pierre-icons.ts");
-}
+const customSprite = NodeFS.readFileSync(new URL("./icon-sources/file-icons.svg", import.meta.url), "utf8");
 
 const colors = {
   astro: "#a631be",
