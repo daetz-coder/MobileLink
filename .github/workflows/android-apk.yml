@@ -1,0 +1,49 @@
+name: MobileLink Android APK
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: upstream/t3code
+    env:
+      APP_VARIANT: production
+      T3CODE_MOBILE_UPDATES_ENABLED: '0'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: upstream/t3code/package.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install mobile workspace
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          pnpm install --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/scripts...
+      - name: Build standalone ARM64 test APK
+        working-directory: upstream/t3code/apps/mobile
+        run: |
+          pnpm exec expo prebuild --platform android --no-install
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a -x lintVitalAnalyzeRelease -x lintVitalRelease --max-workers=2
+      - name: Verify package, signature and embedded bundle
+        working-directory: upstream/t3code/apps/mobile/android/app/build/outputs/apk/release
+        run: |
+          tools_dir="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools_dir/apksigner" verify app-release.apk
+          "$tools_dir/aapt" dump badging app-release.apk > "$RUNNER_TEMP/mobilelink-badging"
+          grep -F "package: name='io.github.daetzcoder.mobilelink'" "$RUNNER_TEMP/mobilelink-badging"
+          unzip -Z1 app-release.apk > "$RUNNER_TEMP/mobilelink-contents"
+          grep -Fx 'assets/index.android.bundle' "$RUNNER_TEMP/mobilelink-contents"
+          mv app-release.apk MobileLink-arm64-test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MobileLink-Android-arm64-test
+          path: upstream/t3code/apps/mobile/android/app/build/outputs/apk/release/MobileLink-arm64-test.apk
+          if-no-files-found: error

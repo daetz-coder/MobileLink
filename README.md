@@ -58,3 +58,7 @@ Mac 服务支持 dsh-mobile 0.8.3 的 FRP 配置，从 `$DSH_HOME/mobile-access/
 ## 来源
 
 桌面队列和 stdio 桥来自本机旧项目。WebSocket 入口直接连接同一个私有 socket。手机端使用 T3 Code 的 WorkLog 组件、消息 Markdown 样式及适配过的时间线分隔显示，上游版本为 4c89cd59b3faef4d5a1038cbeb0329e4e142793e。授权文件见 web/vendor/T3-LICENSE 和 web/vendor/markdown-it-LICENSE。
+
+### Android 测试版
+
+MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。在本仓库的 GitHub Actions 中手动运行 **MobileLink Android APK**，成功后从该次运行的 Artifacts 下载并解压 `MobileLink-Android-arm64-test`。APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，仅用于内部安装验证。

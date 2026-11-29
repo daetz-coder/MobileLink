@@ -24,10 +24,12 @@ const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
   ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
   : "https://observe.invalid";
 
-const appIcon = "./assets/jiebang/icon.png";
-const foregroundIcon = "./assets/jiebang/foreground.png";
-const monochromeIcon = "./assets/jiebang/monochrome.png";
-const iconBackground = "#FA3302";
+const appIcon = "./assets/mobilelink/icon.png";
+const foregroundIcon = "./assets/mobilelink/foreground.png";
+const monochromeIcon = "./assets/mobilelink/monochrome.png";
+const iconBackground = "#FFFFFF";
+const splashImage = "./assets/jiebang/foreground.png";
+const splashBackground = "#FA3302";
 
 if (
   isIosPersonalTeamBuild &&
@@ -44,21 +46,21 @@ const VARIANT_CONFIG = {
     appName: "MobileLink",
     scheme: "t3code-dev",
     iosBundleIdentifier: "com.t3tools.t3code.dev",
-    androidPackage: "com.t3tools.t3code.dev",
+    androidPackage: "io.github.daetzcoder.mobilelink.dev",
     relyingParty: "clerk.t3.codes",
   },
   preview: {
     appName: "MobileLink Preview",
     scheme: "t3code-preview",
     iosBundleIdentifier: "com.t3tools.t3code.preview",
-    androidPackage: "com.t3tools.t3code.preview",
+    androidPackage: "io.github.daetzcoder.mobilelink.preview",
     relyingParty: "clerk.t3.codes",
   },
   production: {
     appName: "MobileLink",
     scheme: "t3code",
     iosBundleIdentifier: "com.t3tools.t3code",
-    androidPackage: "com.t3tools.t3code",
+    androidPackage: "io.github.daetzcoder.mobilelink",
     relyingParty: "clerk.t3.codes",
   },
 } as const;
@@ -283,14 +285,6 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
-    intentFilters: [
-      {
-        action: "VIEW",
-        autoVerify: true,
-        data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
-        category: ["BROWSABLE", "DEFAULT"],
-      },
-    ],
   },
   web: {
     favicon: appIcon,
@@ -349,7 +343,7 @@ const config: ExpoConfig = {
       "expo-notifications",
       {
         icon: monochromeIcon,
-        color: iconBackground,
+        color: splashBackground,
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
@@ -388,19 +382,19 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        image: foregroundIcon,
+        image: splashImage,
         resizeMode: "contain",
-        backgroundColor: iconBackground,
+        backgroundColor: splashBackground,
         imageWidth: 220,
         dark: {
-          image: foregroundIcon,
-          backgroundColor: iconBackground,
+          image: splashImage,
+          backgroundColor: splashBackground,
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
-          image: foregroundIcon,
+          image: splashImage,
           imageWidth: 288,
-          dark: { image: foregroundIcon },
+          dark: { image: splashImage },
         },
       },
     ],
