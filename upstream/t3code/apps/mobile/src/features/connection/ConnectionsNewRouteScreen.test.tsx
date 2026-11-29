@@ -108,7 +108,7 @@ it("does not show another feature's error as a pairing failure", () => {
   act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
 
   expect(container.textContent).not.toContain("Could not send the message.");
-  expect(container.textContent).toContain("私网 HTTPS");
+  expect(container.textContent).toContain("Private HTTPS");
 
   act(() => root.unmount());
   // Leaving the form must not wipe an error that belongs to another screen.
@@ -125,7 +125,7 @@ it("splits a pasted pairing link and preserves the code during address edits", (
   try {
     act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
     const privateTab = [...container.querySelectorAll("button")].find(
-      (b) => b.textContent === "私网 HTTPS",
+      (b) => b.textContent === "Private HTTPS",
     )!;
     act(() => privateTab.click());
     const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;

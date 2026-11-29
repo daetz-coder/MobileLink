@@ -606,6 +606,13 @@ function ThreadRouteContent(
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
               onReturnToThread={props.onReturnToThread}
+              onOpenQueue={
+                selectedThreadDetailRef?.environmentId.startsWith("mobilecodex-") &&
+                (selectedThread.modelSelection.instanceId === "codex" ||
+                  selectedThreadDetailRef.threadId.startsWith("dsh:"))
+                  ? () => navigation.navigate("ThreadQueue", selectedThreadDetailRef)
+                  : undefined
+              }
             />
           )
         }

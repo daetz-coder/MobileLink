@@ -4,7 +4,7 @@
 
 ## T3 Code 原生手机 App
 
-手机 App 源码在 `upstream/t3code/apps/mobile`，移动端源码裁自上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、DSH、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，地址预填为现有阿里云中转，配对码从 Mac 的 `~/.mobilecodex/pairing-key` 取得。配对码仅输入 App，不写入源码或安装包。
+手机 App 源码在 `upstream/t3code/apps/mobile`，移动端源码裁自上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，地址预填为现有阿里云中转，配对码从 Mac 的 `~/.mobilecodex/pairing-key` 取得。配对码仅输入 App，不写入源码或安装包。
 
 Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列操作转换为 Codex 桌面接口。会话标识来自 Mac。展开已发送的用户消息，点铅笔，在编辑器里修改并发送更正。队列面板的编辑会更新原队列项，Mac 已经改动或开始执行的条目会拒绝过期编辑。历史消息分批读取。浏览器入口仍提供旧版网页。
 
@@ -16,9 +16,20 @@ Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列�
 
 ## 在同一个 App 使用 DeepSeek Harness
 
-在手机底部点 **DSH**，也可从「设置 → 环境 → 对应 Mac」进入 **DeepSeek Harness**。App 会向这台已配对的 Mac 查询 FRP 地址，在 App 内打开 Harness。首次使用时，先在 Mac 的 Harness「移动访问 → 远程访问」生成**浏览器配对码**，然后在手机点「打开配对页面」并输入。返回按钮回到 Codex，再次进入时 Harness 网页使用自己的已配对设备记录。浏览器版的入口在会话列表顶部，通过新标签打开。
+从手机「设置 → 环境 → 对应 Mac」进入 **DeepSeek Harness**。App 会向这台已配对的 Mac 查询 FRP 地址，在 App 内打开 Harness。首次使用时，先在 Mac 的 Harness「移动访问 → 远程访问」生成**浏览器配对码**，然后在手机点「打开配对页面」并输入。返回按钮回到 MobileLink，再次进入时 Harness 网页使用自己的已配对设备记录。浏览器版的入口在会话列表顶部，通过新标签打开。
 
 Mac 服务支持 dsh-mobile 0.8.3 的 FRP 配置，从 `$DSH_HOME/mobile-access/remote`（默认 `~/.dsh/mobile-access/remote`）读取实际入口和端口。手机只接收 HTTPS 地址及证书类型。自签 FRP 需要手机系统信任该 Mac 的远程 CA。如果目前只有 DSH Android 客户端信任证书，可从 Mac 传送公开证书 `~/.dsh/mobile-access/remote/ingress/ca.pem`。iOS 可将该 PEM 用 `openssl x509 -in ~/.dsh/mobile-access/remote/ingress/ca.pem -outform der -out Harness-Remote.cer` 转成证书文件，安装后在「通用 → 关于本机 → 证书信任设置」启用完全信任。Android 可在系统安全设置中安装 CA 证书。使用系统已信任的公网 HTTPS 证书可直接配对。
+
+### 原生 DSH 对话
+
+先在这台 Mac 的 Harness 中启用「移动访问 → 局域网」。用 Harness 桌面当前的本机服务地址执行配对，然后重启 MobileCodex Mac 服务。原生 App 在「新建对话」中会出现 Codex 和 DeepSeek Harness 两个选项，DSH 会话会进入同一个项目列表和「最近」。
+
+```sh
+node scripts/harness-setup.mjs pair http://127.0.0.1:<Harness端口>
+node scripts/harness-setup.mjs status
+```
+
+用实际端口替换 `<Harness端口>`。可先使用 `check` 验证连接，命令退出时会撤销临时设备。Mac 服务和配对命令共用 `MOBILECODEX_STATE`（默认 `~/.mobilecodex`）。要解除配对，使用 `revoke` 和 Harness 当前的本机地址，再重启 MobileCodex 服务。原生文本对话通过 Mac 的 Harness 局域网网关连接，支持编辑和撤回待处理的文本消息。App 内的 DSH 页面仍可处理审批及附件。
 
 ## 手机连接同一台 Mac
 

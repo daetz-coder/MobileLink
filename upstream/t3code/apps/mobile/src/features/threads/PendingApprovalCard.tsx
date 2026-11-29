@@ -34,7 +34,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const m = useMessages();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt("Allow once") },
-    { decision: "acceptForSession", label: gt("Allow session") },
+    ...(props.approval.requestId.startsWith("dsh:")
+      ? []
+      : [{ decision: "acceptForSession" as const, label: gt("Allow session") }]),
     {
       decision: "decline",
       label: gt("Decline", { $context: "verb, rejects the approval request" }),

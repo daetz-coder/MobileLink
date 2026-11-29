@@ -193,6 +193,7 @@ async function waitFor(fn) {
     });
     assert.equal(c.status, 200);
     const listed = await queue.list(a);
+    assert.equal((await queue.counts([a, sibling])).get(a), 2);
     assert.deepEqual(
       listed.map((x) => x.text),
       ["B after original", "C after B"],

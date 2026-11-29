@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Haptics from "expo-haptics";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -24,7 +24,11 @@ import { workspaceHasColumns } from "../layout/workspace/workspace-selection-sto
 
 import { mobileCodexRelay as relayHost } from "./mobilecodex-routes";
 const localForward = "http://127.0.0.1:3773";
-const routeModes = { relay: "阿里云", private: "私网 HTTPS", ssh: "SSH 隧道" } as const;
+const routeModes = {
+  relay: msg("Alibaba Cloud"),
+  private: msg("Private HTTPS"),
+  ssh: msg("SSH tunnel"),
+} as const;
 type RouteMode = keyof typeof routeModes;
 
 type ConnectionsNewRouteParams = {
@@ -65,6 +69,7 @@ function PairingForm({
   readonly linked: { readonly label: string; readonly host: string | null } | null;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { onConnectPress } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -125,7 +130,9 @@ function PairingForm({
     try {
       safePairingTarget(pairingUrl);
     } catch {
-      setSubmitError("请输入受信任的 HTTPS 地址。SSH 转发请使用本机回环地址。");
+      setSubmitError(
+        gt("Enter a trusted HTTPS address. For SSH forwarding, use the loopback address."),
+      );
       return;
     }
     setOwnAttempt(true);
@@ -205,7 +212,7 @@ function PairingForm({
                 )}
               >
                 <Text className={mode === key ? "text-primary-foreground" : "text-foreground"}>
-                  {routeModes[key]}
+                  {messages(routeModes[key])}
                 </Text>
               </Pressable>
             ))}
@@ -249,10 +256,16 @@ function PairingForm({
             >
               {pairingConnectionError ??
                 (mode === "ssh"
-                  ? "先在手机 SSH 客户端验证 Mac 的主机指纹，将手机 127.0.0.1:3773 转发至 Mac 的 127.0.0.1:3773，再输入 Mac 配对码。"
+                  ? gt(
+                      "Verify the Mac host fingerprint in your phone’s SSH client, forward 127.0.0.1:3773 to the same address on the Mac, then enter the Mac pairing code.",
+                    )
                   : mode === "private"
-                    ? "输入 Mac 的私网 HTTPS 地址。Tailscale 连接需两台设备加入同一私网；同一 Wi-Fi 也可使用带受信证书的 HTTPS 代理。"
-                    : "通过阿里云 HTTPS 连接 Mac，服务器优先使用 frp 隧道。配对码保存在 Mac 的 ~/.mobilecodex/pairing-key。")}
+                    ? gt(
+                        "Enter the Mac’s private HTTPS address. With Tailscale, both devices must join the same tailnet. On the same Wi-Fi, an HTTPS proxy with a trusted certificate also works.",
+                      )
+                    : gt(
+                        "Connect to the Mac through Alibaba Cloud HTTPS. The server prefers the frp tunnel. Find the pairing code at ~/.mobilecodex/pairing-key on the Mac.",
+                      ))}
             </Text>
           </View>
         </View>

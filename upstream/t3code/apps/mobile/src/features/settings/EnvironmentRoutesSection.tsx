@@ -257,7 +257,8 @@ function RouteRow(props: {
   const messages = useMessages();
   const { route, lifted, offset } = props;
   const address = connectionRouteAddress(route);
-  const label = mobileCodexRouteLabel(address ?? "") ?? connectionRouteLabelText(route, messages);
+  const label =
+    mobileCodexRouteLabel(address ?? "", messages) ?? connectionRouteLabelText(route, messages);
   const refusedHint =
     props.refused && address !== null
       ? gt("The host refused this device's sign-in. Pair this address again with Add route.")

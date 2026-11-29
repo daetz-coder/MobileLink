@@ -22,7 +22,9 @@ const appIcon = "./assets/mobilelink/icon.png";
 const foregroundIcon = "./assets/mobilelink/foreground.png";
 const monochromeIcon = "./assets/mobilelink/monochrome.png";
 const iconBackground = "#FFFFFF";
-const splashBackground = "#FA3302";
+const notificationColor = "#FA3302";
+const splashBackground = "#FCFCFC";
+const splashBackgroundDark = "#0A0A0A";
 
 if (
   isIosPersonalTeamBuild &&
@@ -198,6 +200,15 @@ const config: ExpoConfig = {
   orientation: "portrait",
   icon: appIcon,
   userInterfaceStyle: "automatic",
+  locales: {
+    "zh-Hans": {
+      ios: {
+        NSLocalNetworkUsageDescription:
+          "MobileLink 通过局域网或私网连接你的 Mac，以同步会话和消息队列。",
+        NSCameraUsageDescription: "MobileLink 可使用相机拍摄会话附件。",
+      },
+    },
+  },
   updates: {
     enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
     url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
@@ -231,7 +242,7 @@ const config: ExpoConfig = {
               },
             },
       NSLocalNetworkUsageDescription:
-        "MobileLink 通过局域网或私网连接你的 Mac，以同步会话和消息队列。",
+        "MobileLink connects to your Mac over your local or private network to sync chats and the message queue.",
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
       NSPhotoLibraryAddUsageDescription: "Allow MobileLink to save images to your photo library.",
@@ -276,11 +287,7 @@ const config: ExpoConfig = {
       "expo-font",
       {
         ios: {
-          fonts: [
-            dmSansFonts.regular,
-            dmSansFonts.medium,
-            dmSansFonts.bold,
-          ],
+          fonts: [dmSansFonts.regular, dmSansFonts.medium, dmSansFonts.bold],
         },
         android: {
           fonts: [
@@ -314,7 +321,7 @@ const config: ExpoConfig = {
       "expo-notifications",
       {
         icon: monochromeIcon,
-        color: splashBackground,
+        color: notificationColor,
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
@@ -343,7 +350,7 @@ const config: ExpoConfig = {
       "expo-image-picker",
       {
         photosPermission: false,
-        cameraPermission: "MobileLink 可使用相机拍摄会话附件。",
+        cameraPermission: "Allow MobileLink to use the camera for chat attachments.",
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
         microphonePermission: "Allow MobileLink to use your microphone for voice input.",
       },
@@ -356,14 +363,14 @@ const config: ExpoConfig = {
         backgroundColor: splashBackground,
         imageWidth: 220,
         dark: {
-          image: foregroundIcon,
-          backgroundColor: splashBackground,
+          image: monochromeIcon,
+          backgroundColor: splashBackgroundDark,
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
           image: foregroundIcon,
           imageWidth: 288,
-          dark: { image: foregroundIcon },
+          dark: { image: monochromeIcon, backgroundColor: splashBackgroundDark },
         },
       },
     ],

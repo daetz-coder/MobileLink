@@ -64,11 +64,11 @@
       <string>_expo._tcp</string>
     </array>
     <key>NSCameraUsageDescription</key>
-    <string>MobileLink 可使用相机拍摄会话附件。</string>
+    <string>Allow MobileLink to use the camera for chat attachments.</string>
     <key>NSFaceIDUsageDescription</key>
     <string>Allow $(PRODUCT_NAME) to access your Face ID biometric data.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>MobileLink 通过局域网或私网连接你的 Mac，以同步会话和消息队列。</string>
+    <string>MobileLink connects to your Mac over your local or private network to sync chats and the message queue.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Allow MobileLink to use your microphone for voice input.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>

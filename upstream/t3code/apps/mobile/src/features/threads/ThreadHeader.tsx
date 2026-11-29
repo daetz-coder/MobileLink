@@ -8,6 +8,7 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly onReturnToThread?: () => void;
+  readonly onOpenQueue?: () => void;
   readonly draft?: boolean;
 }) {
   const gt = useGT();
@@ -19,6 +20,11 @@ export function ThreadHeader(props: {
       subtitle={props.subtitle}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
+      actions={
+        props.onOpenQueue
+          ? [{ accessibilityLabel: gt("Queue"), icon: "list.number", onPress: props.onOpenQueue }]
+          : undefined
+      }
       backInSplitView={
         props.onReturnToThread
           ? {

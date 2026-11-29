@@ -1,6 +1,22 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import { expect, it } from "vite-plus/test";
+import en from "./translations/en.json";
+import zh from "./translations/zh.json";
+
+it.each([
+  ["Recent", "最近"],
+  ["Alibaba Cloud", "阿里云"],
+  ["Private HTTPS", "私网 HTTPS"],
+  ["SSH tunnel", "SSH 隧道"],
+  ["New chat", "新建对话"],
+  ["Append correction", "追加更正"],
+])("uses the same catalog key for %s and %s", (english, chinese) => {
+  const keys = Object.entries(en)
+    .filter(([, source]) => source === english)
+    .map(([key]) => key);
+  expect(keys.map((key) => zh[key as keyof typeof zh])).toContain(chinese);
+});
 
 it("uses the new Android locale before native storage finishes writing it", () => {
   // Load the real GT store in a subprocess because mobile's Vite config replaces GT.

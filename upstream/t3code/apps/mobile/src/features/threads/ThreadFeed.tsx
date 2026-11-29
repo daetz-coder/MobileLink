@@ -2552,7 +2552,7 @@ function renderFeedEntry(
               presentation.text.trim() ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="追加更正"
+                  accessibilityLabel={m(msg("Append correction"))}
                   hitSlop={8}
                   className="size-7 items-center justify-center"
                   onPress={() => {
@@ -2560,7 +2560,10 @@ function renderFeedEntry(
                     const separator = getComposerDraftSnapshot(key).text ? "\n" : "";
                     appendComposerDraftText(
                       key,
-                      separator + "更正先前消息（" + message.id + "）\n" + presentation.text,
+                      separator +
+                        m(msg("Correction to earlier message ({id})", { id: message.id })) +
+                        "\n" +
+                        presentation.text,
                     );
                   }}
                 >

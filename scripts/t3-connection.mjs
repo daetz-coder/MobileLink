@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { WebSocketServer, WebSocket } from "ws";
 import { createPrivateEndpoints } from "./tailscale-endpoint.mjs";
 import { createShellSync } from "./shell-sync.mjs";
+import { isHarnessThread } from "./harness-conversations.mjs";
 import { mobileRequests } from "./t3-requests.mjs";
 import {
   desktopClient,
@@ -22,14 +23,14 @@ const auth = {
 };
 const tokenType = "urn:ietf:params:oauth:token-type:access_token";
 
-export function installNativeHost(app, { key, matches, nativeToken, queue }) {
+export function installNativeHost(app, { key, matches, nativeToken, queue, harness }) {
   const environment = {
     environmentId: "mobilecodex-" + createHash("sha256").update(key).digest("hex").slice(0, 16),
     label: "MobileCodex · Mac",
     platform: { os: process.platform, arch: process.arch },
     serverVersion: "0.1.0",
     orchestrationProtocolVersion: 2,
-    capabilities: { connectionProbe: true },
+    capabilities: { connectionProbe: true, ...(harness ? { harnessChats: true } : {}) },
   };
   app.use("/api/orchestration/*", compress());
   const privateEndpoints = createPrivateEndpoints(Number(process.env.PORT || 3773));
@@ -119,23 +120,32 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
       return snapshot;
     return { ...snapshot, projection: { ...p, turnItems: [] }, turnItemsOmitLocalVisible: true };
   }
-  const shell = async (client, archived) =>
-    shellSnapshot(client, archived, await defaultModel(client));
-  const detail = async (client, id, options) =>
-    detailSnapshot(client, queue, id, await defaultModel(client), options);
+  async function shell(client, archived) {
+    const snapshot = defaultModel(client).then((model) => shellSnapshot(client, archived, model, queue));
+    return harness ? harness.merge(snapshot, archived) : snapshot;
+  }
+  async function detail(client, id, options) {
+    if (isHarnessThread(id)) {
+      if (!harness) throw Error("Harness bridge is unavailable");
+      return harness.detail(id, options);
+    }
+    return detailSnapshot(client, queue, id, await defaultModel(client), options);
+  }
   // Retried submissions share the in-flight operation and the resulting desktop thread.
   const creations = new Map();
   app.post("/api/mobilecodex/threads", async (c) => {
-    const { projectId, text, requestId } = await c.req.json();
+    const { projectId, text, requestId, engine = "codex" } = await c.req.json();
     if (
       !/^[a-f0-9]{64}$/.test(projectId) ||
-      !/^[a-f0-9-]{36}$/.test(requestId) ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId) ||
+      (engine !== "codex" && engine !== "dsh") ||
       typeof text !== "string" ||
       !text.trim()
     )
       return c.json({ error: "Invalid thread request" }, 400);
+    if (engine === "dsh" && !harness) return c.json({ error: "Harness bridge is unavailable" }, 503);
     const signature = createHash("sha256")
-      .update(JSON.stringify([projectId, text]))
+      .update(JSON.stringify([projectId, engine, text]))
       .digest("hex");
     const previous = creations.get(requestId);
     if (previous && previous.signature !== signature)
@@ -146,6 +156,15 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
         try {
           const project = (await shell(client, false)).projects.find((p) => p.id === projectId);
           if (!project) throw Error("Project is unavailable");
+          if (engine === "dsh") {
+            const threadId = await harness.create(project.workspaceRoot, requestId);
+            try {
+              await harness.prompt(threadId, requestId, text);
+            } catch (error) {
+              return { threadId, warning: error.message };
+            }
+            return { threadId };
+          }
           const { thread } = await client.call("thread/start", { cwd: project.workspaceRoot });
           try {
             await client.call("turn/start", {
@@ -296,13 +315,14 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
         if (
           s.threadId === event.params?.threadId ||
           (!s.threadId &&
-            ["thread/started", "thread/archived", "thread/name/updated", "turn/completed"].includes(
+            ["thread/started", "thread/archived", "thread/name/updated", "turn/completed", "thread/queue/changed"].includes(
               event.method,
             ))
         )
           s.schedule();
     });
     function watch(id, threadId, read, completionMarker, cursor, compact) {
+      let follow;
       let first = true;
       let timer,
         busy = false,
@@ -316,7 +336,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
         }
         busy = true;
         try {
-          const data = await read();
+          const data = await read(follow?.live());
           if (!streams.has(id)) return;
           if (threadId) {
             const held = first ? detailVersions.get(cursor) : previous;
@@ -351,11 +371,22 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
       function schedule() {
         if (!timer) timer = setTimeout(refresh, 400);
       }
-      const poll = setInterval(schedule, threadId ? 5000 : 20000);
+      const poll = setInterval(() => {
+        follow?.connect();
+        schedule();
+      }, threadId ? 5000 : 20000);
+      if (harness && isHarnessThread(threadId)) {
+        follow = harness.follow(threadId, (shellChanged) => {
+          schedule();
+          if (shellChanged) for (const stream of streams.values()) if (!stream.threadId) stream.schedule();
+        });
+        follow.connect();
+      }
       streams.set(id, {
         threadId,
         schedule,
         stop: () => {
+          follow?.stop();
           clearInterval(poll);
           clearTimeout(timer);
         },
@@ -383,6 +414,9 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
           case "server.getConfig":
           case "server.refreshProviders": {
             if (tag === "server.refreshProviders" && payload.refreshModels) modelsPromise = null;
+            const [codexModels, harnessProvider] = await Promise.all([
+              models(client), harness?.providerInfo(tag === "server.refreshProviders" && payload.refreshModels === true),
+            ]);
             const provider = {
               instanceId: "codex",
               driver: "codex",
@@ -392,8 +426,9 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
               status: "ready",
               auth: { status: "unknown" },
               checkedAt: new Date().toISOString(),
-              models: await models(client),
+              models: codexModels,
             };
+            const providers = harnessProvider ? [provider, harnessProvider] : [provider];
             if (tag === "server.refreshProviders") {
               const workspaceSnapshots = payload.cwd
                 ? [
@@ -409,7 +444,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
                 providers:
                   payload.omitProviders && !payload.cwd
                     ? []
-                    : [{ ...provider, workspaceSnapshots }],
+                    : providers.map((item) => ({ ...item, workspaceSnapshots })),
               });
             }
             const config = {
@@ -420,7 +455,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
               keybindingsConfigPath: "~/.codex",
               keybindings: [],
               issues: [],
-              providers: [provider],
+              providers,
               availableEditors: [],
               observability: {
                 logsDirectoryPath: "~/.codex/log",
@@ -428,7 +463,10 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
                 otlpTracesEnabled: false,
                 otlpMetricsEnabled: false,
               },
-              settings: {},
+              settings: harness ? { providerInstances: {
+                codex: { driver: "codex", enabled: true },
+                dsh: { driver: "dsh", enabled: true, displayName: "DeepSeek Harness" },
+              } } : {},
               shellResumeCompletionMarker: true,
               threadResumeCompletionMarker: true,
               threadSnapshotPagination: true,
@@ -475,9 +513,10 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
             return watch(
               id,
               payload.threadId,
-              async () =>
+              async (live) =>
                 requests.project(
                   await detail(client, payload.threadId, {
+                    live,
                     bounded: payload.acceptBoundedSnapshot === true,
                     deferMedia: payload.acceptDeferredWork === true,
                   }),
@@ -490,8 +529,22 @@ export function installNativeHost(app, { key, matches, nativeToken, queue }) {
             return result(id, await shell(client, true));
           case "orchestration.getThreadProjection":
             return result(id, (await detail(client, payload.threadId)).projection);
+          case "orchestration.getTurnItem": {
+            let cursor = null;
+            do {
+              const page = await detail(client, payload.threadId, { bounded: true, cursor });
+              const item = page.projection.turnItems.find((row) => row.id === payload.itemId);
+              if (item) return result(id, { item });
+              if (page.historyCursor === cursor) break;
+              cursor = page.historyCursor;
+            } while (cursor);
+            return result(id, { item: null });
+          }
           case "orchestration.dispatchCommand":
-            if (payload.type === "runtime-request.respond") requests.respond(client, payload);
+            if (isHarnessThread(payload.threadId)) {
+              if (!harness) throw Error("Harness bridge is unavailable");
+              await harness.dispatch(payload);
+            } else if (payload.type === "runtime-request.respond") requests.respond(client, payload);
             else await dispatch(client, queue, payload);
             for (const s of streams.values()) s.schedule();
             return result(id, { sequence: nextSequence() });

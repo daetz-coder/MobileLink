@@ -13,7 +13,7 @@ let sequence = Date.now();
 export const nextSequence = () => ++sequence;
 
 // Each mobile connection owns a regular client of the already-running Mac daemon.
-export function desktopClient(onEvent = () => {}) {
+export function desktopClient(onEvent = () => {}, onClosed = () => {}) {
   const path = join(
     process.env.CODEX_HOME || join(homedir(), ".codex"),
     "app-server-control",
@@ -66,7 +66,7 @@ export function desktopClient(onEvent = () => {}) {
     if (!p) return;
     clearTimeout(p.timer);
     pending.delete(m.id);
-    if (m.error) p.reject(Error(m.error.message));
+    if (m.error) p.reject(Object.assign(Error(m.error.message), { rpcError: true }));
     else p.resolve(m.result);
   });
   socket.on("close", () => {
@@ -75,6 +75,7 @@ export function desktopClient(onEvent = () => {}) {
       p.reject(Error("Mac disconnected"));
     }
     pending.clear();
+    onClosed();
   });
   return {
     call: async (method, params) => {
@@ -88,13 +89,14 @@ export function desktopClient(onEvent = () => {}) {
 
 export function threadShell(t, archived = false, defaultModel = "default") {
   const active = t.status?.type === "active";
+  const providerInstanceId = t.providerInstanceId || "codex";
   return {
     ...source,
     id: t.id,
     projectId: projectId(t.cwd),
     title: t.name || t.preview?.trim() || t.id,
-    providerInstanceId: "codex",
-    modelSelection: { instanceId: "codex", model: t.model || defaultModel },
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: t.model || defaultModel },
     runtimeMode: "approval-required",
     interactionMode: "default",
     branch: t.gitInfo?.branch || null,
@@ -123,7 +125,7 @@ export function threadShell(t, archived = false, defaultModel = "default") {
 // Terminal turn times are immutable until the desktop reports new activity.
 const recentTurnTimes = new Map();
 
-export async function shellSnapshot(client, archived = false, defaultModel) {
+export async function shellSnapshot(client, archived = false, defaultModel, queue) {
   const threads = [],
     projects = new Map();
   let cursor;
@@ -154,8 +156,14 @@ export async function shellSnapshot(client, archived = false, defaultModel) {
   const timedRows = threads.filter(
     (row, index) => row.status === "running" || (!archived && index < 10),
   );
-  await Promise.all(
-    timedRows.map(async (row) => {
+  await Promise.all([
+    queue?.counts(threads.map(thread => thread.id)).then(counts => {
+      for (const thread of threads) {
+        const count = counts.get(thread.id);
+        if (count !== undefined) thread.queuedMessageCount = count;
+      }
+    }).catch(() => {}),
+    ...timedRows.map(async (row) => {
       const cached = recentTurnTimes.get(row.id);
       if (row.status === "idle" && cached?.updatedAt === row.updatedAt) {
         Object.assign(row, cached.timing);
@@ -186,7 +194,7 @@ export async function shellSnapshot(client, archived = false, defaultModel) {
         if (recentTurnTimes.size > 32) recentTurnTimes.delete(recentTurnTimes.keys().next().value);
       } else recentTurnTimes.delete(row.id);
     }),
-  );
+  ]);
   return {
     schemaVersion: 1,
     snapshotSequence: nextSequence(),
@@ -196,7 +204,7 @@ export async function shellSnapshot(client, archived = false, defaultModel) {
   };
 }
 
-function queueRunId(q) {
+export function queueRunId(q) {
   // Bind a queued edit to precisely the revision displayed on the handset.
   return "queue:" + q.id + ":" + (q.revision || "legacy");
 }
@@ -228,7 +236,7 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
       id,
       threadId: t.id,
       ordinal: p.runs.length + 1,
-      providerInstanceId: "codex",
+      providerInstanceId: thread.providerInstanceId,
       modelSelection: thread.modelSelection,
       providerThreadId: null,
       userMessageId,
@@ -267,7 +275,7 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
         nodeId: null,
         providerThreadId: null,
         providerTurnId: null,
-        nativeItemRef: null,
+        nativeItemRef: raw.nativeItemRef ?? null,
         parentItemId: null,
         ordinal,
         status:
@@ -287,7 +295,7 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
         const text = user
           ? raw.content.map((x) => (x.type === "text" ? x.text : JSON.stringify(x))).join("\n")
           : raw.text;
-        const streaming = !user && status === "running" && raw === turn.items.at(-1);
+        const streaming = raw.streaming ?? (!user && status === "running" && raw === turn.items.at(-1));
         const messageId = (user && raw.clientId) || raw.id;
         const msg = {
           ...source,
@@ -338,9 +346,11 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
             operation: change.kind?.type || "update",
           })),
           diffStr: raw.changes.map((change) => change.diff || "").join("\n"),
+          ...(typeof raw.oldStr === "string" ? { oldStr: raw.oldStr } : {}),
+          ...(typeof raw.newStr === "string" ? { newStr: raw.newStr } : {}),
         };
       } else {
-        let output = raw;
+        let output = raw.type === "harnessTool" ? raw.output : raw;
         if (deferMedia && raw.type === "imageGeneration" && typeof raw.result === "string") {
           // Keep the tool record and saved-file reference. Full transcripts retain the image bytes.
           const { result, ...metadata } = raw;

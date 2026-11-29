@@ -6,6 +6,7 @@ const { readFile, stat } = require("node:fs/promises");
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 const { createInterface } = require("node:readline");
+const { DatabaseSync } = require("node:sqlite");
 const { createQueueSubmissions, SubmissionConflict } = require("./queue-submissions.cjs");
 
 const desktopCodex = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
@@ -112,7 +113,7 @@ function createDesktopQueue({
   submissionsPath = join(process.env.YEP_DATA_DIR || join(homedir(), ".yep-anywhere"), "desktop-queue-submissions"),
 } = {}) {
   const mutations = new Map();
-  let legacyCache;
+  let legacyCache, settingsDatabase;
 
   async function nativeItems(threadId) {
     const items = [];
@@ -127,13 +128,27 @@ function createDesktopQueue({
 
   const submissions = createQueueSubmissions({ directory: submissionsPath, client, nativeItems });
 
-  async function legacyItems(threadId) {
-    // Old Desktop builds also persisted interrupted follow-ups separately.
-    // The legacy IPC edit replaces the entire list, so keep this view read-only.
+  async function legacyQueue() {
+    // Current Desktop persists paused legacy follow-ups in its settings database.
+    // Read the same key without modifying the desktop's cached state.
+    const sqlitePath = statePath.replace(/\.json$/, ".sqlite");
+    if (sqlitePath !== statePath) {
+      try {
+        if (settingsDatabase || await stat(sqlitePath).catch(() => null)) {
+          settingsDatabase ??= new DatabaseSync(sqlitePath, { readOnly: true });
+          const stored = settingsDatabase.prepare(
+            "SELECT value FROM settings WHERE scope = 'global' AND key = 'queued-follow-ups'",
+          ).get();
+          return stored ? JSON.parse(stored.value) : {};
+        }
+      } catch {
+        // A version without the SQLite settings table can still use the JSON state.
+      }
+    }
     const file = await stat(statePath).catch((error) => {
       if (error.code !== "ENOENT") throw error;
     });
-    if (!file) return [];
+    if (!file) return {};
     const version = `${file.ino}:${file.mtimeMs}:${file.size}`;
     if (legacyCache?.version !== version) {
       legacyCache = {
@@ -142,10 +157,13 @@ function createDesktopQueue({
       };
     }
     const cache = legacyCache;
-    const queue = await cache.queue.catch((error) => {
+    return (await cache.queue.catch((error) => {
       if (legacyCache === cache) legacyCache = undefined;
       if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-    });
+    })) ?? {};
+  }
+
+  function legacyItems(queue, threadId) {
     const items = queue?.[threadId];
     if (!Array.isArray(items)) return [];
     return items
@@ -153,12 +171,36 @@ function createDesktopQueue({
       .map(({ id, text }) => ({ id, text, editable: false, deletable: false, legacy: true }));
   }
 
+  async function list(threadId, legacyState) {
+    const [native, state] = await Promise.all([
+      nativeItems(threadId).catch(error => {
+        if (!/is archived/.test(error.message)) throw error;
+        return [];
+      }),
+      legacyState ?? legacyQueue(),
+    ]);
+    const nativeIds = new Set(native.flatMap(({ id, clientUserMessageId }) => [id, clientUserMessageId]));
+    return [...native.map(getQueueMessage), ...legacyItems(state, threadId).filter(({ id }) => !nativeIds.has(id))];
+  }
+
   return {
     add: submissions.add,
-    async list(threadId) {
-      const [native, legacy] = await Promise.all([nativeItems(threadId), legacyItems(threadId)]);
-      const nativeIds = new Set(native.flatMap(({ id, clientUserMessageId }) => [id, clientUserMessageId]));
-      return [...native.map(getQueueMessage), ...legacy.filter(({ id }) => !nativeIds.has(id))];
+    list: (threadId) => list(threadId),
+    async counts(threadIds) {
+      const legacy = await legacyQueue();
+      const counts = new Map();
+      // Limit concurrent requests on the desktop's shared connection.
+      for (let start = 0; start < threadIds.length; start += 12) {
+        await Promise.all(threadIds.slice(start, start + 12).map(async threadId => {
+          try {
+            const length = (await list(threadId, legacy)).length;
+            if (length) counts.set(threadId, length);
+          } catch (error) {
+            if (!/thread not found|ephemeral thread|queue is unavailable/i.test(error.message)) throw error;
+          }
+        }));
+      }
+      return counts;
     },
     async change(threadId, id, revision, text) {
       const previous = mutations.get(threadId);

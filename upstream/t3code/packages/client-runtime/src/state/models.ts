@@ -136,9 +136,11 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
 
 export function resolveThreadConnectionStatus(
   thread: Pick<EnvironmentThreadShell, "connectionPhase" | "runtime"> & {
+    readonly source?: Pick<EnvironmentThreadShell["source"], "providerUnavailable"> | undefined;
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   },
 ): "connecting" | "reconnecting" | "offline" | null {
+  if (thread.source?.providerUnavailable) return "offline";
   if (
     !threadRuntimeIsActive(thread.runtime) &&
     !(

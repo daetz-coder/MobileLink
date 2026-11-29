@@ -42,12 +42,10 @@ import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmpty
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
-import { HarnessTab } from "../harness/HarnessScreen";
 import { RecentChats } from "./RecentChats";
 
 export function HomeRouteScreen() {
   const tab = useWorkspaceTabs()?.state.selectedTab;
-  if (tab === "dsh") return <HarnessTab />;
   return tab === "recent" ? <RecentChats /> : <ProjectChats />;
 }
 

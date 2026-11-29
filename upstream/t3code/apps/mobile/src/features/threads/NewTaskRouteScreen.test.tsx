@@ -2,12 +2,13 @@ import { act, type PropsWithChildren } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { NewTaskRouteScreen } from "./NewTaskRouteScreen";
-const harness = vi.hoisted(() => ({ dispatch: vi.fn() }));
+const harness = vi.hoisted(() => ({ dispatch: vi.fn(), harnessAvailable: false }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => harness,
   StackActions: { replace: (name: string, params: unknown) => ({ name, params }) },
 }));
 vi.mock("../../state/entities", () => ({
+  useEnvironmentServerConfig: () => ({ environment: { capabilities: { harnessChats: harness.harnessAvailable } } }),
   useProjects: () => [{ id: "p", environmentId: "e", title: "Project", workspaceRoot: "/project" }],
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
@@ -35,7 +36,9 @@ vi.mock("../../components/ui/AppText", () => ({
     <textarea onInput={(event) => onChangeText(event.currentTarget.value)} />
   ),
 }));
-it("sends the first message in an existing project and opens the returned desktop thread", async () => {
+it.each(["codex", "dsh"])("creates a %s chat and opens the returned desktop thread", async (engine) => {
+  harness.harnessAvailable = engine === "dsh";
+  harness.dispatch.mockClear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const fetcher = vi
     .fn()
@@ -46,6 +49,13 @@ it("sends the first message in an existing project and opens the returned deskto
   try {
     await act(async () => root.render(<NewTaskRouteScreen />));
     await act(async () => el.querySelector("button")!.click());
+    if (engine === "dsh") {
+      await act(async () =>
+        Array.from(el.querySelectorAll("button"))
+          .find((b) => b.textContent === "DeepSeek Harness")!
+          .click(),
+      );
+    }
     const input = el.querySelector("textarea")!;
     await act(async () => {
       input.value = "hello";
@@ -53,13 +63,14 @@ it("sends the first message in an existing project and opens the returned deskto
     });
     await act(async () =>
       Array.from(el.querySelectorAll("button"))
-        .find((b) => b.textContent === "发送")!
+        .find((b) => b.textContent === "Send")!
         .click(),
     );
     expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toEqual({
       projectId: "p",
       requestId: "first-turn",
       text: "hello",
+      ...(engine === "dsh" ? { engine } : {}),
     });
     expect(harness.dispatch).toHaveBeenCalledWith({
       name: "Thread",

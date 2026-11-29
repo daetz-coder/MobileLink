@@ -461,7 +461,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onSettleThread={settleThread}
             snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
             snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
-            pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
+            pinningSupported={
+              pinningEnvironmentIds.has(thread.environmentId) ||
+              (thread.modelSelection.instanceId === "dsh" && thread.id.startsWith("dsh:"))
+            }
             autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
             reorderSupported={
               item.item.pinned

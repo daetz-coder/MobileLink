@@ -6,6 +6,7 @@ import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, StatusBar } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -213,6 +214,7 @@ function SplashScreenCoordinator() {
   const { isReady } = useAppearancePreferences();
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
+  const reduceMotion = useReducedMotion();
   const [waitEnded, setWaitEnded] = useState(false);
   const hidden = useRef(false);
 
@@ -221,6 +223,10 @@ function SplashScreenCoordinator() {
     const timer = setTimeout(() => setWaitEnded(true), SPLASH_WAIT_MS);
     return () => clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    SplashScreen.setOptions({ fade: !reduceMotion, duration: reduceMotion ? 0 : 180 });
+  }, [reduceMotion]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the native splash screen once preferences have loaded and the cached rows are laid out
   useEffect(() => {

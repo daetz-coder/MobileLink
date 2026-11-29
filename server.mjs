@@ -7,7 +7,10 @@ import { getCookie, setCookie } from 'hono/cookie'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { WebSocket, WebSocketServer } from 'ws'
+import { desktopClient } from './scripts/t3-desktop.mjs'
 import { installNativeHost } from './scripts/t3-connection.mjs'
+import { loadHarnessClient } from './scripts/harness-client.mjs'
+import { harnessConversations } from './scripts/harness-conversations.mjs'
 import { discoverHarness } from './scripts/harness.mjs'
 import queue from './scripts/desktop-queue.cjs'
 
@@ -55,9 +58,30 @@ app.get('/api/mobilecodex/harness', async c => {
     return c.json({error:'无法读取这台 Mac 的 Harness FRP 配置。'}, 503)
   }
 })
-const desktopQueue=queue.createDesktopQueue({submissionsPath:join(state,'queue-submissions')})
+let queueConnection
+const desktopQueue=queue.createDesktopQueue({
+  submissionsPath:join(state,'queue-submissions'),
+  client: {
+    request(method, params) {
+      if (!queueConnection) {
+        const connection = desktopClient(undefined, () => {
+          if (queueConnection === connection) queueConnection = undefined
+        })
+        queueConnection = connection
+      }
+      return queueConnection.call(method, params)
+    },
+  },
+})
 queue.installDesktopQueueRoutes(app,{queue:desktopQueue})
-const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue})
+let harness
+try {
+  const client = await loadHarnessClient(state)
+  if (client) harness = harnessConversations(client)
+} catch {
+  console.error('Unable to load the local Harness bridge credential')
+}
+const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,harness})
 app.use('*',serveStatic({root:'./dist'}))
 const server = serve({fetch:app.fetch,hostname:'127.0.0.1',port})
 const sockets = new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024},maxPayload:1024*1024})

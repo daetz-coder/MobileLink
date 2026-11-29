@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		892C40EE644842AD9C7A0048 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = E1B7A3CB2B294E79864F8C29 /* InfoPlist.strings */; };
 		0DF484F9887D4045A04C3BFE /* ShareProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B11C7BAAAC349FFABB21D3D /* ShareProtocol.swift */; };
 		1280B7B9281A4E7CA76FFBA9 /* DMSans_400Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9197DEF34C1546DF828A0978 /* DMSans_400Regular.ttf */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
@@ -68,6 +69,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		14C7FC51E1E44C22AB29A3EE /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		07290B68D003465CB6555403 /* expo-sharing-extension.entitlements */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "expo-sharing-extension.entitlements"; path = "expo-sharing-extension.entitlements"; sourceTree = "<group>"; };
 		0C7465B572B94947B52DA42F /* DMSans_500Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = DMSans_500Medium.ttf; path = "../../../node_modules/.pnpm/@expo-google-fonts+dm-sans@0.4.2/node_modules/@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf"; sourceTree = "<group>"; };
 		13B07F961A680F5B00A75B9A /* T3CodeDev.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = T3CodeDev.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -246,6 +248,7 @@
 			isa = PBXGroup;
 			children = (
 				BB2F792C24A3F905000567C9 /* Expo.plist */,
+				E1B7A3CB2B294E79864F8C29 /* InfoPlist.strings */,
 			);
 			name = Supporting;
 			path = T3CodeDev/Supporting;
@@ -382,6 +385,7 @@
 			knownRegions = (
 				en,
 				Base,
+				"zh-Hans",
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
 			productRefGroup = 83CBBA001A601CBA00E9B192 /* Products */;
@@ -401,6 +405,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB2F792D24A3F905000567C9 /* Expo.plist in Resources */,
+				892C40EE644842AD9C7A0048 /* InfoPlist.strings in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */,
 				1943BFE5541B43CDBDB2485E /* app-icon.icon in Resources */,
@@ -727,6 +732,17 @@
 			targetProxy = D9A9B5AAA85742A79DBD6503 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		E1B7A3CB2B294E79864F8C29 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				14C7FC51E1E44C22AB29A3EE /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		05BEC19ED6294813BAD6763E /* Release */ = {

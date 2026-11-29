@@ -11,7 +11,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  type ChatAttachment,
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -29,12 +35,14 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
+import { uuidv4 } from "../../lib/uuid";
+import { useSavedRemoteConnection } from "../../state/use-remote-environment-registry";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -152,6 +160,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     label: "resume queue",
     reportFailure: false,
   });
+  const macQueue = target.environmentId.startsWith("mobilecodex-");
+  const harnessQueue = macQueue && target.threadId.startsWith("dsh:");
+  const connection = useSavedRemoteConnection(macQueue ? target.environmentId : null);
+  const shell = useQuietThreadShell(harnessQueue ? target : null);
+  const appendHarnessMessage = useAtomCommand(threadEnvironment.startTurn, {
+    label: "queue Harness message",
+    reportFailure: false,
+  });
+  const [queueText, setQueueText] = useState("");
+  const [adding, setAdding] = useState(false);
+  const submission = useRef({ text: "", id: "" });
   const [resuming, setResuming] = useState(false);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -165,11 +184,63 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       hadQueuedRuns.current = true;
       return;
     }
-    if (hadQueuedRuns.current) navigation.goBack();
-  }, [navigation, queuedRuns.length]);
+    if (hadQueuedRuns.current && !macQueue) navigation.goBack();
+  }, [macQueue, navigation, queuedRuns.length]);
+
+  async function appendToQueue() {
+    const text = queueText.trim();
+    if (!text || !connection?.bearerToken || busyRef.current) return;
+    if (submission.current.text !== text) submission.current = { text, id: uuidv4() };
+    busyRef.current = true;
+    setAdding(true);
+    try {
+      if (harnessQueue) {
+        if (!shell) throw new Error("Harness conversation is unavailable");
+        const result = await appendHarnessMessage({
+          ...target,
+          input: {
+            threadId: target.threadId,
+            message: {
+              messageId: MessageId.make(submission.current.id),
+              role: "user",
+              text,
+              attachments: [],
+            },
+            runtimeMode: shell.runtimeMode,
+            interactionMode: shell.interactionMode,
+            dispatchMode: "queue",
+            creationSource: "mobile",
+          },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      } else {
+        const url = new URL(
+          "/api/mobilecodex/desktop-queue/" + encodeURIComponent(target.threadId),
+          connection.httpBaseUrl,
+        );
+        const response = await fetch(url.href, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + connection.bearerToken,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ text, clientUserMessageId: submission.current.id }),
+        });
+        if (!response.ok) throw new Error(String(response.status));
+      }
+      submission.current = { text: "", id: "" };
+      setQueueText("");
+    } catch {
+      Dialog.alert(gt("Could not queue task"), gt("Try again."));
+    } finally {
+      setAdding(false);
+      busyRef.current = false;
+    }
+  }
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (busyRef.current) return;
+    if (runId.startsWith("queue:") && runId.endsWith(":legacy")) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
     if (action === "edit") {
@@ -235,6 +306,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const content = (
     <ScrollView
       nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
       className="flex-1"
       // UIKit must inset content beneath the floating translucent iOS header.
       contentInsetAdjustmentBehavior="automatic"
@@ -279,9 +351,34 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
+      {macQueue && (
+        <View className="gap-2 py-3">
+          <AppTextInput
+            accessibilityLabel={gt("Add a message")}
+            placeholder={gt("Add a message")}
+            value={queueText}
+            onChangeText={setQueueText}
+            editable={!adding}
+            multiline
+            maxLength={100000}
+          />
+          <Button
+            label={gt("Queue")}
+            disabled={
+              adding ||
+              busyRunId !== null ||
+              !queueText.trim() ||
+              !connection?.bearerToken ||
+              (harnessQueue && !shell)
+            }
+            onPress={() => void appendToQueue()}
+          />
+        </View>
+      )}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const readOnly = run.id.startsWith("queue:") && run.id.endsWith(":legacy");
         const controls = resolveThreadQueueRowControls({
-          busy: busyRunId !== null,
+          busy: busyRunId !== null || readOnly,
           // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
           canPromoteToSteer:
             (workflow?.canPromoteToSteer ?? false) &&
@@ -363,7 +460,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             ? "text-sm text-foreground-muted"
                             : "text-sm text-foreground"
                         }
-                        numberOfLines={1}
+                        numberOfLines={readOnly ? undefined : 2}
                       >
                         {context?.guest === undefined ? null : (
                           <Text className="font-t3-medium text-adaptive-fuchsia-600-300">

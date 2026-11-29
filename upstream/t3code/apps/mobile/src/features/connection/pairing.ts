@@ -54,7 +54,7 @@ export function safePairingTarget(pairingUrl: string) {
     url.password ||
     !(url.protocol === "https:" || (local && url.protocol === "http:"))
   ) {
-    throw new Error("配对需要 HTTPS 或本机 SSH 转发。");
+    throw new Error("Pairing requires HTTPS or local SSH forwarding.");
   }
   return target;
 }

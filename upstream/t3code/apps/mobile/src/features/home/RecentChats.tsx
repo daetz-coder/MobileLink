@@ -1,4 +1,8 @@
-import { useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { ThreadEngineBadge, threadEngineLabel } from "../threads/ThreadEngineBadge";
+import { QueuedMessageIcon } from "../threads/queued-message-icon";
 import { threadStatusBadge } from "../threads/threadStatusBadge";
 import { resolveThreadListV2RowStatus } from "../threads/threadListV2";
 import { useMemo } from "react";
@@ -15,18 +19,10 @@ import { useAtomValueWhileVisible, useHomeRouteVisible } from "./home-route-visi
 
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 
-function elapsedLabel(ms: number) {
-  const seconds = Math.floor(Math.max(0, ms) / 1000);
-  const mins = Math.floor(seconds / 60);
-  return mins >= 60
-    ? `${Math.floor(mins / 60)}小时${mins % 60}分`
-    : mins > 0
-      ? `${mins}分${seconds % 60}秒`
-      : `${seconds}秒`;
-}
-
 export function RecentChats() {
   const messages = useMessages();
+  const gt = useGT();
+  const locale = useFormattingLocale();
   const visible = useHomeRouteVisible();
   const threads = useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible);
   const projects = useProjects();
@@ -56,29 +52,37 @@ export function RecentChats() {
       }}
     >
       {Platform.OS === "android" && (
-        <AppText className="px-4 py-3 text-xl font-t3-medium">最近</AppText>
+        <AppText className="px-4 py-3 text-xl font-t3-medium">{gt("Recent")}</AppText>
       )}
       {recent.length === 0 && (
-        <AppText className="p-4 text-foreground-muted">暂无最近活跃的对话</AppText>
+        <AppText className="p-4 text-foreground-muted">{gt("No recently active chats")}</AppText>
       )}
       {recent.map((t) => {
         const project = titles.get(scopedProjectKey(t.environmentId, t.projectId));
-        const badge = threadStatusBadge(resolveThreadListV2RowStatus(t), t);
-        const label = badge?.label ? messages(badge.label) : badge ? "运行中" : "会话";
-        const running = t.runtime?.status === "running";
+        const engineLabel = threadEngineLabel(t.modelSelection.instanceId);
+        const queuedCount = t.source?.queuedMessageCount ?? 0;
+        const status = resolveThreadListV2RowStatus(t);
+        const badge = threadStatusBadge(status, t);
+        const label = badge?.label ? messages(badge.label) : badge ? gt("Running") : gt("Chat");
+        const running = status === "working";
         const start = Date.parse(t.latestRun?.startedAt ?? "");
         const end = running ? now : Date.parse(t.latestRun?.completedAt ?? "");
         const timing =
           Number.isFinite(start) && Number.isFinite(end) && end >= start
-            ? (running ? "已运行 " : "上轮用时 ") + elapsedLabel(end - start)
-            : label === "会话"
-              ? "暂无用时"
-              : label;
+            ? running
+              ? gt("Running for {duration}", { duration: formatDuration(end - start, messages) })
+              : gt("Last turn took {duration}", { duration: formatDuration(end - start, messages) })
+            : null;
         return (
           <Pressable
             key={JSON.stringify([t.environmentId, t.id])}
             accessibilityRole="button"
-            accessibilityLabel={[t.title, project, label, timing].filter(Boolean).join("，")}
+            accessibilityLabel={[
+              t.title, engineLabel, project, label, timing,
+              queuedCount > 0 && gt("{count, plural, other {{count} queued}}", { count: queuedCount }),
+            ]
+              .filter(Boolean)
+              .join(", ")}
             onPress={() =>
               open({ name: "Thread", params: { environmentId: t.environmentId, threadId: t.id } })
             }
@@ -94,18 +98,24 @@ export function RecentChats() {
                 <AppText numberOfLines={1} className="flex-1 text-base">
                   {t.title}
                 </AppText>
-                <AppText className={`text-sm ${badge?.className ?? "text-foreground-muted"}`}>{timing}</AppText>
+                {engineLabel ? <ThreadEngineBadge label={engineLabel} /> : null}
+                {queuedCount > 0 ? <QueuedMessageIcon count={queuedCount} /> : null}
+                <AppText className={`text-sm ${badge?.className ?? "text-foreground-muted"}`}>
+                  {running ? (timing ?? label) : label}
+                </AppText>
               </View>
               <AppText numberOfLines={1} className="text-sm text-foreground-muted">
                 {[
                   project,
-                  "活跃于 " +
-                    new Date(t.updatedAt).toLocaleString(undefined, {
+                  running ? null : timing,
+                  gt("Active {time}", {
+                    time: new Date(t.updatedAt).toLocaleString(locale, {
                       month: "numeric",
                       day: "numeric",
                       hour: "2-digit",
                       minute: "2-digit",
                     }),
+                  }),
                 ]
                   .filter(Boolean)
                   .join(" · ")}

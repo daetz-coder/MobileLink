@@ -1,11 +1,10 @@
 import { msg } from "gt-react-native";
 
-export const NAVIGATION_TAB_ORDER: readonly NavigationTab[] = ["threads", "dsh", "recent"] as const;
+export const NAVIGATION_TAB_ORDER: readonly NavigationTab[] = ["threads", "recent"] as const;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
 type UnlistedTab = "workflows";
 export type NavigationTab =
   | "threads"
-  | "dsh"
   | "recent"
   | "pullRequests"
   | "issues"
@@ -35,8 +34,7 @@ export function navigationCustomizationAvailable(
 }
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
-  dsh: msg("DSH"),
-  recent: msg("最近"),
+  recent: msg("Recent"),
   threads: msg("Threads", { $context: "navigation tab, list of chat threads" }),
   pullRequests: msg("Pulls", { $context: "navigation tab, pull requests" }),
   issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),

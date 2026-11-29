@@ -63,6 +63,7 @@ import { useBranches } from "../../state/queries";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
+import { ThreadEngineBadge, threadEngineLabel } from "./ThreadEngineBadge";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { threadCanArchive } from "../home/threadArchive";
 import {
@@ -772,14 +773,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   )?.iconUrl;
 
   const providerInstance = props.providerInstance;
-  const providerNameLabel = providerInstance
-    ? providerInstanceNameLabel({
-        provider: providerInstance.driverKind,
-        iconUrl: providerIconUrl,
-        displayName: providerInstance.displayName,
-        showBadge: providerInstance.showBadge,
-      })
-    : null;
+  const engineLabel = threadEngineLabel(thread.modelSelection.instanceId);
+  const providerNameLabel =
+    engineLabel ??
+    (providerInstance
+      ? providerInstanceNameLabel({
+          provider: providerInstance.driverKind,
+          iconUrl: providerIconUrl,
+          displayName: providerInstance.displayName,
+          showBadge: providerInstance.showBadge,
+        })
+      : null);
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
@@ -1296,7 +1300,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {thread.title}
         </Text>
         <View className="flex-row items-center gap-1.5" style={{ minHeight: titleLineHeight }}>
-          {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+          {engineLabel ? <ThreadEngineBadge label={engineLabel} /> : null}
+          {props.hasQueuedMessages ? (
+            <QueuedMessageIcon selected={selected} count={thread.source?.queuedMessageCount} />
+          ) : null}
           {pinnedRow ? (
             <SymbolView
               name="pin"
@@ -1533,7 +1540,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             >
               {thread.title}
             </Text>
-            {providerNameLabel ? (
+            {providerNameLabel && !engineLabel ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -1556,7 +1563,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               />
             ) : null}
           </View>
-          {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+          {engineLabel ? <ThreadEngineBadge label={engineLabel} /> : null}
+          {props.hasQueuedMessages ? (
+            <QueuedMessageIcon selected={selected} count={thread.source?.queuedMessageCount} />
+          ) : null}
           <Text
             className={cn(
               "font-mono text-sm tabular-nums",

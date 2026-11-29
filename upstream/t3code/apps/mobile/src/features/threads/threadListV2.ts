@@ -268,7 +268,7 @@ export function resolveThreadListV2Status(
     | "blockedOnThreadWait"
     | "connectionPhase"
     | "pendingBackgroundTasks"
-  >,
+  > & Partial<Pick<EnvironmentThreadShell, "source">>,
 ): ThreadListV2Status {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
@@ -646,7 +646,8 @@ export function buildThreadListV2ListItems(input: {
       snoozePresetMinute,
       showTrailingDivider: false,
       hasQueuedMessages:
-        queuedThreadKeys?.has(`${item.thread.environmentId}:${item.thread.id}`) === true,
+        queuedThreadKeys?.has(`${item.thread.environmentId}:${item.thread.id}`) === true ||
+        (item.thread.source?.queuedMessageCount ?? 0) > 0,
       canMoveUp: move?.canMoveUp === true,
       canMoveDown: move?.canMoveDown === true,
     };
@@ -830,7 +831,8 @@ export function buildThreadListV2Items(input: {
       continue;
     }
     const hasQueuedMessages =
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
+      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true ||
+      (thread.source?.queuedMessageCount ?? 0) > 0;
     if (supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages) {
       settled.push(thread);
     } else if (thread.pinnedAt != null) {

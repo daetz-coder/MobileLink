@@ -1,5 +1,7 @@
+import { useGT } from "gt-react-native";
 import { Pressable } from "react-native";
 import { useMemo, useState } from "react";
+import { sortPinnedThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -14,12 +16,13 @@ function projectRows(
   projects: readonly EnvironmentProject[],
   modes: Readonly<Record<string, Visibility>>,
   searching: boolean,
+  unnamedProject: string,
 ) {
   const titles = new Map(projects.map((p) => [scopedProjectKey(p.environmentId, p.id), p.title]));
   const result: ThreadListV2ListItem[] = [];
   const groups = new Map<
     string,
-    { title: string; rows: { row: ThreadListV2ListItem; timestamp: number }[] }
+    { title: string; rows: { row: ThreadListV2ListItem; timestamp: number }[]; updatedAt: number }
   >();
   for (const row of rows) {
     if (row.type !== "v2-thread" && row.type !== "v2-pending") {
@@ -29,16 +32,15 @@ function projectRows(
     const id = scopedProjectKey(thread.environmentId, thread.projectId);
     let group = groups.get(id);
     if (!group) {
-      group = { title: titles.get(id) ?? "未命名项目", rows: [] };
+      group = { title: titles.get(id) ?? unnamedProject, rows: [], updatedAt: 0 };
       groups.set(id, group);
     }
     const date = row.type === "v2-thread" ? row.item.thread.updatedAt : row.pendingTask.createdAt;
-    group.rows.push({ row, timestamp: Date.parse(date) || 0 });
+    const timestamp = Date.parse(date) || 0;
+    group.rows.push({ row, timestamp });
+    group.updatedAt = Math.max(group.updatedAt, timestamp);
   }
-  for (const group of groups.values()) group.rows.sort((a, b) => b.timestamp - a.timestamp);
-  for (const [id, group] of [...groups].sort(
-    (a, b) => b[1].rows[0]!.timestamp - a[1].rows[0]!.timestamp,
-  )) {
+  for (const [id, group] of [...groups].sort((a, b) => b[1].updatedAt - a[1].updatedAt)) {
     const groupKey = id;
     const mode = modes[groupKey] ?? (searching ? "all" : "preview");
     const base = {
@@ -50,9 +52,21 @@ function projectRows(
     };
     result.push({ ...base, key: "folder:" + groupKey, more: false });
     if (mode === "closed") continue;
-    for (const entry of mode === "all" ? group.rows : group.rows.slice(0, previewCount))
-      result.push(entry.row);
-    if (group.rows.length > previewCount)
+    const pinned = [];
+    const rest: { row: ThreadListV2ListItem; timestamp: number; queued: boolean }[] = [];
+    for (const { row, timestamp } of group.rows) {
+      if (row.type === "v2-thread" && row.item.thread.pinnedAt) {
+        pinned.push({ ...row.item.thread, row });
+      } else {
+        rest.push({ row, timestamp, queued: row.type === "v2-thread" && row.hasQueuedMessages });
+      }
+    }
+    const ordered = [
+      ...sortPinnedThreadsByOrderKey(pinned).map(({ row }) => row),
+      ...rest.sort((a, b) => Number(b.queued) - Number(a.queued) || b.timestamp - a.timestamp).map(({ row }) => row),
+    ];
+    result.push(...(mode === "all" ? ordered : ordered.slice(0, Math.max(pinned.length + rest.filter((entry) => entry.queued).length, previewCount))));
+    if (group.rows.length > Math.max(pinned.length + rest.filter((entry) => entry.queued).length, previewCount))
       result.push({ ...base, key: "more:" + groupKey, more: true });
   }
   return result;
@@ -63,12 +77,14 @@ export function useProjectThreadSections(
   projects: readonly EnvironmentProject[],
   searching: boolean,
 ) {
+  const gt = useGT();
+  const unnamedProject = gt("Unnamed project");
   const [visibility, setVisibility] = useState<Record<string, Visibility>>({});
   const [searchVisibility, setSearchVisibility] = useState<Record<string, Visibility>>({});
   const modes = searching ? searchVisibility : visibility;
   const items = useMemo(
-    () => projectRows(rows, projects, modes, searching),
-    [rows, projects, modes, searching],
+    () => projectRows(rows, projects, modes, searching, unnamedProject),
+    [rows, projects, modes, searching, unnamedProject],
   );
   function toggle(item: ProjectSectionItem) {
     const set = searching ? setSearchVisibility : setVisibility;
@@ -95,13 +111,19 @@ export function ProjectThreadSection({
   item: ProjectSectionItem;
   onPress: (item: ProjectSectionItem) => void;
 }) {
+  const gt = useGT();
   const open = item.mode !== "closed";
-  const label = item.more ? (item.mode === "all" ? "收起显示" : "展开显示") : item.title;
+  const label = item.more ? (item.mode === "all" ? gt("Show less") : gt("Show more")) : item.title;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
-        item.more ? item.title + "，" + label : item.title + "，" + item.count + " 条会话"
+        item.more
+          ? gt("{project}, {action}", { project: item.title, action: label })
+          : gt("{project}, {count, plural, one {# chat} other {# chats}}", {
+              project: item.title,
+              count: item.count,
+            })
       }
       accessibilityState={{ expanded: item.more ? item.mode === "all" : open }}
       onPress={() => onPress(item)}

@@ -20,8 +20,10 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { mobileCodexRouteLabel } from "../connection/mobilecodex-routes";
 
 function ActiveRouteLabel({ environmentId }: { environmentId: EnvironmentId }) {
+  const messages = useMessages();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const label = prepared._tag === "Some" ? mobileCodexRouteLabel(prepared.value.httpBaseUrl) : null;
+  const label =
+    prepared._tag === "Some" ? mobileCodexRouteLabel(prepared.value.httpBaseUrl, messages) : null;
   return label ? (
     <Text numberOfLines={1} className="text-xs text-foreground-muted">
       {label}

@@ -331,6 +331,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       states: uploadStates,
     });
   const currentModelSelection = props.selectedThread.modelSelection;
+  const isHarness = currentModelSelection.instanceId === "dsh";
   const modelUnavailable =
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
@@ -589,7 +590,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftKey: composerDraftKey,
     readResetGeneration,
     blocked: isSubmissionLocked || sendBlockedReason !== null,
-    onPasteImages: props.onNativePasteImages,
+    onPasteImages: isHarness ? async () => false : props.onNativePasteImages,
     onSubmit: (followUp) => void handleSend(followUp),
   });
 
@@ -679,7 +680,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
-  const modelControl = (
+  const modelControl = isHarness && !selectedProviderStatus?.models.length ? (
+    <Text className="px-2 text-xs text-foreground-muted">DSH</Text>
+  ) : (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
       <ComposerModelControl
