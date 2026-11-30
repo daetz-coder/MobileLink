@@ -8,18 +8,45 @@
 
 ## 同类项目对比
 
-选型时先看你想在手机上接手哪项工作。**MobileLink 最适合已经使用 Mac 桌面 Codex、希望直接操作原会话和待处理队列，同时还要查看 Claude Code 或 DeepSeek Harness 项目的开发者。**
+**手机上能看到同一段历史、能给下一轮排消息、能改掉 Mac 桌面上已经排好的那条消息，是三项不同的能力。** T3 Code 和 Yep Anywhere 都支持排队。MobileLink 进一步接入 Mac 的 Codex 桌面队列，手机可以修改或撤回桌面端创建的待处理条目；如果该条已被改动或开始执行，服务会拒绝过期操作。
 
-| 方案 | 手机上接手什么 | 哪项操作最能体现差异 | 接入方式 |
-| --- | --- | --- | --- |
-| **MobileLink** | Mac 桌面 Codex 会话、本地 Claude Code 会话，以及已配对的 DeepSeek Harness 会话 | 在手机上修改桌面 Codex 队列里的原条目。如果桌面已经改过该条或开始执行，服务会拒绝过期修改 | 在 Mac 安装桥接服务，手机配对。可走 Tailscale、自己的 HTTPS 中转或 SSH 隧道 |
-| **Happy Engineering** | Happy 工作区里的多模型任务和团队会话；原版 CLI 也可以从终端启动 Claude Code 或 Codex 会话 | 邀请同事进入同一任务，两个人都能查看进度、给同一个 agent 发指令 | 桌面和手机应用；原版 CLI 提供 `happy claude` 和 `happy codex`，移动同步使用端到端加密 |
-| **CloudCLI（Claude Code UI）** | 自托管服务发现的项目与 CLI 会话，包括 Claude Code、Cursor CLI 和 Codex | 在同一个网页中打开终端、编辑文件、暂存并提交 Git 改动 | 本机运行 npm 服务后用手机浏览器访问，也可选择托管开发环境 |
-| **Claude Code Remote Control** | 在本机启用 Remote Control 的 Claude Code 会话 | 在终端与手机之间交替发消息，从手机附上照片或文件，让本机 Claude Code 继续处理 | 在 Claude Code 中运行 `/remote-control`，用符合条件的 Claude 账号从官方 App 或网页连接 |
+### 客户端与引擎
 
-如果主要需求是多人共同指挥一个任务，Happy 的共享会话更直接。需要在手机上手动改文件、切分支和提交时，CloudCLI 的终端和 Git 界面更合适。只使用 Claude Code、尤其需要在运行中的终端和手机间来回操作时，官方 Remote Control 更贴近这个流程。MobileLink 的 Claude Code 接入要求先结束桌面正在运行的轮次，再从手机续聊。
+✅ 表示官方文档或实现可确认，❌ 表示当前产品范围明确不包含，🧪 表示仅有开发实现，**待核实**表示资料不足。Web 列只判断能否通过浏览器操作会话。原生列要求 iOS 和 Android 均有可用客户端，具体获取方式见最后一列。
 
-比较依据为各项目在 **2026-11-30** 的官方说明，表中列出各自明确描述的工作流。[Happy Engineering README](https://github.com/slopus/happy#readme) · [CloudCLI README](https://github.com/siteboon/claudecodeui#readme) · [Anthropic Remote Control 文档](https://code.claude.com/docs/en/remote-control)
+| 方案 | 手机 Web | iOS + Android 原生 | Codex | Claude Code | 手机上的主要入口 |
+| --- | :---: | :---: | :---: | :---: | --- |
+| **MobileLink** | ✅ | ✅ | ✅ | 🧪 | Android 测试 APK、iOS 源码构建；旧版 Web 可操作 Codex |
+| **T3 Code** | ✅ | ✅ | ✅ | ✅ | App Store、Google Play 或 Web，连接运行 agent 的 T3 服务 |
+| **Yep Anywhere** | ✅ | ❌ | ✅ | ✅ | 响应式浏览器；官方说明 Android 开发中、iOS 在计划中 |
+| **Farfield** | ✅ | 待核实 | ✅ | ❌ | 浏览器连接自己的后端，公开支持的引擎为 Codex 和 OpenCode |
+| **Paseo** | ✅ | ✅ | ✅ | ✅ | 手机、桌面和 Web 客户端连接同一个 Paseo daemon |
+| **Happy Engineering** | ✅ | ✅ | ✅ | ✅ | 原生应用或 Web 打开 Happy 工作区，也可用 Happy CLI 从终端发起会话 |
+| **CloudCLI** | ✅ | ❌ | ✅ | ✅ | 自托管版用手机浏览器访问；官方将原生手机 App 列为开发中 |
+| **Claude Code Remote Control** | ✅ | ✅ | ❌ | ✅ | 在本机 Claude Code 启用 Remote Control 后，通过 Claude App 或网页连接 |
+
+MobileLink 的 Claude Code 适配目前在本地开发版本中，尚未随本文档提交到仓库。下文的 Claude Code 操作说明适用于含该适配的版本。
+
+### 会话、队列与开发操作
+
+前三项分别判断能否打开**从 Codex 官方桌面端发起的会话**、在任务执行时为**下一轮排消息**，以及从手机**原位修改已在 Mac 桌面 Codex 排队的条目**。最后一项专指直接连接 DeepSeek Harness 服务并操作其会话。仅能选择 DeepSeek 模型不计入该项。
+
+| 方案 | 接续已有桌面 Codex 会话 | 下一轮消息排队 | 修改桌面 Codex 原队列项 | 原生接入 DeepSeek Harness | 其他已确认的操作 |
+| --- | :---: | :---: | :---: | :---: | --- |
+| **MobileLink** | ✅ | ✅ | ✅ | ✅ | 从项目列表打开 DSH 对话，编辑或撤回待处理文本；旧格式 Codex 队列只读 |
+| **T3 Code** | 待核实 | ✅ | 待核实 | 待核实 | 编辑、移除 T3 服务端队列消息；为线程建 worktree、审阅 diff、提交并创建 PR |
+| **Yep Anywhere** | ✅ | ✅ | 待核实 | 待核实 | 找回 CLI、VS Code 和官方桌面 App 发起的会话；手机审批、上传照片、逐行评论 diff |
+| **Farfield** | ✅ | 待核实 | 待核实 | ❌ | 通过桌面 IPC 观察运行状态、中断任务，并查看 IPC 事件记录 |
+| **Paseo** | 待核实 | 待核实 | 待核实 | 待核实 | 多个 agent 在独立 worktree 并行运行，手机端可用编辑器、终端和 PR 工具 |
+| **Happy Engineering** | 待核实 | 待核实 | 待核实 | 待核实 | 邀请同事进入同一会话，两人都能向 agent 发指令；移动同步使用端到端加密 |
+| **CloudCLI** | 待核实 | 待核实 | 待核实 | 待核实 | 浏览器里打开 shell、编辑文件、切换分支、暂存和提交 |
+| **Claude Code Remote Control** | ❌ | 待核实 | ❌ | ❌ | 手机与正在运行的 Claude 终端交替发消息，支持从手机发照片或文件 |
+
+**MobileLink 与上游 T3 Code 的关系。** MobileLink 复用了 T3 Code 原生客户端。T3 的多个客户端共享连接到同一 T3 服务的线程和队列；MobileLink 的 Mac 桥接服务则把队列请求发往 Codex 桌面后台。已经把工作放在 T3 工作区的用户，可以直接用 T3 手机端审批、排队和审阅改动。[T3 队列文档](https://github.com/pingdotgg/t3code/blob/HEAD/docs/user/composer.md) · [MobileLink 桌面队列实现](scripts/desktop-queue.cjs)
+
+**MobileLink 与 Yep Anywhere 的重叠。** 如果桌前用官方 Codex、离开后想找回这段会话，两者都值得考虑。Yep 的浏览器客户端还能上传文件、语音输入和审阅 diff；如果需求精确到「撤回刚才在 Mac 桌面排的那条指令」，上表将这项与 Yep 已明确支持的后续消息排队分开判定。[Yep 功能说明](https://github.com/kzahel/yepanywhere#features) · [Yep 桌面集成路线图](https://github.com/kzahel/yepanywhere/blob/HEAD/docs/roadmap/codex-desktop-integration.md)
+
+官方资料核对日期为 **2026-11-30**。以上为文档与实现对照，未做跨产品实机横测。[T3 Code](https://github.com/pingdotgg/t3code#readme) · [Yep Anywhere](https://github.com/kzahel/yepanywhere#readme) · [Farfield](https://github.com/achimala/farfield#readme) · [Paseo](https://github.com/getpaseo/paseo#readme) · [Happy Engineering](https://github.com/slopus/happy#readme) · [CloudCLI](https://github.com/siteboon/claudecodeui#readme) · [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control)
 
 ## MobileLink 的引擎支持
 
