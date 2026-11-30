@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="用 MobileLink 在手机上继续 Mac 上的 Codex、Claude Code 和 DeepSeek Harness 对话。">
+<title>MobileLink · 手机上的开发会话</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<header><a class="brand" href="#top"><img src="icon.png" width="34" height="34" alt="">MobileLink</a><nav aria-label="主导航"><a href="#engines">支持的引擎</a><a href="https://github.com/daetz-coder/MobileLink">GitHub ↗</a></nav></header>
+<main id="top">
+<section class="hero">
+<div class="pitch"><p class="platform">MACOS <span>／</span> ANDROID · iOS</p><h1>开发在 Mac，<br><em>会话随身走。</em></h1><p class="intro">打开手机，回到刚才的项目。查看运行进度、补充下一条指令，让 Mac 接着做。</p><a class="button" href="#setup">连接我的 Mac</a></div>
+<div class="stage"><div class="device"><div class="speaker"></div><div class="app"><div class="apphead"><img src="icon.png" width="28" height="28" alt="">项目会话</div><p class="crumb">移动客户端 / Codex</p><h2>优化启动体验</h2><div class="bubble">检查首页加载时的界面变化。</div><div class="reply"><b>Codex</b><p>已整理首页加载流程，正在检查列表首次显示的状态。</p></div><div class="queue">待处理 <strong>1</strong></div><p class="task">再检查深色模式下的显示效果</p></div></div><small>会话示意</small></div>
+</section>
+<section class="engines" id="engines"><h2>一个项目，三种引擎</h2><div class="grid">
+<article><h3>Codex</h3><p>继续桌面会话，展开工具记录。任务执行期间可以补充指令，也可以编辑尚未执行的队列项。</p></article>
+<article><h3>Claude Code</h3><p>打开 Mac 上的本地会话，接着上次的上下文发送文本，或在手机上停止当前轮次。</p></article>
+<article><h3>DeepSeek Harness</h3><p>在 Mac 配对 Harness 后，从手机项目列表打开 DSH 对话，编辑或撤回待处理的文本。</p></article></div></section>
+<section id="setup"><h2>连接你的工作区</h2><ol><li><div><h3>在 Mac 启动服务</h3><p>准备 Node.js 24，在仓库根目录运行安装脚本，让已登录的 Mac 保持在线。</p><code>bash scripts/install-mac.sh</code></div></li><li><div><h3>准备手机端和连接线路</h3><p>Android 可使用 ARM64 测试包，iOS 可通过 Xcode 构建。将两台设备加入同一 Tailscale 私网，或使用已配置的 HTTPS 中转。</p><a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml">Android 测试构建</a> · <a href="https://github.com/daetz-coder/MobileLink/tree/HEAD/upstream/t3code/apps/mobile#readme">iOS 构建指南</a></div></li><li><div><h3>配对并打开项目</h3><p>在 App 中添加 Mac 的服务地址，输入该 Mac 的配对码，即可从项目列表开始。</p><a href="https://github.com/daetz-coder/MobileLink#readme">查看完整配置说明</a></div></li></ol></section>
+</main><footer>MobileLink <span>MobileCodex for Mac</span></footer>
+</html>
