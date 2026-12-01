@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { createLaunchSplashHomeRows, splashCanHide } from "./home-launch-splash";
 
 const launched = {
+  navigationReady: true,
   preferencesReady: true,
   shellCachesRead: true,
   homeRowsPending: false,
@@ -36,8 +37,13 @@ it.each([
     hides: true,
   },
   {
-    name: "waits for preferences even after the limit",
+    name: "opens a ready route using fallback preferences when the preference read times out",
     input: { ...launched, preferencesReady: false, waitEnded: true },
+    hides: true,
+  },
+  {
+    name: "waits for the navigation tree even after the cache limit",
+    input: { ...launched, navigationReady: false, waitEnded: true },
     hides: false,
   },
 ])("the launch splash $name", ({ input, hides }) => {

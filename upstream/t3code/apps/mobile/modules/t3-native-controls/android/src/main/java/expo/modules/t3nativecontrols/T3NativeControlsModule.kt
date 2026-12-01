@@ -25,6 +25,14 @@ class T3NativeControlsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
+    AsyncFunction("showLaunchWorkspaceLoading") {
+      appContext.currentActivity?.let(MobileLinkLaunchOverlay::showWorkspaceLoading)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("hideLaunchOverlay") { animated: Boolean ->
+      appContext.currentActivity?.let { MobileLinkLaunchOverlay.hide(it, animated) }
+    }.runOnQueue(Queues.MAIN)
+
     // React Native sets this once, at launch, from the system theme rather than the app's.
     AsyncFunction("setNavigationBarStyle") { light: Boolean ->
       // Below Android 10, React Native paints the navigation bar color itself.

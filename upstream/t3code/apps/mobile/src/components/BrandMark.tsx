@@ -22,7 +22,7 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
   return (
     <View className="flex-row items-center gap-3">
       <Image
-        source={require("../../assets/mobilelink/icon.png")}
+        source={require("../../assets/mobilelink/mark.svg")}
         accessibilityIgnoresInvertColors
         style={{
           width: iconSize,

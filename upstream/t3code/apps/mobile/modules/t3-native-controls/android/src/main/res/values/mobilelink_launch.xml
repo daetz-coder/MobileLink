@@ -1,0 +1,4 @@
+<resources>
+  <string name="mobilelink_initializing">Initializing</string>
+  <string name="mobilelink_loading_workspace">Loading workspace</string>
+</resources>

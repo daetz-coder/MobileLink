@@ -65,11 +65,12 @@ export function useLaunchSplashHomeRowsPending(): boolean {
  * laid out their rows. One limit ends both waits.
  */
 export function splashCanHide(input: {
+  readonly navigationReady: boolean;
   readonly preferencesReady: boolean;
   readonly shellCachesRead: boolean;
   readonly homeRowsPending: boolean;
   readonly waitEnded: boolean;
 }): boolean {
-  if (!input.preferencesReady) return false;
-  return input.waitEnded || (input.shellCachesRead && !input.homeRowsPending);
+  return input.navigationReady &&
+    (input.waitEnded || (input.preferencesReady && input.shellCachesRead && !input.homeRowsPending));
 }

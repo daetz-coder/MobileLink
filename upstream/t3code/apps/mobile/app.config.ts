@@ -22,6 +22,7 @@ const appIcon = "./assets/mobilelink/icon.png";
 const foregroundIcon = "./assets/mobilelink/foreground.png";
 const monochromeIcon = "./assets/mobilelink/monochrome.png";
 const iconBackground = "#FFFFFF";
+const splashIcon = "./assets/mobilelink/splash.png";
 const notificationColor = "#FA3302";
 const splashBackground = "#FCFCFC";
 const splashBackgroundDark = "#0A0A0A";
@@ -358,12 +359,12 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        image: foregroundIcon,
+        image: splashIcon,
         resizeMode: "contain",
         backgroundColor: splashBackground,
-        imageWidth: 220,
+        imageWidth: 300,
         dark: {
-          image: monochromeIcon,
+          image: "./assets/mobilelink/splash-dark.png",
           backgroundColor: splashBackgroundDark,
         },
         android: {
@@ -402,6 +403,7 @@ const config: ExpoConfig = {
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
+    "./plugins/withAndroidLaunchOverlay.cjs",
     "./plugins/withAndroidInputBackground.cjs",
     "./plugins/withAndroidModernPopupMenu.cjs",
     "./plugins/withAndroidModernAlertDialog.cjs",

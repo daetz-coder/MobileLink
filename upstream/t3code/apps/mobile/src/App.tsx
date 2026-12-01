@@ -2,7 +2,7 @@ import { installPermissionUpdateNotice } from "./features/connection/permissionU
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
-import { requireNativeModule } from "expo";
+import { requireNativeModule, requireOptionalNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, StatusBar } from "react-native";
@@ -208,9 +208,16 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
 
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
 // read, or a list that does not lay out, from holding the splash screen.
-const SPLASH_WAIT_MS = 1_500;
+const SPLASH_WAIT_MS = 500;
+const nativeLaunchOverlay =
+  Platform.OS === "android"
+    ? requireOptionalNativeModule<{
+        showLaunchWorkspaceLoading?: () => Promise<void>;
+        hideLaunchOverlay?: (animated: boolean) => Promise<void>;
+      }>("T3NativeControls")
+    : null;
 
-function SplashScreenCoordinator() {
+function SplashScreenCoordinator({ navigationReady }: { readonly navigationReady: boolean }) {
   const { isReady } = useAppearancePreferences();
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
@@ -220,6 +227,7 @@ function SplashScreenCoordinator() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the limit on how long the native splash screen waits for cached shells and their rows
   useEffect(() => {
+    void nativeLaunchOverlay?.showLaunchWorkspaceLoading?.().catch(() => {});
     const timer = setTimeout(() => setWaitEnded(true), SPLASH_WAIT_MS);
     return () => clearTimeout(timer);
   }, []);
@@ -231,6 +239,7 @@ function SplashScreenCoordinator() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the native splash screen once preferences have loaded and the cached rows are laid out
   useEffect(() => {
     const canHide = splashCanHide({
+      navigationReady,
       preferencesReady: isReady,
       shellCachesRead,
       // Home holds the splash in a layout effect of the commit that gives it rows. That can be
@@ -241,8 +250,9 @@ function SplashScreenCoordinator() {
     if (!canHide || hidden.current) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
-    void SplashScreen.hide();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded]);
+    SplashScreen.hide();
+    void nativeLaunchOverlay?.hideLaunchOverlay?.(!reduceMotion).catch(() => {});
+  }, [navigationReady, isReady, shellCachesRead, homeRowsPending, waitEnded, reduceMotion]);
 
   return null;
 }
@@ -275,6 +285,7 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  const [navigationReady, setNavigationReady] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -286,7 +297,7 @@ function AppContent() {
 
   return (
     <>
-      <SplashScreenCoordinator />
+      <SplashScreenCoordinator navigationReady={navigationReady} />
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <GestureHandlerRootView
@@ -304,7 +315,10 @@ function AppContent() {
                 <Navigation
                   ref={attachRootNavigation}
                   linking={appLinking}
-                  onReady={handleNavigationReady}
+                  onReady={() => {
+                    handleNavigationReady();
+                    setNavigationReady(true);
+                  }}
                   theme={navigationTheme}
                   onStateChange={handleNavigationStateChange}
                 />

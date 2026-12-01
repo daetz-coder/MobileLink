@@ -1,0 +1,4 @@
+<resources>
+  <string name="mobilelink_initializing">正在初始化</string>
+  <string name="mobilelink_loading_workspace">正在加载工作区</string>
+</resources>
