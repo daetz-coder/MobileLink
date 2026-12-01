@@ -8,9 +8,9 @@ import {AbsoluteFill, Composition, Img, Sequence, interpolate, registerRoot, use
 const ink = '#1b211e';
 const orange = '#ab432a';
 const scenes = [
-  {image:sessions, kicker:'SESSION INDEX', lines:['离开桌前，','会话随身。'], detail:'在手机上找回 Mac 上的开发会话。'},
-  {image:conversation, kicker:'CONVERSATION', lines:['打开会话，','接着读。'], detail:'回到刚才的讨论，查看回复里的发布清单。'},
-  {image:queue, kicker:'MESSAGE QUEUE', lines:['下一条指令，','现在改。'], detail:'查看待发队列，在执行前编辑或撤回。'},
+  {image:sessions, kicker:'PROJECTS', lines:['一个项目，','多个 Agent。'], detail:'在同一页查看 Codex 与 Claude Code 的进度。'},
+  {image:conversation, kicker:'MESSAGE RELAY', lines:['手机发消息，','Mac 来中转。'], detail:'Agent 沿用 Mac 的登录与网络，手机无需模型代理。'},
+  {image:queue, kicker:'MESSAGE QUEUE', lines:['下一条指令，','现在改。'], detail:'在执行前编辑或撤回，队列与 Mac 同步。'},
 ];
 function Shot({index}) {
   const f = useCurrentFrame();
@@ -30,13 +30,13 @@ function Shot({index}) {
     <div style={{position:'absolute',left:60,top:175,transform:'translateY('+((1-ease)*19)+'px)'}}>
       <div style={{font:'bold 19px Menlo, monospace',color:orange,letterSpacing:2.3}}>{scene.kicker}</div>
       <div style={{fontSize:81,letterSpacing:-5,lineHeight:1.16,fontWeight:750,marginTop:26}}>{scene.lines[0]}<br/>{scene.lines[1]}</div>
-      <div style={{fontSize:25,marginTop:30,color:'#495249'}}>{scene.detail}</div>
+      <div style={{fontSize:23,marginTop:30,color:'#495249'}}>{scene.detail}</div>
     </div>
     <div style={{position:'absolute',left:60,right:620,bottom:50,borderTop:'1px solid #a9aea2',paddingTop:15,font:'17px Menlo, monospace'}}>Mac ↔ Mobile <span style={{float:'right',color:orange}}>0{index+1} / 03</span></div>
-    <div style={{position:'absolute',right:105,top:48,width:349,border:'8px solid #252925',borderRadius:30,overflow:'hidden',background:ink,boxShadow:'18px 28px 45px #25352040',transform:'translateX('+((1-ease)*27)+'px) rotate('+(-4+ease*2)+'deg) scale('+zoom+')'}}>
+    <div style={{position:'absolute',right:128,top:31,width:276,border:'8px solid #252925',borderRadius:30,overflow:'hidden',background:ink,boxShadow:'18px 28px 45px #25352040',transform:'translateX('+((1-ease)*27)+'px) rotate('+(-4+ease*2)+'deg) scale('+zoom+')'}}>
       <Img src={scene.image} style={{display:'block',width:'100%'}}/>
     </div>
-    <div style={{position:'absolute',right:33,bottom:20,fontSize:16,color:'#394637'}}>Web 客户端 · 示例工作区</div>
+    <div style={{position:'absolute',right:33,bottom:20,fontSize:16,color:'#394637'}}>iPhone 模拟器 · 原生客户端</div>
   </AbsoluteFill>;
 }
 function Film() {

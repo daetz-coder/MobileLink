@@ -2,24 +2,24 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="用 MobileLink 在手机上继续 Mac 上的 Codex、Claude Code 和 DeepSeek Harness 对话。">
-<title>MobileLink · 手机上的开发会话</title>
+<meta name="description" content="MobileLink 将 Mac 上多个开发 Agent 的会话按项目汇总到手机。Mac 中转消息与回复，手机可查看进度、编辑待发指令。">
+<title>MobileLink · 手机上的多 Agent 工作台</title>
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 <header><a class="brand" href="#top"><img src="icon.png" width="34" height="34" alt="">MobileLink</a><nav aria-label="主导航"><a href="#engines">支持的引擎</a><a href="https://github.com/daetz-coder/MobileLink">GitHub</a></nav></header>
 <main id="top">
 <section class="hero tourhero">
-<div class="pitch"><p class="platform">MACOS ／ MOBILE</p><h1>离开桌前，<br>会话随身。</h1><p class="intro">Mac 接着跑任务。手机打开同一段会话，查看回复，修改还没开始的下一条指令。</p><a class="button" href="#setup">连接我的 Mac</a></div>
-<figure class="tour-player"><video controls playsinline preload="metadata" poster="tour/poster.png" aria-label="MobileLink 产品演示"><source src="tour/tour.mp4" type="video/mp4"></video><figcaption>15 秒演示 · Web 客户端 · 虚构工作区 Orbital Atlas</figcaption></figure>
+<div class="pitch"><p class="platform">MACOS ／ iOS · ANDROID</p><h1>一个项目，<br>多个 Agent。</h1><p class="intro">在同一页查看 Codex、Claude Code 和 DeepSeek Harness 的项目会话。手机发来的消息由 Mac 转交给对应的 Agent，回复、工具记录和任务状态沿原路返回。</p><a class="button" href="#setup">连接我的 Mac</a></div>
+<figure class="tour-player"><video controls playsinline preload="metadata" poster="tour/poster.png" aria-label="MobileLink 产品演示"><source src="tour/tour.mp4" type="video/mp4"></video><figcaption>15 秒演示 · iPhone 模拟器 · Atlas Studio 演示工作区</figcaption></figure>
 </section>
 <section class="frames"><h2>从会话列表到下一条指令</h2><div class="framegrid">
-<figure><a href="tour/sessions.png"><img src="tour/sessions.png" alt="最近会话列表中的四条观测站开发会话" loading="lazy"></a><figcaption>找到上次的项目会话</figcaption></figure>
-<figure><a href="tour/conversation.png"><img src="tour/conversation.png" alt="会话内的观测站发布清单" loading="lazy"></a><figcaption>读完 Mac 上的回复</figcaption></figure>
-<figure><a href="tour/queue.png"><img src="tour/queue.png" alt="待发队列中的深色模式复核任务及编辑按钮" loading="lazy"></a><figcaption>调整还在队列里的指令</figcaption></figure></div></section>
+<figure><a href="tour/sessions.png"><img src="tour/sessions.png" alt="同一项目下的 Codex 和 Claude Code 会话" loading="lazy"></a><figcaption>一个项目中查看不同 Agent</figcaption></figure>
+<figure><a href="tour/conversation.png"><img src="tour/conversation.png" alt="Claude Code 回复的星图发布清单" loading="lazy"></a><figcaption>读取 Mac 转来的回复</figcaption></figure>
+<figure><a href="tour/queue.png"><img src="tour/queue.png" alt="在原生会话中编辑待发的深色主题复核指令" loading="lazy"></a><figcaption>在执行前调整指令</figcaption></figure></div></section>
 <section class="engines" id="engines"><h2>一个项目，三种引擎</h2><div class="grid">
 <article><h3>Codex</h3><p>继续桌面会话，展开工具记录。任务执行期间可以补充指令，也可以编辑尚未执行的队列项。</p></article>
 <article><h3>Claude Code</h3><p>打开 Mac 上的本地会话，接着上次的上下文发送文本，或在手机上停止当前轮次。</p></article>
 <article><h3>DeepSeek Harness</h3><p>在 Mac 配对 Harness 后，从手机项目列表打开 DSH 对话，编辑或撤回待处理的文本。</p></article></div></section>
-<section id="setup"><h2>连接你的工作区</h2><ol><li><div><h3>在 Mac 启动服务</h3><p>准备 Node.js 24，在仓库根目录运行安装脚本，让已登录的 Mac 保持在线。</p><code>bash scripts/install-mac.sh</code></div></li><li><div><h3>准备手机端和连接线路</h3><p>Android 可使用 ARM64 测试包，iOS 可通过 Xcode 构建。将两台设备加入同一 Tailscale 私网，或使用已配置的 HTTPS 中转。</p><a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml">Android 测试构建</a> · <a href="https://github.com/daetz-coder/MobileLink/tree/HEAD/upstream/t3code/apps/mobile#readme">iOS 构建指南</a></div></li><li><div><h3>配对并打开项目</h3><p>在 App 中添加 Mac 的服务地址，输入该 Mac 的配对码，即可从项目列表开始。</p><a href="https://github.com/daetz-coder/MobileLink#readme">查看完整配置说明</a></div></li></ol></section>
+<section id="setup"><div><h2>消息由 Mac 中转</h2><p>手机配对后只连接消息桥，无需在手机上配置模型代理或填入 API 密钥。Agent 使用 Mac 上已有的登录、网络和项目文件。外出时可走已配置的 HTTPS 中转，也可接入同一私网。</p><a href="tour/connections.png">查看 iPhone 上的设备与引擎</a></div><ol><li><div><h3>在 Mac 启动服务</h3><p>准备 Node.js 24，在仓库根目录运行安装脚本，让已登录的 Mac 保持在线。</p><code>bash scripts/install-mac.sh</code></div></li><li><div><h3>准备手机端和连接线路</h3><p>Android 可使用 ARM64 测试包，iOS 可通过 Xcode 构建。将两台设备加入同一 Tailscale 私网，或使用已配置的 HTTPS 中转。</p><a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml">Android 测试构建</a> · <a href="https://github.com/daetz-coder/MobileLink/tree/HEAD/upstream/t3code/apps/mobile#readme">iOS 构建指南</a></div></li><li><div><h3>配对并打开项目</h3><p>在 App 中添加 Mac 的服务地址，输入该 Mac 的配对码，即可从项目列表开始。</p><a href="https://github.com/daetz-coder/MobileLink#readme">查看完整配置说明</a></div></li></ol></section>
 </main><footer>MobileLink <span>MobileCodex for Mac</span></footer>
 </html>

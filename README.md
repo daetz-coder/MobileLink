@@ -1,14 +1,22 @@
 <div align="center">
   <img src="docs/showcase/icon.png" width="84" height="84" alt="">
   <h1>MobileLink</h1>
-  <p><strong>在手机上接着处理 Mac 上的开发会话。</strong></p>
+  <p><strong>MobileLink 把 Mac 上多个开发 Agent 的会话、消息和待办队列放到手机上。</strong></p>
   <p><a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android 构建状态" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg"></a> <img alt="服务端 macOS" src="https://img.shields.io/badge/Host-macOS-202621"> <img alt="Android ARM64" src="https://img.shields.io/badge/Android-ARM64-dbe1cb?labelColor=202621"> <img alt="iOS 源码构建" src="https://img.shields.io/badge/iOS-源码构建-e9e5da?labelColor=202621"></p>
   <p><a href="https://mobilelink-workspace-tour.perfectmyrtle5.chatgpt.site">产品介绍（私有预览）</a> · <a href="#快速开始">快速开始</a> · <a href="docs/showcase/tour/tour.mp4">观看 15 秒演示</a> · <a href="docs/setup.md">连接指南</a> · <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml">Android 构建</a></p>
 </div>
 
 [![MobileLink 产品海报。手机中显示独立演示工作区的会话列表，点击观看短片。](docs/showcase/tour/poster.png)](docs/showcase/tour/tour.mp4)
 
-短片使用 Web 客户端和虚构的「Orbital Atlas」工作区。依次查看[会话列表](docs/showcase/tour/sessions.png)、[会话回复](docs/showcase/tour/conversation.png)和[待发队列](docs/showcase/tour/queue.png)。
+MobileLink 由手机原生客户端和运行在自己 Mac 上的消息桥组成。手机把指令发给消息桥，消息桥交给对应的 Agent，再把回复、工具输出和任务状态送回同一段会话。
+
+- **一个项目里看多个 Agent。** Codex、Claude Code 和 DeepSeek Harness 的会话按项目归在同一页。打开哪条会话，消息就发给对应的引擎。
+- **手机端无需配置模型代理。** 使用已配置的 HTTPS 中转地址和 Mac 配对码即可收发消息，也可选择私网 HTTPS。模型登录、工具和访问模型服务所需的网络由 Mac 上的 Agent 负责。
+- **安排下一条消息。** 当前轮执行期间可以排入后续指令，在执行前编辑或撤回；回到会话还能查看历史回复和工具记录。
+
+例如，Codex 可以在 Mac 上复核星图的深色主题，Claude Code 同时整理同一项目的发布清单。在手机的项目页能看到两条任务各自的进度；打开 Claude Code 会话，就能把下一条检查要求排进它的队列。启用任务通知后，客户端在线时也能提示项目完成、失败或需要输入。
+
+[设备与引擎](docs/showcase/tour/connections.png) · [项目与 Agent](docs/showcase/tour/sessions.png) · [消息时间线](docs/showcase/tour/conversation.png) · [编辑待发消息](docs/showcase/tour/queue.png)。图片来自 macOS 上的 iPhone 模拟器，使用当前开发工作区构建和独立演示数据。各引擎在仓库版本中的可用范围见下方支持表。
 
 ## 同类项目对比
 
