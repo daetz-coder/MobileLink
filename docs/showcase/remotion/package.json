@@ -1,0 +1,15 @@
+{
+  "name": "mobilelink-showcase-film",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio film.jsx",
+    "film": "remotion render film.jsx MobileLinkTour ../tour/tour.mp4",
+    "poster": "remotion still film.jsx MobileLinkTour ../tour/poster.png --frame=58"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.548",
+    "remotion": "4.0.548",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

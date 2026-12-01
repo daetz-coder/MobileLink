@@ -1,10 +1,14 @@
-# MobileLink
+<div align="center">
+  <img src="docs/showcase/icon.png" width="84" height="84" alt="">
+  <h1>MobileLink</h1>
+  <p><strong>在手机上接着处理 Mac 上的开发会话。</strong></p>
+  <p><a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android 构建状态" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg"></a> <img alt="服务端 macOS" src="https://img.shields.io/badge/Host-macOS-202621"> <img alt="Android ARM64" src="https://img.shields.io/badge/Android-ARM64-dbe1cb?labelColor=202621"> <img alt="iOS 源码构建" src="https://img.shields.io/badge/iOS-源码构建-e9e5da?labelColor=202621"></p>
+  <p><a href="https://mobilelink-workspace-tour.perfectmyrtle5.chatgpt.site">产品介绍（私有预览）</a> · <a href="#快速开始">快速开始</a> · <a href="docs/showcase/tour/tour.mp4">观看 15 秒演示</a> · <a href="docs/setup.md">连接指南</a> · <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml">Android 构建</a></p>
+</div>
 
-**用手机接着处理 Mac 上的开发会话。** 离开桌前时，Codex 可以继续跑测试。打开手机上的同一个项目，就能查看工具输出、补充测试条件，或把排在下一条的指令改掉。项目文件、会话和执行环境仍在自己的 Mac 上。
+[![MobileLink 产品海报。手机中显示独立演示工作区的会话列表，点击观看短片。](docs/showcase/tour/poster.png)](docs/showcase/tour/tour.mp4)
 
-[同类项目对比](#同类项目对比) · [快速开始](#快速开始) · [完整配置指南](docs/setup.md) · [Android 测试构建](https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml)
-
-![MobileLink 产品示意图，手机上显示当前会话与一条待处理指令](docs/showcase/preview.png)
+短片使用 Web 客户端和虚构的「Orbital Atlas」工作区。依次查看[会话列表](docs/showcase/tour/sessions.png)、[会话回复](docs/showcase/tour/conversation.png)和[待发队列](docs/showcase/tour/queue.png)。
 
 ## 同类项目对比
 
