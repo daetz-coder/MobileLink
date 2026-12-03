@@ -2,7 +2,24 @@
   <img src="docs/showcase/icon.png" width="84" height="84" alt="">
   <h1>MobileLink</h1>
   <p><strong>MobileLink 把 Mac 上多个开发 Agent 的会话、消息和待办队列放到手机上。</strong></p>
-  <p><a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android 构建状态" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg"></a> <img alt="服务端 macOS" src="https://img.shields.io/badge/Host-macOS-202621"> <img alt="Android ARM64" src="https://img.shields.io/badge/Android-ARM64-dbe1cb?labelColor=202621"> <img alt="iOS 源码构建" src="https://img.shields.io/badge/iOS-源码构建-e9e5da?labelColor=202621"></p>
+  <p><strong>简体中文</strong> · <a href="README.en.md" lang="en">English</a></p>
+  <p>
+    <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android APK 构建状态" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg?branch=main"></a>
+    <a href="#快速开始"><img alt="Mac 桥接服务" src="https://img.shields.io/badge/Host-macOS-dde8da?labelColor=263d33"></a>
+    <a href="#统一分发"><img alt="Android ARM64 测试 APK" src="https://img.shields.io/badge/Android-ARM64-dde8da?labelColor=263d33"></a>
+    <a href="#统一分发"><img alt="iOS 源码构建" src="https://img.shields.io/badge/iOS-%E6%BA%90%E7%A0%81%E6%9E%84%E5%BB%BA-e7e9e3?labelColor=263d33"></a>
+  </p>
+  <p>
+    <a href="#引擎支持"><img alt="Codex 桌面会话" src="https://img.shields.io/badge/Codex-%E6%A1%8C%E9%9D%A2%E4%BC%9A%E8%AF%9D-dde8da?labelColor=263d33"></a>
+    <a href="docs/setup.md#claude-code-原生对话"><img alt="Claude Code 开发版" src="https://img.shields.io/badge/Claude%20Code-%E5%BC%80%E5%8F%91%E7%89%88-e8d9c8?labelColor=54463a"></a>
+    <a href="#引擎支持"><img alt="DeepSeek Harness 会话" src="https://img.shields.io/badge/DeepSeek%20Harness-%E4%BC%9A%E8%AF%9D-dce7ee?labelColor=334a60"></a>
+    <a href="docs/setup.md#手机连接同一台-mac"><img alt="在自己的 Mac 上运行" src="https://img.shields.io/badge/Bridge-%E8%87%AA%E6%89%98%E7%AE%A1-dde8da?labelColor=263d33"></a>
+  </p>
+  <p>
+    <a href="docs/showcase/tour/tour.mp4"><img alt="55.5 秒操作演示" src="https://img.shields.io/badge/Demo-55.5s-dde8da?labelColor=263d33"></a>
+    <a href="#开源许可与第三方声明"><img alt="T3 Code 上游代码采用 MIT" src="https://img.shields.io/badge/T3%20Code%20%E4%B8%8A%E6%B8%B8-MIT-e7e9e3?labelColor=263d33"></a>
+    <a href="#问题反馈与-pr"><img alt="问题反馈和 PR" src="https://img.shields.io/badge/Contribute-Issues%20%26%20PRs-dde8da?labelColor=263d33"></a>
+  </p>
   <p><a href="docs/showcase/index.html">Product tour</a> · <a href="docs/showcase/zh.html">中文介绍</a> · <a href="#快速开始">快速开始</a> · <a href="docs/showcase/tour/tour.mp4">Watch the walkthrough</a> · <a href="docs/setup.md">连接指南</a> · <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml">Android 构建</a></p>
 </div>
 
@@ -25,17 +42,17 @@
 9. **手机锁屏后**，只要 Mac 保持唤醒、在线，任务就会在 Mac 上继续跑。
 10. **Android 提供 ARM64 测试 APK**，iPhone 目前可以通过 Xcode 从源码构建。[安装与构建](#统一分发)
 
-上述用法和截图来自开发构建。Claude Code 的原生接入、任务推送和用量统计需要配套的新版 Mac 桥接服务和手机 App。当前仓库版本的 Android 测试包以构建记录为准。[Android 构建记录](https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml)
+上述用法和截图来自开发构建。Claude Code 的原生接入、任务推送和用量统计需要配套的新版 Mac 桥接服务和手机 App。Android APK 工作流由手动触发，构建徽章随 `main` 上的工作流状态更新。[Android 构建记录](https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml)
 
-## Android screenshots
+## Android 真机截图
 
-The three main screens running on an Android device. Riley and the Tidebook workspace are fictional.
+前三张是 Android 真机上的三个主界面。Riley 和 Tidebook 是虚构的演示用户和项目。
 
 | Chats | Recent | Settings |
 | --- | --- | --- |
 | <a href="docs/showcase/privacy-demo/01-project-agents.png"><img src="docs/showcase/privacy-demo/01-project-agents.png" width="235" alt="Chats showing three agents in the Tidebook project"></a> | <a href="docs/showcase/privacy-demo/04-task-status.png"><img src="docs/showcase/privacy-demo/04-task-status.png" width="235" alt="Recent showing approvals, failures, and work ready for review"></a> | <a href="docs/showcase/privacy-demo/11-settings.png"><img src="docs/showcase/privacy-demo/11-settings.png" width="235" alt="Settings showing the demo Mac, connection management, and usage"></a> |
 
-[Resume a conversation](docs/showcase/privacy-demo/02-resume-conversation.png) · [Edit the queue](docs/showcase/privacy-demo/03-edit-queue.png) · [Connection options](docs/showcase/privacy-demo/08-connection-options.png) · [Review a diff](docs/showcase/privacy-demo/09-code-diff.png) · [Hand off a result](docs/showcase/privacy-demo/10-result-review.png) · [Usage on iOS Simulator](docs/showcase/privacy-demo/06-usage-history.png)
+[继续原对话](docs/showcase/privacy-demo/02-resume-conversation.png) · [编辑队列](docs/showcase/privacy-demo/03-edit-queue.png) · [连接方式](docs/showcase/privacy-demo/08-connection-options.png) · [查看代码差异](docs/showcase/privacy-demo/09-code-diff.png) · [交给另一个 Agent 复核](docs/showcase/privacy-demo/10-result-review.png) · [iOS 模拟器用量页](docs/showcase/privacy-demo/06-usage-history.png)
 
 ## 快速开始
 

@@ -1,0 +1,152 @@
+<div align="center">
+  <img src="docs/showcase/icon.png" width="84" height="84" alt="">
+  <h1>MobileLink</h1>
+  <p><strong>Continue your Mac agent conversations and manage their message queues from your phone.</strong></p>
+  <p><a href="README.md" lang="zh-Hans">简体中文</a> · <strong>English</strong></p>
+  <p>
+    <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android APK build status" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg?branch=main"></a>
+    <a href="#quick-start"><img alt="macOS bridge" src="https://img.shields.io/badge/Host-macOS-dde8da?labelColor=263d33"></a>
+    <a href="#builds-and-distribution"><img alt="Android ARM64 test APK" src="https://img.shields.io/badge/Android-ARM64-dde8da?labelColor=263d33"></a>
+    <a href="#builds-and-distribution"><img alt="iOS build from source" src="https://img.shields.io/badge/iOS-source%20build-e7e9e3?labelColor=263d33"></a>
+  </p>
+  <p>
+    <a href="#supported-agents"><img alt="Codex desktop conversations" src="https://img.shields.io/badge/Codex-desktop%20chats-dde8da?labelColor=263d33"></a>
+    <a href="docs/setup.md#claude-code-原生对话"><img alt="Claude Code development build" src="https://img.shields.io/badge/Claude%20Code-development-e8d9c8?labelColor=54463a"></a>
+    <a href="#supported-agents"><img alt="DeepSeek Harness conversations" src="https://img.shields.io/badge/DeepSeek%20Harness-chats-dce7ee?labelColor=334a60"></a>
+    <a href="docs/setup.md#手机连接同一台-mac"><img alt="Self-hosted bridge on your Mac" src="https://img.shields.io/badge/Bridge-self--hosted-dde8da?labelColor=263d33"></a>
+  </p>
+  <p>
+    <a href="docs/showcase/tour/tour.mp4"><img alt="55.5-second walkthrough" src="https://img.shields.io/badge/Demo-55.5s-dde8da?labelColor=263d33"></a>
+    <a href="#licenses-and-third-party-notices"><img alt="Upstream T3 Code is MIT licensed" src="https://img.shields.io/badge/T3%20Code%20upstream-MIT-e7e9e3?labelColor=263d33"></a>
+    <a href="#issues-and-pull-requests"><img alt="Issues and pull requests" src="https://img.shields.io/badge/Contribute-Issues%20%26%20PRs-dde8da?labelColor=263d33"></a>
+  </p>
+  <p><a href="docs/showcase/index.html">Product tour</a> · <a href="docs/showcase/zh.html" lang="zh-Hans">中文介绍</a> · <a href="#quick-start">Quick start</a> · <a href="docs/showcase/tour/tour.mp4">Watch the walkthrough</a> · <a href="docs/setup.md">Setup guide (Chinese)</a></p>
+</div>
+
+[![MobileLink walkthrough poster showing the demo project on a phone](docs/showcase/tour/poster.png)](docs/showcase/tour/tour.mp4)
+
+Say you leave Codex fixing a bug and Claude Code running tests on your Mac. You can open the same project on your phone, see which task finished, or add one more test to the next instruction. The bridge runs on your Mac and sends your messages to the right agent, then returns replies and task updates to your phone.
+
+[Quick start](#quick-start) · [Supported agents](#supported-agents) · [Builds and distribution](#builds-and-distribution) · [Issues and pull requests](#issues-and-pull-requests) · [Licenses](#licenses-and-third-party-notices) · [Credits](#credits)
+
+## What you can do
+
+1. **See several agents in one project.** Follow Codex, Claude Code, and DeepSeek Harness (DSH) from the same project page.
+2. **Pick up a Mac conversation on your phone.** Open the original chat and continue where you left off.
+3. **Queue the next instruction while one is running.** Edit or cancel an instruction queued in Codex on your Mac before it starts.
+4. **Review a finished task on your phone.** Inspect code changes and recorded test results, or ask another agent to review with the branch, changed-file list, and test records filled in.
+5. **Check a task’s progress.** See message delivery, queued instructions, tool output, and the number of active subagents.
+6. **Get notified when a task needs you.** Once push is configured, approvals, questions, and failures can notify you, and you can follow individual tasks for completion alerts. [Notification setup (Chinese)](docs/setup.md#锁屏任务通知)
+7. **Pair your phone with your Mac without creating a MobileLink account.** Use the model proxy already configured on the Mac and connect over LAN HTTPS, a Tailscale private network, a cloud relay, or an SSH tunnel. [Connection options (Chinese)](docs/setup.md#手机连接同一台-mac)
+8. **Check how many tokens you used.** See usage history by agent and view remaining limits and reset times where the provider supplies them. [Usage (Chinese)](docs/setup.md#用量统计)
+9. **Lock your phone and let the task continue.** The agent keeps working on the Mac while it stays awake and online.
+10. **Use an ARM64 Android test APK or build iOS from source.** The iPhone client builds with Xcode and your own signing configuration. [Install and build](#builds-and-distribution)
+
+The screenshots and feature list reflect development builds. Native Claude Code support, task push, and usage tracking require corresponding versions of the Mac bridge and mobile app. The Android APK workflow runs on demand, and the build badge follows its status on `main`. [Android build runs](https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml)
+
+## Android screenshots
+
+The three main screens below were captured on an Android device. Riley and the Tidebook workspace are fictional.
+
+| Chats | Recent | Settings |
+| --- | --- | --- |
+| <a href="docs/showcase/privacy-demo/01-project-agents.png"><img src="docs/showcase/privacy-demo/01-project-agents.png" width="235" alt="Chats showing three agents in the Tidebook project"></a> | <a href="docs/showcase/privacy-demo/04-task-status.png"><img src="docs/showcase/privacy-demo/04-task-status.png" width="235" alt="Recent showing approvals, failures, and work ready for review"></a> | <a href="docs/showcase/privacy-demo/11-settings.png"><img src="docs/showcase/privacy-demo/11-settings.png" width="235" alt="Settings showing the demo Mac, connection management, and usage"></a> |
+
+[Resume a conversation](docs/showcase/privacy-demo/02-resume-conversation.png) · [Edit the queue](docs/showcase/privacy-demo/03-edit-queue.png) · [Connection options](docs/showcase/privacy-demo/08-connection-options.png) · [Review a diff](docs/showcase/privacy-demo/09-code-diff.png) · [Hand off a result](docs/showcase/privacy-demo/10-result-review.png) · [Usage on iOS Simulator](docs/showcase/privacy-demo/06-usage-history.png)
+
+## Quick start
+
+To resume your first Codex chat, use a Mac with Node.js 24, npm, and a signed-in Codex desktop backend, plus an ARM64 Android phone. Join both devices to the same Tailscale network and enable MagicDNS and HTTPS. [Other connection options (Chinese)](docs/setup.md#手机连接同一台-mac)
+
+1. **Prepare the client and bridge.** If you have the complete package, extract `MobileLink-complete-arm64.tar.gz`, install `android/MobileLink-arm64.apk` on the phone, and open the extracted `MobileLink/` folder on the Mac. If you are using a source checkout, start from its root. [Builds and distribution](#builds-and-distribution)
+2. **Start the Mac bridge.** Run these commands on your Mac.
+
+   ```sh
+   bash scripts/install-mac.sh
+   bash scripts/serve-private.sh
+   ```
+
+   The second command prints the private HTTPS address on port `8443`. Keep the Mac signed in, awake, and online.
+3. **Pair and open a chat.** In **Settings → Manage environments**, tap **+** and select **Private HTTPS**. Enter the address from the previous step and the pairing code in `~/.mobilecodex/pairing-key` on your Mac. The code grants access to desktop sessions, so enter it only for an address you control. Return to **Chats**, open your project, and check that the latest desktop message is there.
+
+After pairing, you can add a backup route for the same Mac, check which route is active, or change their order. [Tailscale, frp and SSH setup (Chinese)](docs/setup.md#手机连接同一台-mac)
+
+## Supported agents
+
+This table describes a development build with all three adapters.
+
+| Agent on the Mac | What you can do on the phone | Requirements |
+| --- | --- | --- |
+| Codex | Read chat history and tool output, send text or attachments in an existing chat, stop the current turn, and edit or cancel instructions queued on the desktop | Connect to the shared desktop backend. Legacy settings-based queues are read-only. Editing a sent message adds a correction and preserves the original. |
+| Claude Code | Read local history, resume conversations with attachments, handle interactive approvals, stop the current turn, and edit or cancel queued text | Configure Claude Code on the Mac with support for `manual` permission mode. |
+| DeepSeek Harness | Start or resume a conversation from the same project list, edit or cancel queued text, and handle one-time approvals | Enable LAN mobile access in Harness and pair on the Mac. Attachments are passed to the agent as paths on the Mac. |
+
+The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, or Harness LAN gateway. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and browser setup (Chinese)](docs/setup.md)
+
+## Builds and distribution
+
+| What you need | Where to start |
+| --- | --- |
+| Mac bridge and Android client together | The development bundle `MobileLink-complete-arm64.tar.gz` includes the bridge, Web assets and source, an Android test APK, Android and iOS source, lockfiles, patches, and license notices. |
+| Android client for an existing bridge | Install the test-signed ARM64 APK. Successful manual workflow runs provide a `MobileLink-Android-arm64-test` artifact. |
+| iPhone client | Build the iOS source in Xcode with your own Apple signing configuration. Physical iPhone installation and runtime verification are pending. |
+
+To make the complete bundle from a development checkout that contains `scripts/distribution/`, install Python 3.9+, JDK 17, and the Android SDK with Build Tools 37.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, install the workspace Node and pnpm versions, and run these commands from the repository root. [Workspace versions](upstream/t3code/package.json)
+
+```sh
+npm ci
+(cd upstream/t3code && pnpm install --frozen-lockfile)
+npm run distribution
+```
+
+The bundle is written to `output/MobileLink-complete-arm64.tar.gz`. After extracting it, run `shasum -a 256 -c SHA256SUMS` in the `android/` folder to verify the APK. Installing and building requires access to dependency repositories or a populated cache. [Android workflow](.github/workflows/android-apk.yml) · [Native client development](upstream/t3code/apps/mobile/README.md)
+
+## Development and testing
+
+| Source | Responsibility |
+| --- | --- |
+| [server.mjs](server.mjs) and [scripts/](scripts/) | Mac pairing, agent adapters, chat subscriptions, and desktop queues |
+| [web/](web/) | Browser client |
+| [upstream/t3code/apps/mobile/](upstream/t3code/apps/mobile/) | Native Android and iOS clients |
+| `scripts/distribution/` in builds that ship the complete bundle | Packaging, license inventories, and APK verification |
+
+Test the bridge and build the Web client from the repository root.
+
+```sh
+npm ci
+npm test
+npm run build
+```
+
+Run the local bridge with `npm start`. For browser access, set `PUBLIC_ORIGIN` to the origin users actually open. The native client has its own workspace.
+
+```sh
+cd upstream/t3code
+pnpm install --frozen-lockfile
+cd apps/mobile
+pnpm test
+pnpm exec effect-tsgo tsrs --noEmit --noUnusedLocals --noUnusedParameters
+```
+
+Use a physical Android device connected over USB. Confirm it is authorized and online with `adb devices -l`, then pass its serial explicitly with `adb -s <serial>`. [Android verification rules (Chinese)](AGENTS.md)
+
+## Issues and pull requests
+
+- **Report a problem.** Include the app, phone OS, and macOS versions, the agent and connection route, steps to reproduce, and what you expected to happen. Redact pairing codes, tokens, and private conversations from attachments. [Open an issue](https://github.com/daetz-coder/MobileLink/issues/new)
+- **Suggest a feature.** Describe the situation, your current workaround, and what you want to do on the phone. [Browse issues](https://github.com/daetz-coder/MobileLink/issues)
+- **Submit a pull request.** Describe the problem, the affected clients, and how you verified the change. Link a related issue when available. For UI changes, include a redacted screenshot or recording. [Development and testing](#development-and-testing) · [Pull requests](https://github.com/daetz-coder/MobileLink/pulls)
+
+## Licenses and third-party notices
+
+| Component | Licensing |
+| --- | --- |
+| Upstream T3 Code | MIT. Retain the copyright and license notices when reusing or redistributing covered code. T3 names and marks follow the upstream trademark policy. [MIT license](upstream/t3code/LICENSE) · [Trademark policy](upstream/t3code/TRADEMARK.md) |
+| Original MobileLink code | A top-level open-source license is pending. Reuse, redistribution, and commercial use of that original code depend on permission from its rights holders. [Original code and provenance (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
+| Third-party dependencies, fonts, icons, and SDKs | Each component follows its own license, attribution requirements, or service terms. [Third-party notices (Chinese)](THIRD-PARTY-NOTICES.md) · [Web licenses](licenses/web/) · [Mobile licenses](licenses/mobile/) |
+
+## Credits
+
+- Thanks to **T3 Tools and the T3 Code community** for the native client, conversation and connection runtime, WorkLog, and Markdown styling. MobileLink independently maintains its mobile changes and Mac bridge on that foundation. [Upstream baseline](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [Desktop queue integration](scripts/desktop-queue.cjs)
+- Thanks to **Codex, Claude Code, and DeepSeek Harness** for the development tools running on the Mac, and to **Tailscale and frp** for self-hosted connection options. [External integrations (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
+- **Yep Anywhere** is a related project that also helps developers continue conversations away from their desks. [Yep Anywhere](https://github.com/kzahel/yepanywhere#features)
+- Thanks to the maintainers of **markdown-it, Hono, React, React Native, Expo**, and the other dependencies that support message rendering, the bridge, and the mobile UI. [Full notices (Chinese)](THIRD-PARTY-NOTICES.md)
