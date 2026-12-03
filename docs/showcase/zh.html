@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="在手机上的同一个项目里管理 Codex、Claude Code 和 DeepSeek Harness，继续 Mac 上的对话。">
+<title>MobileLink · 在手机上接着用 Mac 上的 Agent</title>
+<link rel="alternate" hreflang="en" href="index.html">
+<link rel="alternate" hreflang="zh-Hans" href="zh.html">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="brand" href="#top"><img src="icon.png" width="34" height="34" alt="">MobileLink</a>
+  <nav aria-label="主导航"><a href="#screenshots">界面截图</a><a href="https://github.com/daetz-coder/MobileLink">GitHub</a><a class="language-switch" href="index.html" hreflang="en" lang="en" aria-label="Read in English">English</a></nav>
+</header>
+<main id="top">
+  <section class="hero tourhero">
+    <div class="pitch">
+      <p class="platform">Mac 主机 · Android 与 iOS</p>
+      <h1>一个项目，<br>多个 Agent。</h1>
+      <p class="intro">在 Mac 上启动任务，出门后拿起手机接着聊。看看哪些任务在等你处理，也能趁下一条指令还没执行时改一改。</p>
+      <a class="button" href="#setup">连接你的 Mac</a>
+    </div>
+    <figure class="tour-player">
+      <video controls playsinline preload="metadata" poster="tour/poster.png" aria-label="MobileLink 英文操作演示"><source src="tour/tour.mp4" type="video/mp4"></video>
+      <figcaption>约 56 秒的英文演示，使用 Android 真机和 iOS 模拟器的截图制作。</figcaption>
+    </figure>
+  </section>
+
+  <section class="frames" id="screenshots">
+    <h2>看看手机上怎么用</h2>
+    <p>截图里的 Riley 和 Tidebook 都是虚构的。点开任意一张图可以看原图。</p>
+    <div class="framegrid">
+      <figure><a href="privacy-demo/01-project-agents.png"><img src="privacy-demo/01-project-agents.png" width="1080" height="2175" alt="聊天页展示 Tidebook 项目下的 Codex、Claude Code 和 DeepSeek Harness 会话" loading="lazy"></a><figcaption><strong>聊天。</strong> 同一页看三个 Agent 的进度、排队消息和正在运行的子代理。</figcaption></figure>
+      <figure><a href="privacy-demo/04-task-status.png"><img src="privacy-demo/04-task-status.png" width="1080" height="2175" alt="最近页展示待审批、执行失败和待验收的任务" loading="lazy"></a><figcaption><strong>最近。</strong> 任务一多，先看哪些在等你点确认，哪些做完了可以验收。</figcaption></figure>
+      <figure><a href="privacy-demo/11-settings.png"><img src="privacy-demo/11-settings.png" width="1080" height="2175" alt="设置页展示演示 Mac、连接管理、后台同步和用量入口" loading="lazy"></a><figcaption><strong>设置。</strong> 管理已配对的 Mac、切换连接线路，也可以打开用量页。</figcaption></figure>
+      <figure><a href="privacy-demo/02-resume-conversation.png"><img src="privacy-demo/02-resume-conversation.png" width="1080" height="2175" alt="原有的 Codex 对话，显示回复、工具记录和两个正在执行的子代理" loading="lazy"></a><figcaption><strong>接着聊。</strong> 手机上打开 Mac 的原对话，看看刚才说到哪儿、Agent 已经做了什么。</figcaption></figure>
+      <figure><a href="privacy-demo/03-edit-queue.png"><img src="privacy-demo/03-edit-queue.png" width="1080" height="2175" alt="一条排队中的消息已载入编辑框" loading="lazy"></a><figcaption><strong>改下一条指令。</strong> 已经排进队列的消息，只要还没执行，就可以编辑或撤回。</figcaption></figure>
+      <figure><a href="privacy-demo/12-queue-saved.png"><img src="privacy-demo/12-queue-saved.png" width="1080" height="2175" alt="修改后的指令已出现在 Agent 的队列里" loading="lazy"></a><figcaption><strong>确认修改已保存。</strong> 改完后，回到队列就能核对 Mac 收到的新指令。</figcaption></figure>
+      <figure><a href="privacy-demo/09-code-diff.png"><img src="privacy-demo/09-code-diff.png" width="1080" height="2175" alt="工作区展示示例同步队列文件的 Git 差异" loading="lazy"></a><figcaption><strong>看看改了哪几行。</strong> 在手机上点开变更文件，就能直接看 Git 差异。</figcaption></figure>
+      <figure><a href="privacy-demo/10-result-review.png"><img src="privacy-demo/10-result-review.png" width="1080" height="2175" alt="成果页提供标为已验收和交给另一个 Agent 复核的入口" loading="lazy"></a><figcaption><strong>换一个 Agent 复核。</strong> 从成果页发起复核，省去来回复制原对话的工夫。</figcaption></figure>
+      <figure><a href="privacy-demo/16-review-draft.png"><img src="privacy-demo/16-review-draft.png" width="1080" height="2175" alt="新的 Codex 复核草稿已经带上原任务的分支和报告" loading="lazy"></a><figcaption><strong>看看复核请求带了什么。</strong> 原分支和上一位 Agent 的报告会预填到新对话里，发出前还能修改。</figcaption></figure>
+      <figure><a href="privacy-demo/07-connected-mac.png"><img src="privacy-demo/07-connected-mac.png" width="1080" height="2175" alt="环境页显示已连接的演示 Mac" loading="lazy"></a><figcaption><strong>配对自己的 Mac。</strong> 手机上输入配对码，模型登录、开发工具和项目文件都留在 Mac 上。</figcaption></figure>
+      <figure><a href="privacy-demo/08-connection-options.png"><img src="privacy-demo/08-connection-options.png" width="1080" height="2175" alt="添加线路页展示云服务器中转、私网 HTTPS 和 SSH 隧道" loading="lazy"></a><figcaption><strong>按网络情况选线路。</strong> 可以用私网 HTTPS、云服务器中转或 SSH 隧道。</figcaption></figure>
+      <figure><a href="privacy-demo/06-usage-history.png"><img src="privacy-demo/06-usage-history.png" width="1206" height="2429" alt="iOS 模拟器里的用量页显示历史趋势和三个 Agent 的 Token 用量" loading="lazy"></a><figcaption><strong>看看用了多少 Token。</strong> 按 Agent 看用量和历史趋势。此图来自 iOS 模拟器。</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="engines" id="engines">
+    <h2>一个项目里用三个 Agent</h2>
+    <div class="grid">
+      <article><h3>Codex</h3><p>打开桌面已有的对话，查看工具输出，或者修改 Mac 上已经排队的消息。</p></article>
+      <article><h3>Claude Code</h3><p>继续 Mac 上的对话，从手机发送附件或处理审批。</p></article>
+      <article><h3>DeepSeek Harness</h3><p>从同一项目打开 Harness 对话，管理排队的消息和审批。</p></article>
+    </div>
+  </section>
+  <section id="setup">
+    <div><h2>怎么连上自己的 Mac</h2><p>用配对码连接 Mac。Agent 在 Mac 上运行，沿用你已经配好的模型登录、网络和开发工具。</p></div>
+    <ol>
+      <li><h3>在 Mac 上启动桥接服务</h3><p>准备好 Node.js 24，在仓库根目录运行安装脚本，让 Mac 保持唤醒和在线。</p><code>bash scripts/install-mac.sh</code></li>
+      <li><h3>安装手机客户端，选一条线路</h3><p>Android 提供 ARM64 测试 APK，iOS 可以用 Xcode 构建。可以走局域网或 Tailscale 私网 HTTPS，也可以用云服务器中转或 SSH 隧道。</p><a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml">Android 安装包</a> · <a href="https://github.com/daetz-coder/MobileLink/tree/HEAD/upstream/t3code/apps/mobile#readme">iOS 构建指南</a></li>
+      <li><h3>输入地址和配对码</h3><p>连上后，打开一个项目，选回你要继续的对话。</p><a href="https://github.com/daetz-coder/MobileLink#readme">完整配置说明</a></li>
+    </ol>
+  </section>
+</main>
+<footer>MobileLink <span>Mac · Android · iOS</span></footer>
+</html>

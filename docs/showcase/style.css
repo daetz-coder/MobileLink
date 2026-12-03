@@ -7,6 +7,10 @@
 :root{color-scheme:light;--bg:#f4f2e9;--ink:#1b211e;--muted:#495249;--line:#bdc4b7;--ice:#99412a}
 .tourhero{grid-template-columns:4fr 6fr;gap:4%}.pitch h1{letter-spacing:-.065em}.button{background:#232a24;color:white}.button:hover{background:#394639;color:white}
 .tour-player,.framegrid figure{margin:0}.tour-player video{width:100%;display:block;border:1px solid var(--line);border-radius:8px}
-figcaption{font-size:.93rem;color:var(--muted);margin-top:12px}.frames{border-top:1px solid var(--line);padding:48px 0}.framegrid{display:grid;grid-template-columns:repeat(3,1fr);gap:4%}.framegrid img{width:100%;display:block;border-radius:12px}.framegrid figure a{display:block;padding:clamp(12px,2.5vw,32px);background:#dbe1cb;border-radius:14px}.grid article{background:transparent;color:var(--ink)}.grid article p,#setup p{color:var(--muted)}#setup code{background:#222922;color:#f4f2e9}
+figcaption{font-size:.93rem;color:var(--muted);margin-top:12px}.frames{border-top:1px solid var(--line);padding:48px 0}.frames>p{color:var(--muted);margin:0 0 28px}.framegrid{display:grid;grid-template-columns:repeat(3,1fr);gap:32px 4%}.framegrid img{width:100%;height:auto;display:block;border-radius:12px}.framegrid figure a{display:block;padding:clamp(12px,2.5vw,32px);background:#dbe1cb;border-radius:14px}.grid article{background:transparent;color:var(--ink)}.grid article p,#setup p{color:var(--muted)}#setup code{background:#222922;color:#f4f2e9}
 @media(max-width:800px){.tourhero{grid-template-columns:1fr;gap:28px}.framegrid{gap:12px}.framegrid figure a{padding:6px}}
 @media(max-width:540px){.framegrid{grid-template-columns:1fr}.framegrid figure{display:grid;align-items:center;grid-template-columns:55% 1fr;gap:18px}.framegrid img{border-radius:6px}.tourhero{padding:36px 0}.frames{padding:32px 0}}
+
+.language-switch{white-space:nowrap;padding:5px 9px;border:1px solid var(--line);border-radius:7px}
+.pitch h1:lang(zh-Hans){letter-spacing:-.035em}
+@media(max-width:360px){header nav{gap:8px;font-size:12px}.language-switch{padding-inline:5px}.brand{gap:6px}.brand img{width:30px;height:30px}}

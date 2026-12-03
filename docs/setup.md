@@ -83,3 +83,17 @@ node scripts/harness-setup.mjs status
 ### Android 测试版
 
 MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。在本仓库的 GitHub Actions 中手动运行 **MobileLink Android APK**，成功后从该次运行的 Artifacts 下载并解压 `MobileLink-Android-arm64-test`。APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，仅用于内部安装验证。
+
+### 用量统计
+
+原生 App 的「设置 → 用量统计」和浏览器工作区的「用量统计」都可以查看这台 Mac 上 Codex、Claude Code 和 DeepSeek Harness 记录的 Token。账号额度取决于各引擎的登录方式。
+
+如果 DSH 使用 OpenCode Go，Mac 桥接会使用 DSH 在本机已保存的 `OPENCODE_GO_API_KEY`，显示 5 小时、每周和每月剩余额度及重置时间。Claude Code 经 CC Switch 使用同一个 OpenCode Go 密钥时，额度只显示一组，两个引擎的 Token 各自统计。自定义凭据名称时，可在 Mac 桥接进程中用 `MOBILECODEX_OPENCODE_GO_API_KEY` 指定同一个 Go 密钥。直接使用 DeepSeek 官方 API 的环境仍可用 `MOBILECODEX_DEEPSEEK_API_KEY` 显示余额。
+
+### 锁屏任务通知
+
+Android 的「设置 → 通用 → 后台同步」默认关闭。打开后，App 在前台检测到已配对 Mac 有运行中的任务时，会启动静音的同步服务。切到其他 App 或锁屏后，服务继续接收这些对话的更新并写入本地缓存。最后一项任务结束并完成缓存写入后，服务会退出；关闭开关也可停止同步。通知仅显示同步状态，锁屏隐藏。断网、系统停止服务或强制关闭 App 后，重新打开会通过原有连接补齐。大于缓存上限的对话仍需联网加载。
+
+兼容的 iOS 和 Android 安装包可接收 Mac 发出的审批、提问和失败推送。打开会话的工作区并点击「关注任务」，可额外接收这条会话的后续完成通知。锁屏通知仅显示事件类型，点开后由已配对的 App 加载详情。Mac 与对应引擎需在线。
+
+构建支持推送的 App 时，设置 `MOBILELINK_EXPO_PROJECT_ID`。在同一 Expo 项目配置 Android FCM v1 和 iOS APNs。Android 构建还需通过 `T3CODE_ANDROID_GOOGLE_SERVICES_FILE` 指向对应包名的 Firebase 配置文件，iOS 构建需要启用推送的签名配置。启用 Expo 推送访问令牌，将令牌存为 Mac 状态目录下的 `expo-push-access-token`（默认 `~/.mobilecodex/expo-push-access-token`，权限 `0600`）后重启桥接。也可在服务进程中设置 `MOBILELINK_EXPO_PUSH_ACCESS_TOKEN`。App 打开并允许系统通知后会登记此设备。
