@@ -376,6 +376,7 @@ export function harnessConversations(client) {
   let refreshedAt = 0
   const terminalTurns = new Map()
   const navigation = client.followWorkspace ? workspaceNavigation(client) : null
+  const lastProjected = new Map()
   const interactions = client.followInteractions ? harnessInteractions(client) : null
   let modelCatalog, modelCatalogRead, catalogUpdatedAt = 0, catalogAvailable = false
 
@@ -465,6 +466,9 @@ export function harnessConversations(client) {
           list().catch(() => { available = false; return rows ?? [] }),
           navigation?.read(),
         ])
+        // Without the workspace stream we cannot tell archived chats apart; reusing the
+        // last good list beats showing archived sessions among the active ones.
+        if (navigation && !workspace) return lastProjected.get(archived) ?? []
         const archivedIds = new Set(workspace?.archived)
         const pinned = new Map(workspace?.pinned?.map((id, index) => [id, index]))
         const activeChildren = new Map()
@@ -508,6 +512,7 @@ export function harnessConversations(client) {
             return { thread, cwd: row.cwd }
           })))
         }
+        lastProjected.set(archived, projected)
         return projected
       }
       const [snapshot, projected] = await Promise.all([snapshotPromise, projectSessions()])

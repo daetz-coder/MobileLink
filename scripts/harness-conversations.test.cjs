@@ -238,3 +238,20 @@ test('Harness replace frames remove tool cards from the rewritten range', async 
     item.type === 'harnessTool' || item.type === 'commandExecution'), false)
   assert.equal(detail.projection.messages.some((message) => message.text === 'new'), true)
 })
+
+test('Harness keeps archived sessions out of Recents when workspace state is unavailable', async () => {
+  const { harnessConversations } = await import('./harness-conversations.mjs')
+  const time = 1_800_000_000_000
+  const bridge = harnessConversations({
+    list: async () => [
+      { sessionId: 'active-session', cwd: '/project', updatedAt: time },
+      { sessionId: 'archived-session', cwd: '/project', updatedAt: time - 1 },
+    ],
+    followWorkspace: (onFrame, onClose) => {
+      queueMicrotask(onClose)
+      return () => {}
+    },
+  })
+  const shell = await bridge.merge({ threads: [], projects: [] }, false)
+  assert.deepEqual(shell.threads, [])
+})
