@@ -537,7 +537,13 @@ export function createRpcSocket(host) {
   }, 45_000);
   heartbeat.unref();
   const upgrade = (req, socket, head) => {
-    const url = new URL(req.url, "http://localhost");
+    let url;
+    try {
+      url = new URL(req.url, "http://localhost");
+    } catch {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      return true;
+    }
     if (url.pathname !== "/ws") return false;
     if (!takeTicket(url.searchParams.get("wsTicket")))
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
