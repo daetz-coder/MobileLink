@@ -6,7 +6,10 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test scripts/*.test.cjs",
-    "build": "vite build web --outDir ../dist --emptyOutDir"
+    "build": "vite build web --outDir ../dist --emptyOutDir",
+    "android:debug": "bash scripts/android-build.sh debug",
+    "android:release": "bash scripts/android-build.sh release",
+    "android:stop": "bash scripts/android-build.sh stop"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

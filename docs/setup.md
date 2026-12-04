@@ -84,6 +84,27 @@ node scripts/harness-setup.mjs status
 
 MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。在本仓库的 GitHub Actions 中手动运行 **MobileLink Android APK**，成功后从该次运行的 Artifacts 下载并解压 `MobileLink-Android-arm64-test`。APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，仅用于内部安装验证。
 
+### Android 本机构建与调试
+
+本机构建固定使用 `~/.local/share/mobilecodex/jdk-17`（或显式设置的 `JAVA_HOME`）。不要为单次构建把 JDK 下载或解压到 `/private/tmp`、`/tmp` 等临时目录：不同 JDK 路径会让 Gradle 另起 daemon，旧 daemon 会滞留数小时并占用内存。
+
+```sh
+npm run android:debug    # 日常迭代：增量构建，约 40 秒
+npm run android:stop     # 回收后台 Gradle daemon
+npm run android:release  # 自包含 Release APK（R8 + Hermes）
+```
+
+Debug 包不内嵌 JavaScript，真机调试前先做端口反向并启动 Metro：
+
+```sh
+adb -s <序列号> reverse tcp:8081 tcp:8081
+(cd upstream/t3code/apps/mobile && pnpm exec expo start --dev-client --scheme t3code)
+```
+
+只改 JS 时靠 Metro 热更新；改原生代码才需要重新 `npm run android:debug`。Debug 与 Release 使用同一应用 ID，调试包会覆盖手机上已装的 Release 包。
+
+Gradle 堆限制为 3 GB、Kotlin daemon 限制为 2 GB，默认 `org.gradle.workers.max=3`，daemon 空闲 30 分钟回收。16 GB 内存的机器同时运行其他应用时，可用 `MOBILELINK_GRADLE_WORKERS=2` 进一步降低并行度。
+
 ### 用量统计
 
 原生 App 的「设置 → 用量统计」和浏览器工作区的「用量统计」都可以查看这台 Mac 上 Codex、Claude Code 和 DeepSeek Harness 记录的 Token。账号额度取决于各引擎的登录方式。
