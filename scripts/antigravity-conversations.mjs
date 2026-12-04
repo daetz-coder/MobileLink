@@ -543,7 +543,7 @@ function buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline = null
   return turns
 }
 
-async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, appDataDir, fallbackTs, timeline = null) {
+async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, appDataDir, fallbackTs, timeline = null, signal = null) {
   return await new Promise((resolve) => {
     let settled = false
     let buf = ''
@@ -558,17 +558,24 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
       if (settled) return
       settled = true
       clearTimeout(timer)
-      try { child?.kill('SIGTERM') } catch {}
+      signal?.removeEventListener('abort', abort)
+      if (child) terminateChild(child)
       resolve(turns)
     }
+    const abort = () => finish(null)
     const timer = setTimeout(() => finish(build()), 10_000)
     timer.unref?.()
+    if (signal?.aborted) {
+      finish(null)
+      return
+    }
+    signal?.addEventListener('abort', abort, { once: true })
     try {
       const args = ['acp', '--stdio', '--app-data-dir', appDataDir || 'antigravity']
       child = launch(binary, args, { cwd: cwd || homedir(), env: process.env, stdio: ['pipe', 'pipe', 'ignore'] })
       if (!child?.stdout || !child?.stdin) return finish(null)
-      child.once('error', () => finish(null));
-      child.once('close', () => finish(build()));
+      child.once('error', () => finish(null))
+      child.once('close', () => finish(build()))
       child.stdout.on('data', (chunk) => {
         buf += chunk.toString()
         const lines = buf.split('\n')
@@ -1141,8 +1148,11 @@ export async function loadAntigravityConversations(state, {
           const timeline = dbInfo?.isFile()
             ? readStepTimeline(join(convDir, `${current.conversationId}.db`))
             : null
+          cached?.controller?.abort()
+          const controller = new AbortController()
           const next = {
             version,
+            controller,
             read: loadAcpHistory(
               binary,
               launch,
@@ -1152,11 +1162,16 @@ export async function loadAntigravityConversations(state, {
               current.appDataDir,
               current.updatedAt,
               timeline,
+              controller.signal,
             ).catch(() => null),
           }
           acpHistories.delete(current.conversationId)
           acpHistories.set(current.conversationId, next)
-          if (acpHistories.size > 16) acpHistories.delete(acpHistories.keys().next().value)
+          if (acpHistories.size > 16) {
+            const [evictedId, evicted] = acpHistories.entries().next().value
+            evicted.controller?.abort()
+            acpHistories.delete(evictedId)
+          }
           cached = next
         }
         const loaded = await cached.read
