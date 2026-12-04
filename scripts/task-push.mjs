@@ -55,6 +55,7 @@ export function installTaskPush(app, {
       }
     }
   }
+  if (!devices || typeof devices !== "object" || Array.isArray(devices)) devices = {};
   const save = (next) => {
     mkdirSync(state, { recursive: true, mode: 0o700 });
     writeFileSync(path + ".tmp", JSON.stringify(next), { mode: 0o600 });

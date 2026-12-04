@@ -75,3 +75,22 @@ it('keeps result details scoped to the latest recorded run', async () => {
     summary: '[Preview](https://example.com/demo)', files: ['level.gd'], tests: [{ command: 'npm test', exitCode: 0 }],
   })
 })
+
+it('ignores a null task-push state file instead of failing the tick', async () => {
+  const [{ Hono }, { installTaskPush }, { writeFile }] = await Promise.all([
+    import('hono'), import('./task-push.mjs'), import('node:fs/promises'),
+  ])
+  const state = await mkdtemp(join(tmpdir(), 'mobilelink-push-null-'))
+  try {
+    await writeFile(join(state, 'task-push.json'), 'null')
+    const service = installTaskPush(new Hono(), {
+      state, environmentId: 'mac', accessToken: 'test',
+      watchRequests: () => {},
+      readCatalog: async () => ({ threads: [] }),
+    })
+    await service.tick()
+    service.close()
+  } finally {
+    await rm(state, { recursive: true, force: true })
+  }
+})
