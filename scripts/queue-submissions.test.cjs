@@ -1,0 +1,59 @@
+const assert = require("node:assert/strict");
+const { mkdtemp, rm, stat, utimes, writeFile } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { test } = require("node:test");
+
+test("queue submissions are written atomically and deduplicated in flight", async (t) => {
+  const { createQueueSubmissions } = await import("./queue-submissions.cjs");
+  const directory = await mkdtemp(join(tmpdir(), "mc-submissions-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let calls = 0;
+  const submissions = createQueueSubmissions({
+    directory,
+    client: { request: async () => { calls += 1; return { queuedSubmission: { id: "queued-1" } }; } },
+    nativeItems: async () => [],
+  });
+  const input = [{ type: "text", text: "hello" }];
+  const [first, second] = await Promise.all([
+    submissions.add("thread-1", "message-1", input),
+    submissions.add("thread-1", "message-1", input),
+  ]);
+  assert.deepEqual(first, { accepted: true, clientUserMessageId: "message-1", queuedSubmissionId: "queued-1" });
+  assert.deepEqual(second, first);
+  assert.equal(calls, 1);
+  assert.equal((await stat(join(directory, "message-1.json"))).isFile(), true);
+});
+
+test("an unreadable receipt reports a submission conflict", async (t) => {
+  const { createQueueSubmissions, SubmissionConflict } = await import("./queue-submissions.cjs");
+  const directory = await mkdtemp(join(tmpdir(), "mc-submissions-bad-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "message-bad.json"), "{");
+  const submissions = createQueueSubmissions({
+    directory,
+    client: { request: async () => ({}) },
+    nativeItems: async () => [],
+  });
+  await assert.rejects(
+    () => submissions.add("thread-1", "message-bad", [{ type: "text", text: "hello" }]),
+    SubmissionConflict,
+  );
+});
+
+test("old receipts are pruned after the retention window", async (t) => {
+  const { createQueueSubmissions } = await import("./queue-submissions.cjs");
+  const directory = await mkdtemp(join(tmpdir(), "mc-submissions-prune-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "message-old.json");
+  await writeFile(file, "{}");
+  const old = new Date(Date.now() - 8 * 24 * 60 * 60_000);
+  await utimes(file, old, old);
+  const submissions = createQueueSubmissions({
+    directory,
+    client: { request: async () => ({}) },
+    nativeItems: async () => [],
+  });
+  await submissions.prune();
+  await assert.rejects(() => stat(file), { code: "ENOENT" });
+});

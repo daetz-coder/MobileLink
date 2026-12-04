@@ -2,11 +2,14 @@
 
 const { createHash, randomUUID } = require("node:crypto");
 const {
+  link,
   mkdir,
   readFile,
-  writeFile,
+  readdir,
   rename,
+  stat,
   unlink,
+  writeFile,
 } = require("node:fs/promises");
 const { join } = require("node:path");
 
@@ -26,15 +29,28 @@ function createQueueSubmissions({ directory, client, nativeItems }) {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     let receipt = { threadId, fingerprint, status: "pending" };
     let created = false;
+    const initialTemporary = `${path}.${randomUUID()}.tmp`;
     try {
-      await writeFile(path, JSON.stringify(receipt), {
-        flag: "wx",
-        mode: 0o600,
-      });
+      // Link into place so a crash never leaves a truncated receipt at the final name.
+      await writeFile(initialTemporary, JSON.stringify(receipt), { mode: 0o600 });
+      await link(initialTemporary, path);
       created = true;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
-      receipt = JSON.parse(await readFile(path, "utf8"));
+      let raw;
+      try {
+        raw = await readFile(path, "utf8");
+        receipt = JSON.parse(raw);
+      } catch (readError) {
+        if (readError instanceof SyntaxError) {
+          throw new SubmissionConflict(
+            "This message ID belongs to an unreadable receipt. Send the message again.",
+          );
+        }
+        throw readError;
+      }
+    } finally {
+      await unlink(initialTemporary).catch(() => {});
     }
     if (receipt.threadId !== threadId || receipt.fingerprint !== fingerprint) {
       throw new SubmissionConflict(
@@ -84,6 +100,26 @@ function createQueueSubmissions({ directory, client, nativeItems }) {
     return result;
   }
 
+  const retention = 7 * 24 * 60 * 60_000;
+  async function prune() {
+    const now = Date.now();
+    for (const target of [directory, directory + "-promotions"]) {
+      let names;
+      try { names = await readdir(target); } catch { continue; }
+      for (const name of names) {
+        if (!name.endsWith(".json") && !name.endsWith(".tmp")) continue;
+        const path = join(target, name);
+        try {
+          const info = await stat(path);
+          if (info.isFile() && now - info.mtimeMs > retention) await unlink(path);
+        } catch {}
+      }
+    }
+  }
+  const pruneTimer = setInterval(() => { void prune(); }, 6 * 60 * 60_000);
+  pruneTimer.unref?.();
+  void prune();
+
   return {
     add(threadId, clientUserMessageId, input) {
       const key = clientUserMessageId;
@@ -106,6 +142,7 @@ function createQueueSubmissions({ directory, client, nativeItems }) {
       pending.set(key, { signature, promise });
       return promise;
     },
+    prune,
   };
 }
 
