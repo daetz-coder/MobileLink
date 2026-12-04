@@ -13,7 +13,9 @@ export function installThreadRoutes(app, host) {
   const forks = new Map();
   app.post("/api/mobilecodex/threads/:threadId/fork", async (c) => {
     const source = c.req.param("threadId");
-    const { requestId } = await c.req.json().catch(() => ({}));
+    const body = await c.req.json().catch(() => ({}));
+    if (!body || typeof body !== "object") return c.body(null, 400);
+    const { requestId } = body;
     const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
     if (!uuid.test(source) || typeof requestId !== "string" || !uuid.test(requestId)) return c.body(null, 400);
     const existing = forks.get(requestId);

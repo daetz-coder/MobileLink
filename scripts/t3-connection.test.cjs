@@ -158,6 +158,10 @@ test("forking a Codex chat returns the desktop's new ID and retries reuse it", a
   assert.deepEqual(await (await fork(threadId)).json(), { threadId: target });
   assert.deepEqual(await (await fork(threadId)).json(), { threadId: target });
   assert.equal((await fork(randomUUID())).status, 409);
+  const nullBody = await app.request(`/api/mobilecodex/threads/${threadId}/fork`, {
+    method: "POST", body: "null",
+  });
+  assert.equal(nullBody.status, 400);
   assert.equal(calls, 1);
 });
 

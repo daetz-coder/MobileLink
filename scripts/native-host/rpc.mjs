@@ -99,6 +99,7 @@ export function createRpcSocket(host) {
       return snapshot;
     }
     function watch(id, threadId, read, completionMarker, cursor, compact) {
+      if (!streams.has(id) && streams.size >= 32) throw Error("Too many subscriptions");
       let follow;
       let first = true;
       let lastStarted = -Infinity;
@@ -354,10 +355,17 @@ export function createRpcSocket(host) {
             return result(id, await readGitRefs(await knownWorkspace(payload.cwd), payload));
           case "subscribeVcsStatus":
           case "subscribeVcsBranch": {
+            if (!streams.has(id) && streams.size >= 32) throw Error("Too many subscriptions");
             const placeholder = { schedule() {}, stop() {} };
             streams.get(id)?.stop();
             streams.set(id, placeholder);
-            const cwd = await knownWorkspace(payload.cwd);
+            let cwd;
+            try {
+              cwd = await knownWorkspace(payload.cwd);
+            } catch (error) {
+              if (streams.get(id) === placeholder) streams.delete(id);
+              throw error;
+            }
             if (ws.readyState !== WebSocket.OPEN || streams.get(id) !== placeholder) return;
             let busy = false;
             let previous;

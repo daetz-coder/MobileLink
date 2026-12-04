@@ -106,7 +106,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
     },
   });
 
-  const threadSearch = threadSearchReader((id, client, cursor) => views.detail(client, id, { cursor, deferMedia: true }));
+  const threadSearch = threadSearchReader((id, client, cursor) => views.detail(client, id, { cursor, bounded: true, deferMedia: true }));
   async function sendScheduledPrompt(task) {
     const client = openDesktop();
     try {

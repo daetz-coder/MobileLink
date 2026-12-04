@@ -73,6 +73,8 @@ function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
       } catch {
         return;
       }
+      // Server-initiated requests are not responses to our calls.
+      if (!message || typeof message !== "object" || message.method) return;
       const request = pending.get(message.id);
       if (!request) return;
       pending.delete(message.id);
