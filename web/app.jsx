@@ -151,7 +151,7 @@ function Workspace({onUnauthenticated}){
     }finally{if(seq===version.current){buffer.current=null;hydrate(false)}}
   }
   useEffect(()=>{
-    let stopped=false,connected=false,timer,delay=1800
+    let stopped=false,connected=false,dialing=false,timer,handshake,delay=1800
     function scheduleDial(){
       if(stopped||document.hidden)return
       clearTimeout(timer)
@@ -160,12 +160,14 @@ function Workspace({onUnauthenticated}){
       timer=setTimeout(dial,wait)
     }
     function dial(){
-      if(stopped)return
+      if(stopped||dialing)return
       clearTimeout(timer)
+      dialing=true
       rpc.current=connect(msg=>{
         const p=msg.params||{}
         if(msg.method==='mobile/connected'){
-          connected=true;delay=1800
+          connected=true;dialing=false;delay=1800
+          clearTimeout(handshake)
           setOnline(true);silentAct(()=>list())();if(active.current)silentAct(()=>open(active.current))();return
         }
         if(msg.id!=null){setAsks(old=>[...old.filter(x=>x.id!==msg.id),msg]);return}
@@ -174,17 +176,20 @@ function Workspace({onUnauthenticated}){
         if(msg.method==='thread/queue/changed'){silentAct(()=>refreshQueue(p.threadId))();return}
         if(buffer.current)buffer.current.push(msg);else render(old=>updateTurn(old,msg))
       },()=>{
+        dialing=false
+        clearTimeout(handshake)
         if(stopped)return
         connected=false;setOnline(false);setAsks([]);version.current++;buffer.current=null;hydrate(false)
         fetch('/api/session').then(r=>{if(r.status===401)onUnauthenticated?.()},()=>{})
         scheduleDial()
       })
+      handshake=setTimeout(()=>{if(!connected)rpc.current?.close()},10000)
     }
-    const resume=()=>{if(!stopped&&!document.hidden&&!connected){delay=1800;dial()}}
+    const resume=()=>{if(!stopped&&!document.hidden&&!connected&&!dialing){delay=1800;dial()}}
     document.addEventListener('visibilitychange',resume)
     window.addEventListener('online',resume)
     dial()
-    return()=>{stopped=true;clearTimeout(timer);document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume);rpc.current?.close()}
+    return()=>{stopped=true;clearTimeout(timer);clearTimeout(handshake);document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume);rpc.current?.close()}
   },[onUnauthenticated])
   const running=rows.findLast(t=>t.status==='inProgress')
   async function submit(enqueue){
