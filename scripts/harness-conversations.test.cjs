@@ -255,3 +255,24 @@ test('Harness keeps archived sessions out of Recents when workspace state is una
   const shell = await bridge.merge({ threads: [], projects: [] }, false)
   assert.deepEqual(shell.threads, [])
 })
+
+test('Harness ignores malformed session rows and event records', async () => {
+  const { harnessConversations } = await import('./harness-conversations.mjs')
+  const time = 1_800_000_000_000
+  const entry = (seq, type, data) => ({ type: 'event', event: { seq, time: time + seq, type, data, surfaceOp: 'append' } })
+  const bridge = harnessConversations({
+    list: async () => [null, 42, { sessionId: 'guarded-session', cwd: '/project', updatedAt: time }],
+    events: async () => ({
+      cursor: 12,
+      hasMore: false,
+      records: [
+        null,
+        { type: 'event', event: { seq: 10, time: time + 10, type: 'turn/start', data: { turn: 1 } } },
+        entry(11, 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }),
+        entry(12, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'hello' }] } }),
+      ],
+    }),
+  })
+  const detail = await bridge.detail('dsh:guarded-session', { bounded: true })
+  assert.deepEqual(detail.projection.messages.map((message) => message.text), ['hi', 'hello'])
+})

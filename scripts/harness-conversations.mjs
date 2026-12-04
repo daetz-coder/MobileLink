@@ -66,10 +66,10 @@ function applyTurnSummary(thread, turn, waiting = false) {
 
 function lastTurn(records, row) {
   const lifecycle = row.projections?.values?.mobilePushLifecycle
-  const last = records.findLast(({ event }) => event.type === 'turn/start' || event.type === 'turn/end')?.event
+  const last = records.findLast(record => record?.event?.type === 'turn/start' || record?.event?.type === 'turn/end')?.event
   const number = last?.data.turn ?? lifecycle?.openTurn ?? lifecycle?.lastTurnEnd?.turn
   if (!Number.isSafeInteger(number)) return null
-  const started = records.find(({ event }) => event.type === 'turn/start' && event.data.turn === number)?.event
+  const started = records.find(record => record?.event?.type === 'turn/start' && record.event.data?.turn === number)?.event
   const ended = last?.type === 'turn/end' ? last : null
   const reason = ended?.data.reason?.kind ?? (lifecycle?.lastTurnEnd?.turn === number ? lifecycle.lastTurnEnd.reason : null)
   return {
@@ -198,10 +198,13 @@ function historyTurns(id, records, running, live, children, olderPage) {
   const turns = new Map()
   const calls = new Map()
   const childResults = new Map()
-  let currentTurn = records.find(({ event }) => Number.isSafeInteger(event.data?.turn))?.event.data.turn
-  for (const { event } of records) {
-    const { data, time, seq, type, surfaceOp } = event
-    if (Number.isSafeInteger(data?.turn)) currentTurn = data.turn
+  let currentTurn = records.find(record => Number.isSafeInteger(record?.event?.data?.turn))?.event.data.turn
+  for (const record of records) {
+    const event = record?.event
+    if (!event || typeof event !== 'object') continue
+    const { time, seq, type, surfaceOp } = event
+    const data = event.data && typeof event.data === 'object' ? event.data : {}
+    if (Number.isSafeInteger(data.turn)) currentTurn = data.turn
     if (currentTurn == null) continue
     const turn = turns.get(currentTurn) ?? {
       id: runId(id, currentTurn),
@@ -281,7 +284,7 @@ function historyTurns(id, records, running, live, children, olderPage) {
       startedAtMs: child.createdAt,
       completedAtMs,
     }
-    const nextTime = records.find((record) => record.event.time >= child.createdAt)?.event.seq
+    const nextTime = records.find((record) => record?.event?.time >= child.createdAt)?.event.seq
     const index = turn.items.findIndex((entry) => entry.seq >= nextTime)
     if (index < 0) turn.items.push(item)
     else turn.items.splice(index, 0, item)
@@ -404,7 +407,8 @@ export function harnessConversations(client) {
     if (rows && Date.now() - refreshedAt < 1000) return rows
     pending ??= client.list().then(items => {
       refreshedAt = Date.now()
-      return rows = items.filter(row => row.formatStatus !== 'migration-required' && row.cwd &&
+      return rows = (Array.isArray(items) ? items : []).filter(row => row && typeof row === 'object' &&
+        row.formatStatus !== 'migration-required' && row.cwd &&
         typeof row.sessionId === 'string' && Number.isFinite(row.updatedAt))
     }).finally(() => { pending = null })
     return pending
