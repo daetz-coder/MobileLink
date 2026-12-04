@@ -216,10 +216,17 @@ export function usageSummaryReader({
               if (!info.isFile() || info.mtimeMs < minModified) continue
               const version = `${info.ino}:${info.mtimeMs}:${info.size}:${provider === 'claude' && claudePricing}`
               let entry = fileCache.get(path)
-              if (entry?.version !== version) {
-                entry = { version, answer: readRecords(provider, path, claudePricing) }
+              if (entry?.version === version) {
+                entry.at = Date.now()
+                fileCache.delete(path)
                 fileCache.set(path, entry)
-                if (fileCache.size > 512) fileCache.delete(fileCache.keys().next().value)
+              } else {
+                entry = { version, at: Date.now(), answer: readRecords(provider, path, claudePricing) }
+                fileCache.set(path, entry)
+                for (const [cachedPath, cached] of fileCache) {
+                  if (fileCache.size <= 512 && Date.now() - cached.at < 10 * 60_000) break
+                  fileCache.delete(cachedPath)
+                }
               }
               let result
               try { result = await entry.answer }
