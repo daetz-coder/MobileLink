@@ -394,9 +394,9 @@ export function projectTurns(t, turns, queued, defaultModel) {
               ? "running"
               : "completed",
         title: null,
-        startedAt: started,
+        startedAt: raw.at ?? started,
         completedAt: ended,
-        updatedAt: ended || started,
+        updatedAt: raw.at ?? ended ?? started,
       };
       const updates = subagentUpdates(raw);
       if (updates !== null) {

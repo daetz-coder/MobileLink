@@ -41,7 +41,7 @@ const tokenType = "urn:ietf:params:oauth:token-type:access_token";
 
 export function installNativeHost(app, { key, matches, nativeToken, queue, harness, claude, antigravity, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
   uploads, state,
-  readUsage = usageSummaryReader(), usageAccounts = usageAccountReader({ openDesktop, claude, harness }),
+  readUsage = usageSummaryReader({ ...(state ? { antigravityState: state } : {}) }), usageAccounts = usageAccountReader({ openDesktop, claude, harness }),
 }) {
   const bridgeFor = (id) =>
     isHarnessThread(id) ? harness

@@ -12,6 +12,7 @@ function fakeLaunch(scripted) {
     calls.push({ binary, args, cwd: options.cwd })
     const child = new EventEmitter()
     child.stdout = new PassThrough()
+    child.stdin = new PassThrough()
     child.kill = () => {
       child.signalCode = 'SIGTERM'
       child.stdout.end()
@@ -19,6 +20,38 @@ function fakeLaunch(scripted) {
     }
     const handler = scripted[calls.length - 1]
     queueMicrotask(() => handler(child, args))
+    return child
+  }
+  return { launch, calls }
+}
+
+function fakeAcpLaunch(server) {
+  const calls = []
+  const launch = (binary, args, options) => {
+    calls.push({ binary, args, cwd: options.cwd })
+    const child = new EventEmitter()
+    child.stdout = new PassThrough()
+    child.stdin = new PassThrough()
+    child.kill = () => {
+      child.signalCode = 'SIGTERM'
+      child.stdout.end()
+      queueMicrotask(() => child.emit('close', null))
+    }
+    let buffer = ''
+    const kill = child.kill
+    child.kill = () => {
+      kill()
+      child.emit('close', 0)
+    }
+    child.stdin.on('data', (chunk) => {
+      buffer += chunk.toString()
+      const lines = buffer.split('\n')
+      buffer = lines.pop()
+      for (const line of lines) {
+        if (!line.trim()) continue
+        queueMicrotask(() => server(child, JSON.parse(line)))
+      }
+    })
     return child
   }
   return { launch, calls }
@@ -75,6 +108,11 @@ test('antigravity bridge creates, streams, resumes, and manages queue', async ()
     const req1 = '11111111-1111-4111-8111-111111111111'
     const threadId = await bridge.create(workspace, req1, {})
     assert.equal(isAntigravityThread(threadId), true)
+    assert.equal((await bridge.detail(threadId)).projection.thread.runtimeMode, 'full-access')
+    await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'approval-required' })
+    assert.equal((await bridge.detail(threadId)).projection.thread.runtimeMode, 'approval-required')
+    await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'full-access' })
+    assert.equal((await bridge.detail(threadId)).projection.thread.runtimeMode, 'full-access')
 
     await bridge.prompt(threadId, req1, 'First message')
     await new Promise((resolve) => setTimeout(resolve, 40))
@@ -105,6 +143,89 @@ test('antigravity bridge creates, streams, resumes, and manages queue', async ()
     const cat = await bridge.catalog(false)
     assert.equal(cat.threads.length, 1)
     assert.equal(cat.threads[0].id, threadId)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('antigravity supervised turns ask the phone before guarded tools', async () => {
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-acp-'))
+  try {
+    const state = join(root, 'state')
+    const workspace = join(root, 'repo')
+    const fakeBin = join(root, 'agy')
+    mkdirSync(state, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n')
+    chmodSync(fakeBin, 0o755)
+
+    let approval = null
+    const { launch, calls } = fakeAcpLaunch((child, message) => {
+      if (message.id === 1) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }) + '\n')
+      } else if (message.id === 2) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: {
+          sessionId: 'acp-conv-1', models: { currentModelId: 'gemini-4-neon-medium' },
+        } }) + '\n')
+      } else if (message.id === 3) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 3, result: {} }) + '\n')
+      } else if (message.id === 4) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: {
+          sessionUpdate: 'tool_call', toolCallId: 'call-1', name: 'run_command', kind: 'execute',
+          title: 'echo hi', args: { CommandLine: 'echo hi' }, status: 'pending',
+        } } }) + '\n')
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 'perm-1', method: 'session/request_permission', params: {
+          toolCall: { toolCallId: 'call-1', name: 'run_command', kind: 'execute', title: 'echo hi', args: { CommandLine: 'echo hi' } },
+          options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+        } }) + '\n')
+      } else if (message.id === 'perm-1') {
+        approval = message.result
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: {
+          sessionUpdate: 'tool_call_update', toolCallId: 'call-1', name: 'run_command', kind: 'execute',
+          status: 'completed', rawOutput: { output: 'hi', exit_code: 0 },
+        } } }) + '\n')
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: {
+          sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' },
+        } } }) + '\n')
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 4, result: {
+          stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2, cachedReadTokens: 0, thoughtTokens: 1, totalTokens: 13 },
+        } }) + '\n')
+      }
+    })
+
+    const bridge = await loadAntigravityConversations(state, {
+      home: join(root, 'agy-home'),
+      configuredBinary: fakeBin,
+      launch,
+    })
+    const req = '33333333-3333-4333-8333-333333333333'
+    const threadId = await bridge.create(workspace, req, {})
+    await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'approval-required' })
+    await bridge.prompt(threadId, req, 'run echo hi')
+
+    let detail
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      detail = await bridge.detail(threadId)
+      if (detail.projection.thread.pendingRuntimeRequest) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(detail.projection.thread.pendingRuntimeRequest)
+    assert.equal(detail.projection.turnItems.some((item) => item.type === 'approval_request'), true)
+
+    await bridge.dispatch({
+      type: 'runtime-request.respond',
+      threadId,
+      requestId: detail.projection.thread.pendingRuntimeRequest.id,
+      decision: 'accept',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+
+    assert.deepEqual(approval, { outcome: { outcome: 'selected', optionId: 'allow' } })
+    const settled = await bridge.detail(threadId)
+    assert.equal(settled.projection.thread.pendingRuntimeRequest, null)
+    assert.equal(settled.projection.thread.status, 'completed')
+    assert.ok(calls[0].args.includes('acp'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

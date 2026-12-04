@@ -79,7 +79,7 @@ export function usageRecords(provider, rows, file = '', priceClaude = true) {
       if (previous) for (const field of fields) tokens[field] = Math.max(tokens[field], previous.tokens[field])
       const costUsd = priceClaude ? claudeCost(model, usage, tokens) : undefined
       record = { at: previous?.at ?? timestamp(row.timestamp), model, session: row.sessionId || session, tokens, costUsd }
-    } else {
+    } else if (provider === 'dsh') {
       const event = row.data
       if (row.type === 'session') {
         session = row.id ?? session
@@ -106,8 +106,20 @@ export function usageRecords(provider, rows, file = '', priceClaude = true) {
       key = lastAttempt?.step === step ? lastAttempt.key : `${session}:${row.seq}`
       lastAttempt = { step, key }
       record = { at: timestamp(row.time), model, session, tokens }
+    } else if (provider === 'antigravity') {
+      const usage = row.usage
+      if (!usage) continue
+      const tokens = {
+        uncachedInputTokens: count(usage.input_tokens),
+        cachedInputTokens: count(usage.cache_read_tokens),
+        cacheCreationTokens: 0,
+        outputTokens: count(usage.output_tokens),
+        reasoningTokens: count(usage.thinking_tokens),
+      }
+      key = `${row.session ?? session}:${row.timestamp}`
+      record = { at: timestamp(row.timestamp), model: modelName(row.model), session: row.session ?? session, tokens }
     }
-    if (Number.isFinite(record.at) && total(record.tokens) > 0) records.set(key, record)
+    if (record && Number.isFinite(record.at) && total(record.tokens) > 0) records.set(key, record)
   }
   return records
 }
@@ -128,6 +140,7 @@ async function readRecords(provider, path, priceClaude) {
         const row = JSON.parse(line)
         const relevant = provider === 'claude' ? row.type === 'assistant' :
           provider === 'codex' ? row.type === 'session_meta' || row.type === 'turn_context' || row.payload?.type === 'token_count' :
+          provider === 'antigravity' ? Boolean(row.usage && row.timestamp) :
           /^(session(?:\/end-seed)?|request\/header|subagent\/descriptor|assistant\/(?:message|attempt)|llm\/retry-started)$/.test(row.type)
         if (!relevant) continue
         // Keep only usage metadata while reading transcripts, even for very large tool outputs.
@@ -137,7 +150,9 @@ async function readRecords(provider, path, priceClaude) {
         } else if (provider === 'codex') {
           const { type, info, id, model } = row.payload ?? {}
           rows.push({ type: row.type, timestamp: row.timestamp, payload: { type, info, id, model } })
-        } else {
+        } else if (provider === 'antigravity') {
+          rows.push(row)
+        } else if (provider === 'dsh') {
           const { turn, step, usage, header, agentModel, stream } = row.data ?? {}
           const chunk = Array.isArray(stream) ? stream.findLast(part => part.chunk?.type === 'usage')?.chunk : null
           rows.push({ type: row.type, time: row.time, seq: row.seq, id: row.id, isSeeded: row.isSeeded,
@@ -161,6 +176,7 @@ export function usageSummaryReader({
   codexHome = process.env.CODEX_HOME || join(homedir(), '.codex'),
   claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
   dshHome = process.env.DSH_HOME || join(homedir(), '.dsh'),
+  antigravityState,
   priceClaude = !process.env.ANTHROPIC_BASE_URL && !process.env.CLAUDE_CODE_USE_BEDROCK &&
     !process.env.CLAUDE_CODE_USE_VERTEX && !process.env.CLAUDE_CODE_USE_FOUNDRY,
 } = {}) {
@@ -168,6 +184,7 @@ export function usageSummaryReader({
     codex: [[join(codexHome, 'sessions'), '**/rollout-*.jsonl'], [join(codexHome, 'archived_sessions'), 'rollout-*.jsonl']],
     claude: [[join(claudeHome, 'projects'), '**/*.jsonl']],
     dsh: [[join(dshHome, 'sessions'), '**/session.v4.jsonl.zstd']],
+    ...(antigravityState ? { antigravity: [[join(antigravityState, 'antigravity'), 'usage.jsonl']] } : {}),
   }
   const recent = new Map()
   const fileCache = new Map()
