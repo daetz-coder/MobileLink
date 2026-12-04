@@ -242,6 +242,7 @@ export function usageSummaryReader({
       }
       const groups = new Map(), sessions = new Set()
       for (const record of records.values()) {
+        if (!Number.isFinite(record.at) || Math.abs(record.at) > 8.64e15) continue
         if (record.at < sinceTime || record.at > untilTime) continue
         const parts = Object.fromEntries(format.formatToParts(record.at).map(({ type, value }) => [type, value]))
         const day = `${parts.year}-${parts.month}-${parts.day}`

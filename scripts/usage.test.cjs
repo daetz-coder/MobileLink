@@ -6,6 +6,11 @@ const { test } = require('node:test')
 const { DatabaseSync } = require('node:sqlite')
 const { zstdCompressSync } = require('node:zlib')
 
+// Pricing defaults depend on the caller's shell; keep this suite hermetic.
+for (const name of ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) {
+  delete process.env[name]
+}
+
 test('usage groups three engines in local time and counts retries, cache traffic and deduplicated history', async t => {
   const { usageSummaryReader } = await import('./usage-history.mjs')
   const root = await mkdtemp(join(tmpdir(), 'mobilecodex-usage-test-'))
@@ -44,6 +49,7 @@ test('usage groups three engines in local time and counts retries, cache traffic
     dshPart('llm/retry-started', 3),
     dshPart('assistant/attempt', 4, { inputTokens: 1 }),
     dshPart('assistant/message', 5, { inputTokens: 2, outputTokens: 3, cacheWriteTokens: 1 }),
+    { type: 'assistant/message', seq: 6, time: 1e300, data: { turn: 1, step: 9, usage: { inputTokens: 9 } } },
   ])
   const read = usageSummaryReader(homes)
   const result = await read({ sinceDay: '2026-12-02', untilDay: '2026-12-02', timeZone: 'Asia/Shanghai', resolution: 'hour' })
