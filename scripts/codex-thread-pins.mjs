@@ -6,7 +6,10 @@ export function codexThreadPins(state) {
   let saved = [];
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
-    if (Array.isArray(parsed)) saved = parsed;
+    if (Array.isArray(parsed)) {
+      saved = parsed.filter(entry => Array.isArray(entry) && typeof entry[0] === "string" &&
+        entry[1] && typeof entry[1] === "object" && !Array.isArray(entry[1]));
+    }
   } catch (error) {
     if (error.code !== "ENOENT") {
       console.error("Failed to parse codex-thread-pins state, resetting:", error.message);
