@@ -506,3 +506,48 @@ test("thread.delete only removes a side chat that was never used", async () => {
   assert.deepEqual(await run([{ id: "turn-1" }]), ["thread/read"]);
   assert.deepEqual(await run([]), ["thread/read", "thread/delete"]);
 });
+
+test("message dispatch validates the delivery mode and queued model before side effects", async () => {
+  const { dispatch } = await import("./t3-desktop.mjs");
+  const threadId = randomUUID();
+  const calls = [];
+  const desktop = {
+    async call(method, params) {
+      calls.push([method, params]);
+      if (method === "thread/read") return { thread: { id: threadId, model: "model-a" } };
+      return {};
+    },
+  };
+  const queued = [];
+  const queue = { add: async (...args) => queued.push(args) };
+
+  await assert.rejects(dispatch(desktop, queue, {
+    type: "message.dispatch", threadId, messageId: "message-1", text: "hi",
+  }), /Unsupported delivery mode/);
+  assert.deepEqual(calls, []);
+
+  await assert.rejects(dispatch(desktop, queue, {
+    type: "message.dispatch", threadId, messageId: "message-1", text: "hi",
+    modelSelection: { model: "model-b" },
+    dispatchMode: { type: "queue_after_active" },
+  }), /cannot change the model/);
+  assert.deepEqual(queued, []);
+
+  await dispatch(desktop, queue, {
+    type: "message.dispatch", threadId, messageId: "message-1", text: "hi",
+    modelSelection: { model: "model-a" },
+    dispatchMode: { type: "queue_after_active" },
+  });
+  assert.deepEqual(queued, [[threadId, "message-1", [{ type: "text", text: "hi" }]]]);
+});
+
+test("an image-only queued message gets a visible label", async () => {
+  const { getQueueMessage } = require("./desktop-queue.cjs");
+  assert.equal(getQueueMessage({
+    id: "queued-1", input: [{ type: "localImage", path: "/tmp/capture.png" }],
+  }).text, "[图片]");
+  assert.equal(getQueueMessage({
+    id: "queued-2",
+    input: [{ type: "localImage", path: "/tmp/a.png" }, { type: "localImage", path: "/tmp/b.png" }],
+  }).text, "[图片 ×2]");
+});

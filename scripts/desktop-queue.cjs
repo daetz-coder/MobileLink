@@ -120,10 +120,12 @@ function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
 
 function getQueueMessage(item) {
   const textInputs = item.input.filter((part) => part.type === "text");
+  const images = item.input.filter((part) => part.type === "localImage" && typeof part.path === "string");
+  const text = textInputs.map((part) => part.text).join("\n");
   return {
     id: item.id,
     ...(item.clientUserMessageId ? { clientUserMessageId: item.clientUserMessageId } : {}),
-    text: textInputs.map((part) => part.text).join("\n"),
+    text: text || (images.length ? (images.length === 1 ? "[图片]" : `[图片 ×${images.length}]`) : ""),
     revision: createHash("sha256").update(JSON.stringify(item.input)).digest("hex"),
     editable: textInputs.length === 1 && !textInputs[0].text_elements?.length,
     deletable: true,
@@ -357,4 +359,4 @@ function installDesktopQueueRoutes(app, { queue = createDesktopQueue() } = {}) {
   });
 }
 
-module.exports = { createQueueClient, createDesktopQueue, installDesktopQueueRoutes, resolveCodexBinary };
+module.exports = { createQueueClient, createDesktopQueue, installDesktopQueueRoutes, resolveCodexBinary, getQueueMessage };

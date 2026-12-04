@@ -671,6 +671,7 @@ export async function dispatch(client, queue, c, attachments) {
       ...(attachments?.images ?? []).map(({ path }) => ({ type: "localImage", path })),
     ];
     if (!input.length) throw Error("Message is empty.");
+    const mode = c.dispatchMode?.type;
     const latestTurn = async () => (await client.call("thread/turns/list", { threadId, limit: 1 })).data[0];
     const startMessage = async () => {
       const effort = c.modelSelection?.options?.find((option) => option.id === "reasoningEffort")?.value;
@@ -682,9 +683,18 @@ export async function dispatch(client, queue, c, attachments) {
         ...(typeof effort === "string" ? { effort } : {}),
       });
     };
-    if (c.dispatchMode?.type === "queue_after_active" || c.explicitQueue) {
+    if (mode === "queue_after_active" || c.explicitQueue) {
+      const requestedModel = c.modelSelection?.model && c.modelSelection.model !== "default"
+        ? c.modelSelection.model : null;
+      if (requestedModel) {
+        const { thread } = await client.call("thread/read", { threadId, includeTurns: false });
+        if (thread?.model && thread.model !== requestedModel)
+          throw Error("Queued messages cannot change the model. Send this message immediately instead.");
+      }
       await queue.add(threadId, c.messageId, input);
     } else {
+      if (!["steer_active", "restart_active", "start_immediately"].includes(mode))
+        throw Error("Unsupported delivery mode: " + (mode ?? "missing"));
       await client.call("thread/resume", { threadId, excludeTurns: true });
       if (c.dispatchMode?.type === "steer_active")
         await client.call("turn/steer", {
@@ -706,7 +716,7 @@ export async function dispatch(client, queue, c, attachments) {
           await wait(250);
         }
         await startMessage();
-      } else if (c.dispatchMode.type === "start_immediately") {
+      } else if (c.dispatchMode?.type === "start_immediately") {
         if (c.deliveryIntent === "steer") {
           const active = (await client.call("thread/turns/list", { threadId, limit: 1 })).data.find(
             (t) => t.status === "inProgress",
@@ -720,7 +730,7 @@ export async function dispatch(client, queue, c, attachments) {
           }
           await startMessage();
         }
-      } else throw Error("Unsupported delivery mode: " + c.dispatchMode.type);
+      } else throw Error("Unsupported delivery mode: " + (c.dispatchMode?.type ?? "missing"));
     }
   } else if (c.type === "run.interrupt" || c.type === "thread.stop") {
     const turnId =
