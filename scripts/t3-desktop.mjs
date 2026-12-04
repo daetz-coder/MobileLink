@@ -731,7 +731,11 @@ export async function dispatch(client, queue, c, attachments) {
     if (turnId) await client.call("turn/interrupt", { threadId, turnId });
   } else if (c.type === "thread.archive" || c.type === "thread.unarchive") {
     await client.call(c.type.replace(".", "/"), { threadId });
-  } else if (c.type === "thread.delete" && c.onlyIfUnused !== true) {
+  } else if (c.type === "thread.delete") {
+    if (c.onlyIfUnused === true) {
+      const { thread } = await client.call("thread/read", { threadId, includeTurns: true });
+      if (thread?.turns?.length) return;
+    }
     await client.call("thread/delete", { threadId });
   } else if (c.type === "thread.metadata.update" && c.title?.trim()) {
     await client.call("thread/name/set", { threadId, name: c.title.trim() });

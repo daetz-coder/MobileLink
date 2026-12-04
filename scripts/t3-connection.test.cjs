@@ -485,3 +485,24 @@ test("a mobile shell sees one pending review and forwards the decision to its ow
   assert.deepEqual(answers, [{ owner: desktopSockets[0], id: 42, answer: { decision: "accept" } }]);
   await frame((value) => value.kind === "thread.updated" && value.thread.pendingRuntimeRequest === null);
 });
+
+test("thread.delete only removes a side chat that was never used", async () => {
+  const { dispatch } = await import("./t3-desktop.mjs");
+  const threadId = randomUUID();
+  const run = async (turns) => {
+    const calls = [];
+    const desktop = {
+      async call(method, params) {
+        calls.push(method);
+        if (method === "thread/read") return { thread: { id: threadId, turns } };
+        return {};
+      },
+    };
+    await dispatch(desktop, { list: async () => [] }, {
+      type: "thread.delete", threadId, onlyIfUnused: true,
+    });
+    return calls;
+  };
+  assert.deepEqual(await run([{ id: "turn-1" }]), ["thread/read"]);
+  assert.deepEqual(await run([]), ["thread/read", "thread/delete"]);
+});
