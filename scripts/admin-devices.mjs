@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const token = () => randomBytes(24).toString("base64url");
@@ -65,8 +66,21 @@ export function adminDeviceStore(state, clock = Date.now) {
     list: () => list.all(),
     has: (id) => Boolean(deviceExists.get(id)),
     settings() {
+      const defaults = { terminalIdleMinutes: 20, scheduledPromptsEnabled: true };
       const stored = readSettings.get();
-      return stored ? JSON.parse(stored.value) : { terminalIdleMinutes: 20, scheduledPromptsEnabled: true };
+      if (!stored) return defaults;
+      try {
+        const parsed = JSON.parse(stored.value);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaults;
+        return {
+          terminalIdleMinutes: Number.isFinite(parsed.terminalIdleMinutes) && parsed.terminalIdleMinutes > 0
+            ? parsed.terminalIdleMinutes : defaults.terminalIdleMinutes,
+          scheduledPromptsEnabled: typeof parsed.scheduledPromptsEnabled === "boolean"
+            ? parsed.scheduledPromptsEnabled : defaults.scheduledPromptsEnabled,
+        };
+      } catch {
+        return defaults;
+      }
     },
     updateSettings(value) {
       saveSettings.run(JSON.stringify(value));
@@ -77,7 +91,7 @@ export function adminDeviceStore(state, clock = Date.now) {
   };
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [action, ...rest] = process.argv.slice(2);
   const state = process.env.MOBILECODEX_STATE || join(homedir(), ".mobilecodex");
   const devices = adminDeviceStore(state);

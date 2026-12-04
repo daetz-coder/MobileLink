@@ -21,6 +21,14 @@ export function installAdminSchedules(app, { state, sendPrompt, workspaceForThre
   const expire = db.prepare("UPDATE prompts SET status = 'failed', error = 'Delivery was interrupted. Check the chat and schedule again.' WHERE status = 'sending' AND claimed_at < ?");
   const finish = db.prepare("UPDATE prompts SET status = ?, error = ? WHERE id = ?");
   const cancel = db.prepare("UPDATE prompts SET status = 'cancelled' WHERE id = ? AND status = 'scheduled'");
+  const prune = db.prepare("DELETE FROM prompts WHERE NOT (" + active + ") AND due_at < ?");
+  const retention = 30 * 24 * 60 * 60 * 1000;
+  const pruneHistory = () => {
+    try { prune.run(clock() - retention); } catch {}
+  };
+  pruneHistory();
+  const pruneTimer = setInterval(pruneHistory, 24 * 60 * 60 * 1000);
+  pruneTimer.unref();
   let delivering = false;
   let closed = false;
   async function deliver() {
@@ -77,6 +85,7 @@ export function installAdminSchedules(app, { state, sendPrompt, workspaceForThre
     deliver,
     close() {
       clearInterval(timer);
+      clearInterval(pruneTimer);
       closed = true;
       if (!delivering) {
         try { db.close(); } catch {}
