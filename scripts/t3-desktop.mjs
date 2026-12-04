@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { WebSocket } from "ws";
+import { desktopImageAttachments, desktopToolOutput } from "./thread-media.mjs";
+import { withAttachmentPaths } from "./thread-uploads.mjs";
 
 const iso = (seconds) => new Date((seconds ?? 0) * 1000).toISOString();
 const source = { createdBy: "user", creationSource: "provider" };
+const agentParentId = (thread) =>
+  thread.parentThreadId ?? thread.source?.subAgent?.thread_spawn?.parent_thread_id ?? null;
 const projectId = (cwd) =>
   createHash("sha256")
     .update(cwd || homedir())
@@ -43,7 +48,10 @@ export function desktopClient(onEvent = () => {}, onClosed = () => {}) {
     });
   }
   const ready = new Promise((resolve, reject) => {
-    socket.once("error", reject);
+    socket.on("error", (error) => {
+      reject(error);
+      socket.terminate();
+    });
     socket.once("close", () => reject(Error("Mac disconnected")));
     socket.once("open", () =>
       send("initialize", {
@@ -57,16 +65,26 @@ export function desktopClient(onEvent = () => {}, onClosed = () => {}) {
   });
   ready.catch(() => {});
   socket.on("message", (raw) => {
-    const m = JSON.parse(raw);
-    if (m.method) {
-      onEvent(m);
+    let m;
+    try {
+      m = JSON.parse(raw);
+    } catch {
+      socket.terminate();
       return;
     }
-    const p = pending.get(m.id);
+    if (m?.method) {
+      try {
+        onEvent(m);
+      } catch (error) {
+        console.error("Desktop event handler failed:", error);
+      }
+      return;
+    }
+    const p = pending.get(m?.id);
     if (!p) return;
     clearTimeout(p.timer);
     pending.delete(m.id);
-    if (m.error) p.reject(Object.assign(Error(m.error.message), { rpcError: true }));
+    if (m.error) p.reject(Object.assign(Error(m.error.message || "RPC error"), { rpcError: true }));
     else p.resolve(m.result);
   });
   socket.on("close", () => {
@@ -83,26 +101,36 @@ export function desktopClient(onEvent = () => {}, onClosed = () => {}) {
       return send(method, params);
     },
     close: () => socket.terminate(),
-    respond: (id, result) => socket.send(JSON.stringify({ id, result })),
+    respond: (id, result) => {
+      if (socket.readyState !== WebSocket.OPEN) throw Error("Mac disconnected");
+      socket.send(JSON.stringify({ id, result }));
+    },
   };
 }
 
 export function threadShell(t, archived = false, defaultModel = "default") {
   const active = t.status?.type === "active";
   const providerInstanceId = t.providerInstanceId || "codex";
+  const parentThreadId = agentParentId(t);
   return {
     ...source,
     id: t.id,
     projectId: projectId(t.cwd),
-    title: t.name || t.preview?.trim() || t.id,
+    title: t.name || t.agentNickname || t.preview?.trim() || t.id,
     providerInstanceId,
-    modelSelection: { instanceId: providerInstanceId, model: t.model || defaultModel },
+    modelSelection: {
+      instanceId: providerInstanceId, model: t.model || defaultModel,
+      ...(t.reasoningEffort ? { options: [{ id: "reasoningEffort", value: t.reasoningEffort }] } : {}),
+    },
     runtimeMode: "approval-required",
     interactionMode: "default",
     branch: t.gitInfo?.branch || null,
     worktreePath: t.cwd || null,
     activeProviderThreadId: null,
-    lineage: { rootThreadId: t.id, parentThreadId: null, relationshipToParent: null },
+    lineage: {
+      rootThreadId: parentThreadId ? (t.sessionId && t.sessionId !== t.id ? t.sessionId : parentThreadId) : t.id,
+      parentThreadId, relationshipToParent: parentThreadId ? "subagent" : null,
+    },
     forkedFrom: null,
     latestRunId: null,
     activeRunId: null,
@@ -124,8 +152,44 @@ export function threadShell(t, archived = false, defaultModel = "default") {
 
 // Terminal turn times are immutable until the desktop reports new activity.
 const recentTurnTimes = new Map();
+const activeTimedThreads = new Set();
 
-export async function shellSnapshot(client, archived = false, defaultModel, queue) {
+async function applyActiveSubagentCounts(client, threads) {
+  const listed = new Map(threads
+    .filter((thread) => thread.lineage.relationshipToParent !== "subagent")
+    .map((thread) => [thread.id, thread]));
+  const children = new Map();
+  let cursor;
+  do {
+    // Codex's normal thread catalog omits its provider-native children.
+    const page = await client.call("thread/loaded/list", { cursor, limit: 100 });
+    const candidates = page.data.filter((id) => !listed.has(id));
+    for (let index = 0; index < candidates.length; index += 16) {
+      await Promise.all(candidates.slice(index, index + 16).map(async (threadId) => {
+        const result = await client.call("thread/read", { threadId, includeTurns: false }).catch(() => null);
+        if (result?.thread && agentParentId(result.thread)) children.set(threadId, result.thread);
+      }));
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  for (const child of children.values()) {
+    if (child.status?.type !== "active") continue;
+    const visited = new Set([child.id]);
+    let parentId = agentParentId(child);
+    while (parentId && !visited.has(parentId)) {
+      visited.add(parentId);
+      const parent = listed.get(parentId);
+      if (parent) {
+        parent.activeSubagentCount = (parent.activeSubagentCount ?? 0) + 1;
+        break;
+      }
+      const ancestor = children.get(parentId);
+      parentId = ancestor ? agentParentId(ancestor) : child.sessionId;
+    }
+  }
+}
+
+export async function shellSnapshot(client, archived = false, defaultModel, queue, { indexed = false } = {}) {
   const threads = [],
     projects = new Map();
   let cursor;
@@ -135,6 +199,7 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       limit: 100,
       archived,
       sortKey: "updated_at",
+      ...(indexed ? { useStateDbOnly: true } : {}),
     });
     for (const t of page.data) {
       const row = threadShell(t, archived, defaultModel);
@@ -153,10 +218,22 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
     cursor = page.nextCursor;
   } while (cursor);
   // thread/list is ordered by last activity. Request timestamps without message bodies.
-  const timedRows = threads.filter(
-    (row, index) => row.status === "running" || (!archived && index < 10),
-  );
+  const timedRows = threads.filter((row, index) => {
+    if (row.status === "running") {
+      activeTimedThreads.add(row.id);
+      if (activeTimedThreads.size > 1024) activeTimedThreads.delete(activeTimedThreads.values().next().value);
+      return true;
+    }
+    if (activeTimedThreads.has(row.id)) return true;
+    const cached = recentTurnTimes.get(row.id);
+    if (cached?.updatedAt === row.updatedAt) {
+      Object.assign(row, cached.timing);
+      return false;
+    }
+    return !archived && index < 10;
+  });
   await Promise.all([
+    !archived && threads.length > 0 && applyActiveSubagentCounts(client, threads).catch(() => {}),
     queue?.counts(threads.map(thread => thread.id)).then(counts => {
       for (const thread of threads) {
         const count = counts.get(thread.id);
@@ -164,11 +241,6 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       }
     }).catch(() => {}),
     ...timedRows.map(async (row) => {
-      const cached = recentTurnTimes.get(row.id);
-      if (row.status === "idle" && cached?.updatedAt === row.updatedAt) {
-        Object.assign(row, cached.timing);
-        return;
-      }
       const page = await client
         .call("thread/turns/list", {
           threadId: row.id,
@@ -189,9 +261,10 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       const cacheable = !active && row.status === "idle";
       Object.assign(row, timing);
       if (active && row.status === "running") row.activeRunId = turn.id;
+      if (!active && row.status !== "running") activeTimedThreads.delete(row.id);
       if (cacheable) {
         recentTurnTimes.set(row.id, { updatedAt: row.updatedAt, timing });
-        if (recentTurnTimes.size > 32) recentTurnTimes.delete(recentTurnTimes.keys().next().value);
+        if (recentTurnTimes.size > 1024) recentTurnTimes.delete(recentTurnTimes.keys().next().value);
       } else recentTurnTimes.delete(row.id);
     }),
   ]);
@@ -209,7 +282,42 @@ export function queueRunId(q) {
   return "queue:" + q.id + ":" + (q.revision || "legacy");
 }
 
-export function projectTurns(t, turns, queued, defaultModel, { deferMedia = false } = {}) {
+const agentStatuses = {
+  pendingInit: "pending", started: "running", running: "running",
+  completed: "completed", interrupted: "interrupted", errored: "failed",
+  failed: "failed", shutdown: "cancelled", notFound: "cancelled",
+};
+
+function subagentUpdates(raw) {
+  if (raw.type === "subAgentActivity") {
+    return [{
+      id: raw.agentThreadId, childThreadId: raw.agentThreadId, title: raw.agentPath,
+      status: agentStatuses[raw.kind], model: raw.model, effort: raw.reasoningEffort,
+    }];
+  }
+  if (raw.type === "collabAgentToolCall") {
+    const isSpawn = raw.tool === "spawnAgent";
+    const receivers = new Set([...(raw.receiverThreadIds ?? []), ...Object.keys(raw.agentsStates ?? {})]);
+    receivers.delete(raw.senderThreadId);
+    if (isSpawn && !receivers.size) receivers.add(null);
+    return [...receivers].map((id) => {
+      const state = raw.agentsStates?.[id];
+      return {
+        id: id ?? raw.id, childThreadId: id,
+        ...(isSpawn ? { prompt: raw.prompt, model: raw.model, effort: raw.reasoningEffort } : {}),
+        status: agentStatuses[state?.status] ??
+          (isSpawn ? raw.status === "failed" ? "failed" : id ? "running" : "pending" : undefined),
+        result: state?.message,
+      };
+    });
+  }
+  return raw.type === "providerSubagent" ? [{
+    id: raw.id, title: raw.title, prompt: raw.prompt, model: raw.model,
+    status: raw.status === "inProgress" ? "running" : raw.status, result: raw.output,
+  }] : null;
+}
+
+export function projectTurns(t, turns, queued, defaultModel) {
   const thread = threadShell(t, false, defaultModel);
   const p = { thread, updatedAt: thread.updatedAt };
   for (const key of [
@@ -251,6 +359,7 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
       ...extra,
     });
   }
+  const agents = new Map();
   for (const turn of turns) {
     const started = turn.startedAt == null ? thread.createdAt : iso(turn.startedAt);
     const ended = turn.completedAt == null ? null : iso(turn.completedAt);
@@ -289,13 +398,78 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
         completedAt: ended,
         updatedAt: ended || started,
       };
+      const updates = subagentUpdates(raw);
+      if (updates !== null) {
+        for (const update of updates) {
+          if (!update.id || (update.childThreadId &&
+              [t.id, thread.lineage.parentThreadId].includes(update.childThreadId))) continue;
+          let agent = agents.get(update.id);
+          const childThreadId = update.childThreadId ?? null;
+          const at = raw.at ?? base.updatedAt;
+          const itemStart = Number.isFinite(raw.startedAtMs) ? new Date(raw.startedAtMs).toISOString() : started;
+          const itemEnd = Number.isFinite(raw.completedAtMs) ? new Date(raw.completedAtMs).toISOString() : at;
+          if (!agent) {
+            if (!update.status) continue;
+            const itemId = raw.id + ":subagent:" + update.id;
+            const provider = thread.providerInstanceId;
+            const record = {
+              id: "subagent:" + update.id, threadId: t.id, runId: turn.id,
+              parentNodeId: turn.id, createdBy: "agent", origin: "provider_native",
+              driver: provider, providerInstanceId: provider, providerThreadId: null,
+              childThreadId, nativeTaskRef: null, model: null, title: null,
+              prompt: "", result: null, startedAt: itemStart, completedAt: null,
+            };
+            const item = {
+              ...base, id: itemId, ordinal: p.turnItems.length, type: "subagent",
+              subagentId: record.id, origin: record.origin, driver: provider,
+              providerInstanceId: provider, childThreadId, startedAt: itemStart,
+            };
+            agent = { record, item };
+            agents.set(update.id, agent);
+            p.subagents.push(record);
+            p.turnItems.push(item);
+            p.visibleTurnItems.push({
+              position: item.ordinal, visibility: "local", sourceThreadId: t.id, sourceItemId: itemId, item,
+            });
+          }
+          const { record, item } = agent;
+          const agentStatus = update.status ?? record.status;
+          const running = ["pending", "running", "waiting"].includes(agentStatus);
+          const completedAt = running || agentStatus === "idle" ? null :
+            record.status === agentStatus ? record.completedAt : itemEnd;
+          Object.assign(record, {
+            title: update.title || record.title,
+            model: update.model || record.model,
+            prompt: update.prompt || record.prompt,
+            result: update.result || record.result,
+            status: agentStatus, updatedAt: at,
+            completedAt,
+          });
+          if (record.model && update.effort) record.modelSelection = {
+            instanceId: thread.providerInstanceId, model: record.model,
+            options: [{ id: "reasoningEffort", value: update.effort }],
+          };
+          Object.assign(item, {
+            title: record.title, prompt: record.prompt, result: record.result,
+            status: record.status,
+            completedAt: record.completedAt, updatedAt: at,
+          });
+        }
+        continue;
+      }
       let item;
-      if (raw.type === "userMessage" || raw.type === "agentMessage") {
+      const attachments = desktopImageAttachments(t.id, turn.id, raw);
+      if (raw.type === "userMessage" || raw.type === "agentMessage" ||
+          (raw.type === "imageGeneration" && attachments.length > 0)) {
         const user = raw.type === "userMessage";
         const text = user
-          ? raw.content.map((x) => (x.type === "text" ? x.text : JSON.stringify(x))).join("\n")
-          : raw.text;
-        const streaming = raw.streaming ?? (!user && status === "running" && raw === turn.items.at(-1));
+          ? raw.content.flatMap((part) =>
+              part.type === "text" ? [part.text] :
+                ["image", "localImage"].includes(part.type) ? [] : [JSON.stringify(part)],
+            ).join("\n")
+          : raw.text ?? "";
+        const streaming = raw.type !== "imageGeneration" &&
+          (raw.streaming ?? (!user && status === "running" && raw === turn.items.at(-1)));
         const messageId = (user && raw.clientId) || raw.id;
         const msg = {
           ...source,
@@ -305,10 +479,10 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
           nodeId: null,
           role: user ? "user" : "assistant",
           text,
-          attachments: [],
+          attachments,
           streaming,
-          createdAt: started,
-          updatedAt: ended || started,
+          createdAt: raw.at ?? started,
+          updatedAt: raw.at ?? ended ?? started,
         };
         p.messages.push(msg);
         item = {
@@ -317,7 +491,7 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
           type: user ? "user_message" : "assistant_message",
           messageId,
           text,
-          attachments: [],
+          attachments,
           streaming,
           inputIntent: "turn_start",
         };
@@ -350,18 +524,16 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
           ...(typeof raw.newStr === "string" ? { newStr: raw.newStr } : {}),
         };
       } else {
-        let output = raw.type === "harnessTool" ? raw.output : raw;
-        if (deferMedia && raw.type === "imageGeneration" && typeof raw.result === "string") {
-          // Keep the tool record and saved-file reference. Full transcripts retain the image bytes.
-          const { result, ...metadata } = raw;
-          output = metadata;
-        }
+        const { result, ...imageMetadata } = raw.type === "imageGeneration" ? raw : {};
         item = {
           ...base,
           type: "dynamic_tool",
-          toolName: raw.tool || raw.type,
+          toolName: raw.type === "imageView" ? "view_image" :
+            raw.server && raw.tool ? `${raw.server}.${raw.tool}` : raw.tool || raw.type,
           input: raw.arguments || {},
-          output,
+          ...(raw.type === "imageView" && typeof raw.path === "string" && raw.path.trim()
+            ? { viewedImagePath: raw.path } : {}),
+          output: raw.type === "imageGeneration" ? imageMetadata : desktopToolOutput(raw),
         };
       }
       p.turnItems.push(item);
@@ -374,10 +546,27 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
       });
     }
   }
+  const childRun = thread.lineage.relationshipToParent === "subagent" ? p.runs.at(-1) : null;
+  if (childRun) {
+    const id = "native-root:" + childRun.id;
+    p.nodes.push({
+      id, rootNodeId: id, threadId: t.id, runId: null, parentNodeId: null,
+      kind: "root_turn", status: childRun.status, countsForRun: false,
+      providerThreadId: null, providerTurnId: null, nativeItemRef: null,
+      runtimeRequestId: null, checkpointScopeId: null,
+      startedAt: childRun.startedAt, completedAt: childRun.completedAt,
+    });
+  }
   for (const [i, q] of queued.entries()) {
     const id = queueRunId(q);
     const messageId = q.clientUserMessageId || "queued-message:" + q.id;
-    run(id, "queued", messageId, thread.updatedAt, null, { queuePosition: i + 1, startedAt: null });
+    const requestedAt = q.requestedAt ?? thread.updatedAt;
+    run(id, "queued", messageId, requestedAt, null, {
+      queuePosition: i + 1,
+      startedAt: null,
+      queueCanEdit: q.editable,
+      queueCanSteer: q.canSteer,
+    });
     p.messages.push({
       ...source,
       id: messageId,
@@ -388,8 +577,8 @@ export function projectTurns(t, turns, queued, defaultModel, { deferMedia = fals
       text: q.text,
       attachments: [],
       streaming: false,
-      createdAt: thread.updatedAt,
-      updatedAt: thread.updatedAt,
+      createdAt: requestedAt,
+      updatedAt: requestedAt,
     });
   }
   return p;
@@ -403,8 +592,8 @@ export async function detailSnapshot(
   { bounded = false, cursor = null, deferMedia = false } = {},
 ) {
   function readPage(pageCursor) {
-    // Modern phones open at the newest turn; history requests amortize transport over four.
-    const limit = !bounded ? 16 : deferMedia && !pageCursor ? 1 : 4;
+    // Include the preceding exchange on mobile; history requests amortize transport over four.
+    const limit = !bounded ? 16 : deferMedia && !pageCursor ? 2 : 4;
     return client.call("thread/turns/list", {
       threadId: id, cursor: pageCursor, itemsView: "full", limit,
     }).catch(async (error) => {
@@ -428,7 +617,7 @@ export async function detailSnapshot(
     turns.push(...page.data);
     cursor = page.nextCursor;
   }
-  const projection = projectTurns(thread, turns.reverse(), queued, defaultModel, { deferMedia });
+  const projection = projectTurns(thread, turns.reverse(), queued, defaultModel);
   return {
     snapshotSequence: nextSequence(),
     projection,
@@ -438,38 +627,86 @@ export async function detailSnapshot(
   };
 }
 
-export async function dispatch(client, queue, c) {
+export async function dispatch(client, queue, c, attachments) {
   const { threadId } = c;
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(threadId))
     throw Error("Invalid thread ID");
   if (c.type === "thread.visit") return;
-  if (c.type === "queued-run.edit" || c.type === "queued-run.cancel") {
-    const match = /^queue:(.+):([a-f0-9]{64})$/.exec(c.runId);
+  if (c.type === "thread.model-selection.set") {
+    const { thread } = await client.call("thread/read", { threadId, includeTurns: false });
+    if (thread?.id !== threadId) throw Error("Conversation is unavailable.");
+    if (thread.status?.type === "notLoaded") {
+      await client.call("thread/resume", { threadId, excludeTurns: true });
+    }
+    const { model, options } = c.modelSelection;
+    const effort = options?.find((option) => option.id === "reasoningEffort")?.value;
+    await client.call("thread/settings/update", { threadId, model, effort });
+    return;
+  }
+  if (
+    ["queued-run.edit", "queued-run.cancel", "queued-run.start", "queued-message.promote-to-steer"].includes(c.type)
+  ) {
+    const promote = c.type === "queued-message.promote-to-steer";
+    const match = /^queue:(.+):([a-f0-9]{64})$/.exec(promote ? c.queuedRunId : c.runId);
     if (!match) throw Error("This queue item is read-only.");
     if (c.type === "queued-run.edit" && (!c.text?.trim() || c.attachments?.length))
       throw Error("A text edit is required.");
+    if (promote && !c.targetRunId) throw Error("This message needs an active turn.");
     await queue.change(
       threadId,
       match[1],
       match[2],
       c.type === "queued-run.edit" ? c.text : undefined,
+      promote
+        ? { kind: "steer", targetRunId: c.targetRunId }
+        : c.type === "queued-run.start" ? { kind: "start" } : undefined,
     );
   } else if (c.type === "message.dispatch") {
-    if (c.attachments?.length || c.context?.records?.length)
-      throw Error("This connection supports text messages only.");
-    if (!c.text?.trim()) throw Error("Message is empty.");
-    const input = [{ type: "text", text: c.text }];
-    if (c.dispatchMode.type === "queue_after_active" || c.explicitQueue) {
+    if (c.freshContext) throw Error("Starting a fresh provider session here requires the desktop client.");
+    if ((c.attachments?.length && !attachments) || c.context?.records?.length)
+      throw Error("This connection cannot send these attachments or context records.");
+    const text = withAttachmentPaths(c.text, attachments?.files);
+    const input = [
+      ...(text?.trim() ? [{ type: "text", text }] : []),
+      ...(attachments?.images ?? []).map(({ path }) => ({ type: "localImage", path })),
+    ];
+    if (!input.length) throw Error("Message is empty.");
+    const latestTurn = async () => (await client.call("thread/turns/list", { threadId, limit: 1 })).data[0];
+    const startMessage = async () => {
+      const effort = c.modelSelection?.options?.find((option) => option.id === "reasoningEffort")?.value;
+      await client.call("turn/start", {
+        threadId,
+        input,
+        clientUserMessageId: c.messageId,
+        ...(c.modelSelection?.model && c.modelSelection.model !== "default" ? { model: c.modelSelection.model } : {}),
+        ...(typeof effort === "string" ? { effort } : {}),
+      });
+    };
+    if (c.dispatchMode?.type === "queue_after_active" || c.explicitQueue) {
       await queue.add(threadId, c.messageId, input);
     } else {
       await client.call("thread/resume", { threadId, excludeTurns: true });
-      if (c.dispatchMode.type === "steer_active")
+      if (c.dispatchMode?.type === "steer_active")
         await client.call("turn/steer", {
           threadId,
           expectedTurnId: c.dispatchMode.targetRunId,
           input,
         });
-      else if (c.dispatchMode.type === "start_immediately") {
+      else if (c.dispatchMode?.type === "restart_active") {
+        const target = c.dispatchMode.targetRunId;
+        const current = await latestTurn();
+        if (current?.status !== "inProgress" || current.id !== target) throw Error("The running turn has changed.");
+        await client.call("turn/interrupt", { threadId, turnId: target });
+        const deadline = Date.now() + 15_000;
+        for (;;) {
+          const latest = await latestTurn();
+          if (latest?.status !== "inProgress") break;
+          if (latest.id !== target) throw Error("Another turn has already started.");
+          if (Date.now() >= deadline) throw Error("The Mac has not confirmed that the turn stopped.");
+          await wait(250);
+        }
+        await startMessage();
+      } else if (c.dispatchMode.type === "start_immediately") {
         if (c.deliveryIntent === "steer") {
           const active = (await client.call("thread/turns/list", { threadId, limit: 1 })).data.find(
             (t) => t.status === "inProgress",
@@ -477,16 +714,11 @@ export async function dispatch(client, queue, c) {
           if (!active) throw Error("The turn has ended. Send a new message instead.");
           await client.call("turn/steer", { threadId, expectedTurnId: active.id, input });
         } else {
-          if (c.deliveryIntent === "restart" || c.freshContext)
-            throw Error("This action needs the desktop client.");
-          await client.call("turn/start", {
-            threadId,
-            input,
-            clientUserMessageId: c.messageId,
-            ...(c.modelSelection?.model && c.modelSelection.model !== "default"
-              ? { model: c.modelSelection.model }
-              : {}),
-          });
+          if (c.deliveryIntent === "restart") {
+            const latest = await latestTurn();
+            if (latest?.status === "inProgress") throw Error("Stop the running turn before retrying.");
+          }
+          await startMessage();
         }
       } else throw Error("Unsupported delivery mode: " + c.dispatchMode.type);
     }
@@ -499,6 +731,8 @@ export async function dispatch(client, queue, c) {
     if (turnId) await client.call("turn/interrupt", { threadId, turnId });
   } else if (c.type === "thread.archive" || c.type === "thread.unarchive") {
     await client.call(c.type.replace(".", "/"), { threadId });
+  } else if (c.type === "thread.delete" && c.onlyIfUnused !== true) {
+    await client.call("thread/delete", { threadId });
   } else if (c.type === "thread.metadata.update" && c.title?.trim()) {
     await client.call("thread/name/set", { threadId, name: c.title.trim() });
   } else throw Error("Unsupported desktop operation: " + c.type);
