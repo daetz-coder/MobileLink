@@ -1,4 +1,5 @@
 // Offline integration test. Every Codex process uses a temporary home and a loopback model server.
+const { accessSync, constants } = require("node:fs");
 const { mkdtemp, writeFile, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -11,6 +12,7 @@ const {
   createQueueClient,
   createDesktopQueue,
   installDesktopQueueRoutes,
+  resolveCodexBinary,
 } = require("./desktop-queue.cjs");
 const { Hono } = require("hono");
 const { test } = require("node:test");
@@ -76,8 +78,15 @@ test("remove before steering, retain a stale item, and restore it after a reject
   assert.deepEqual(calls.map(([method]) => method), ["thread/turns/list", "thread/queue/delete"]);
 });
 
-const binary =
-  "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
+const binary = resolveCodexBinary();
+const codexAvailable = (() => {
+  try {
+    accessSync(binary, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+})();
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(fn) {
   for (let i = 0; i < 200; i++) {
@@ -87,7 +96,10 @@ async function waitFor(fn) {
   }
   throw new Error("Condition did not settle");
 }
-(async () => {
+test(
+  "real Codex: two active isolated turns survive queue submissions",
+  { skip: codexAvailable ? false : `Codex CLI not found at ${binary}` },
+  async () => {
   const root = await mkdtemp(join(tmpdir(), "mobilecodex-queue-fill-native-"));
   const modelRequests = [];
   const held = [];
@@ -393,7 +405,5 @@ async function waitFor(fn) {
     await new Promise((resolve) => model.close(resolve));
     await rm(root, { recursive: true, force: true });
   }
-})().catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+  },
+);

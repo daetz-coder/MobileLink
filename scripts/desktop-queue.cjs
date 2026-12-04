@@ -2,14 +2,32 @@
 
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
+const { accessSync, constants } = require("node:fs");
 const { mkdir, readFile, stat, unlink, writeFile } = require("node:fs/promises");
 const { homedir } = require("node:os");
-const { join } = require("node:path");
+const { delimiter, isAbsolute, join } = require("node:path");
 const { createInterface } = require("node:readline");
 const { DatabaseSync } = require("node:sqlite");
 const { createQueueSubmissions, SubmissionConflict } = require("./queue-submissions.cjs");
 
-const desktopCodex = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
+const fallbackCodex = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
+function resolveCodexBinary() {
+  const state = process.env.MOBILECODEX_STATE || join(homedir(), ".mobilecodex");
+  const candidates = [
+    process.env.MOBILECODEX_CODEX_BIN,
+    join(state, "managed-engines", "bin", "codex"),
+    ...(process.env.PATH || "").split(delimiter).filter(isAbsolute).map((dir) => join(dir, "codex")),
+    fallbackCodex,
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {}
+  }
+  return fallbackCodex;
+}
+const desktopCodex = resolveCodexBinary();
 const threadIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const queueChanged = "The queued message changed or has already started. Refresh the queue and try again.";
 
@@ -339,4 +357,4 @@ function installDesktopQueueRoutes(app, { queue = createDesktopQueue() } = {}) {
   });
 }
 
-module.exports = { createQueueClient, createDesktopQueue, installDesktopQueueRoutes };
+module.exports = { createQueueClient, createDesktopQueue, installDesktopQueueRoutes, resolveCodexBinary };

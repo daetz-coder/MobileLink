@@ -1,22 +1,25 @@
 import { claudeGoCredential, claudeUsageReport } from './usage-accounts.mjs'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { createReadStream, constants, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { createReadStream, constants } from 'node:fs'
 import { access, readFile, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { nextSequence, projectTurns, queueRunId, threadShell } from './t3-desktop.mjs'
+import { threadShell } from './t3-desktop.mjs'
 import { withAttachmentPaths } from './thread-uploads.mjs'
 import { claudePermissionRequests } from './claude-permissions.mjs'
+import {
+  applyRunSummary, chatSeconds as seconds, chatTimestamp as timestamp, chatUuid as uuid,
+  conversationTurn as turnFor, createBridgeSubscriptions, createBridgeThread, createSessionStore, dispatchBridgeCommand,
+  messageBlocks as blocks, paginateDetail, parseLine as parse, queuePrompt,
+  selectBridgeModel, terminateChild, textOfBlocks as textOf,
+} from './chat-bridge-core.mjs'
 
-const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 const prefix = 'claude:'
 const driver = 'claudeAgent'
 export const isClaudeThread = id => typeof id === 'string' && id.startsWith(prefix)
 const sessionId = id => id.slice(prefix.length)
-const timestamp = () => new Date().toISOString()
-const seconds = value => Date.parse(value) / 1000
 const model = { slug: 'default', name: 'Claude Code', isCustom: false, isDefault: true, capabilities: null }
 const models = [model, ...['sonnet', 'opus', 'haiku'].map(slug => ({
   slug, name: slug[0].toUpperCase() + slug.slice(1), isCustom: false, isDefault: false,
@@ -26,30 +29,12 @@ const models = [model, ...['sonnet', 'opus', 'haiku'].map(slug => ({
   }] },
 }))]
 
-function parse(line) {
-  try { return JSON.parse(line) } catch { return null }
-}
-function blocks(message) {
-  if (typeof message?.content === 'string') return [{ type: 'text', text: message.content }]
-  return Array.isArray(message?.content) ? message.content : []
-}
-function textOf(parts) {
-  if (!Array.isArray(parts)) return ''
-  return parts.filter(part => part?.type === 'text' && typeof part.text === 'string')
-    .map(part => part.text).join('\n')
-}
 function userText(row) {
   if (row?.type !== 'user' || row.isMeta || row.isSidechain || row.isCompactSummary || row.isVisibleInTranscriptOnly)
     return ''
   const text = textOf(blocks(row.message))
   return /^<(?:local-command-caveat|command-name|local-command-stdout|local-command-stderr|system-reminder|task-notification)>/.test(text.trim())
     ? '' : text
-}
-function turnFor(id, itemId, text, at) {
-  return {
-    id: id + ':run:' + itemId, startedAt: seconds(at), completedAt: seconds(at), status: 'completed',
-    items: [{ type: 'userMessage', id: itemId, content: [{ type: 'text', text }] }],
-  }
 }
 
 function appendRow(turn, row, calls) {
@@ -178,34 +163,17 @@ export async function loadClaudeConversations(state, {
   if (!binary) return null
 
   const directory = join(state, 'claude')
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const overrides = new Map()
-  for (const file of readdirSync(directory, { withFileTypes: true })) {
-    const id = file.name.slice(0, -5)
-    if (!file.isFile() || !file.name.endsWith('.json') || !uuid.test(id)) continue
-    const data = parse(readFileSync(join(directory, file.name), 'utf8'))
-    if (data && typeof data.cwd === 'string' && isAbsolute(data.cwd) && Array.isArray(data.queue))
-      overrides.set(prefix + id, data)
-  }
+  let revision = 0
+  const store = createSessionStore({
+    directory, prefix, isId: id => uuid.test(id), onSave: () => { revision++ },
+  })
+  const overrides = store.overrides
+  const { notify, follow, onCatalogChange } = createBridgeSubscriptions()
   const active = new Map()
-  const listeners = new Map()
-  const catalogListeners = new Set()
   const metadata = new Map()
   const histories = new Map()
-  let sessions = new Map(), indexedAt = -Infinity, indexing, revision = 0
+  let sessions = new Map(), indexedAt = -Infinity, indexing
 
-  function notify(id, catalog) {
-    for (const listener of listeners.get(id) ?? []) listener(catalog)
-    if (catalog) for (const listener of catalogListeners) listener()
-  }
-  function save(id, data) {
-    const target = join(directory, sessionId(id) + '.json')
-    const temporary = target + '.tmp'
-    writeFileSync(temporary, JSON.stringify(data), { mode: 0o600 })
-    renameSync(temporary, target)
-    overrides.set(id, data)
-    revision++
-  }
   async function index(force = false) {
     if (!force && Date.now() - indexedAt < 3000) return sessions
     indexing ??= (async () => {
@@ -278,32 +246,7 @@ export async function loadClaudeConversations(state, {
     return row
   }
   function applySummary(thread, row) {
-    const job = row.running?.job ?? row.data?.last
-    const queue = row.data?.queue ?? []
-    thread.archivedAt = row.data?.archivedAt ?? null
-    thread.pinnedAt = row.data?.pinnedAt ?? null
-    thread.latestUserMessageAt = row.running?.job.at ?? row.latestUserMessageAt
-    thread.queuedMessageCount = queue.length
-    const subagents = row.running?.activeSubagentCount ?? 0
-    if (!thread.archivedAt && subagents > 0) thread.activeSubagentCount = subagents
-    if (!job || (!row.running && row.latestUserMessageId !== job.id &&
-        seconds(row.latestUserMessageAt) > seconds(job.endedAt ?? job.at))) {
-      if (row.result) {
-        thread.latestRunId = row.id + ':run:' + row.latestUserMessageId
-        thread.latestRunStartedAt = row.latestUserMessageAt
-        thread.latestRunCompletedAt = row.result.completedAt
-        thread.status = row.result.status
-      }
-      return
-    }
-    const run = turnFor(row.id, job.id, job.text, job.at).id
-    thread.latestRunId = run
-    thread.activeRunId = row.running ? run : null
-    thread.pendingRuntimeRequest = row.running?.permissions?.summary() ?? null
-    thread.latestRunStartedAt = job.at
-    thread.latestRunCompletedAt = job.endedAt ?? null
-    thread.status = row.running ? 'running' : job.status === 'running' ? 'interrupted' : job.status
-    thread.lastError = job.error ?? null
+    applyRunSummary(thread, row, { activeSubagents: row.running?.activeSubagentCount ?? 0 })
   }
   async function catalog(archived = false) {
     await index()
@@ -325,16 +268,9 @@ export async function loadClaudeConversations(state, {
 
   function update(id, row, changes) {
     const now = timestamp()
-    save(id, { cwd: row.cwd, createdAt: new Date(row.createdAt * 1000).toISOString(), queue: [],
+    store.save(id, { cwd: row.cwd, createdAt: new Date(row.createdAt * 1000).toISOString(), queue: [],
       ...overrides.get(id), ...changes, updatedAt: now })
     notify(id, true)
-  }
-
-  function interruptedJob(row) {
-    const last = row.data?.last
-    return !row.running && last?.status === 'running'
-      ? { ...last, status: 'interrupted' }
-      : last
   }
 
   async function start(id) {
@@ -352,17 +288,6 @@ export async function loadClaudeConversations(state, {
     try { update(id, row, { queue, last: job }) }
     catch (error) { active.delete(id); throw error }
     let result, done, code, failed = false
-    function terminateChild(child) {
-      if (!child || child.exitCode != null || child.signalCode != null) return
-      try { child.kill('SIGTERM') } catch {}
-      const force = setTimeout(() => {
-        if (child.exitCode == null && child.signalCode == null) {
-          try { child.kill('SIGKILL') } catch {}
-        }
-      }, 5_000)
-      force.unref()
-      child.once?.('close', () => clearTimeout(force))
-    }
     try {
       const content = job.images?.length ? [
         ...(job.text ? [{ type: 'text', text: job.text }] : []),
@@ -455,35 +380,15 @@ export async function loadClaudeConversations(state, {
     void start(id).catch(error => console.error('Claude Code bridge:', error.code ?? error.name))
   }
   async function prompt(id, requestId, text, images = []) {
-    await lookup(id)
-    const row = session(id)
-    const pending = row.data?.queue ?? []
-    const accepted = row.data?.accepted ?? []
-    if (accepted.includes(requestId) || row.data?.last?.id === requestId || pending.some(job => job.id === requestId)) return
-    update(id, row, {
-      held: row.data?.held || (row.data?.last?.status === 'running' && !row.running),
-      accepted: [...accepted, requestId].slice(-1024),
-      queue: [...pending, { id: requestId, clientUserMessageId: requestId, text,
-        ...(images.length ? { images } : {}),
-        revision: randomUUID(), requestedAt: timestamp(), editable: true, canSteer: false }],
-    })
-    kick(id)
+    return queuePrompt({ lookup, session, update, kick }, id, requestId, text, images)
   }
 
   return {
     catalog,
     revision: () => revision,
-    onCatalogChange(listener) {
-      catalogListeners.add(listener)
-      return () => catalogListeners.delete(listener)
-    },
+    onCatalogChange,
     async workspaceForThread(id) { return (await lookup(id)).cwd },
-    follow(id, listener) {
-      const subscription = listeners.get(id) ?? new Set()
-      listeners.set(id, subscription)
-      subscription.add(listener)
-      return { connect() {}, stop() { subscription.delete(listener); if (!subscription.size) listeners.delete(id) } }
-    },
+    follow,
     usageReport: () => claudeUsageReport(binary, home),
     goCredential: () => claudeGoCredential(home),
     providerInfo: () => ({
@@ -491,18 +396,10 @@ export async function loadClaudeConversations(state, {
       version: null, status: 'ready', auth: { status: 'unknown' }, checkedAt: timestamp(), models,
     }),
     async create(cwd, requestId, selection = {}) {
-      if (!(await stat(cwd)).isDirectory()) throw Error('Claude Code workspace is unavailable')
-      const id = prefix + requestId
-      await index()
-      const previous = session(id)
-      if (previous && previous.cwd !== cwd) throw Error('Claude Code request belongs to another workspace')
-      if (!previous) {
-        const at = timestamp()
-        const { model: chosen, effort } = selection
-        save(id, { cwd, createdAt: at, updatedAt: at, queue: [],
-          ...(chosen && chosen !== model.slug ? { model: chosen } : {}), ...(effort ? { effort } : {}) })
-      }
-      return id
+      return createBridgeThread({
+        cwd, requestId, selection, prefix, label: 'Claude Code', session, save: store.save,
+        defaultSlug: model.slug, index,
+      })
     },
     prompt,
     async detail(id, { bounded, cursor } = {}) {
@@ -547,75 +444,23 @@ export async function loadClaudeConversations(state, {
           else turns.push(settled)
         }
       }
-      const end = cursor ? turns.findIndex(turn => turn.id === cursor) : turns.length
-      if (end < 0) throw Error('Invalid Claude Code history cursor')
-      const start = bounded ? Math.max(0, end - 12) : 0
-      const projection = projectTurns(current, turns.slice(start, end), cursor ? [] : current.data?.queue ?? [], model.slug)
-      applySummary(projection.thread, current)
-      if (!running && (current.data?.held || job?.status === 'running')) {
-        for (const run of projection.runs) if (run.status === 'queued') run.queueHeld = true
-      }
-      const historyCursor = start > 0 ? turns[start].id : null
-      const snapshot = { projection, snapshotSequence: nextSequence(), historyCursor, hasMoreHistory: Boolean(historyCursor),
-        latestLocalTurnOrdinal: projection.turnItems.at(-1)?.ordinal ?? null }
-      return cursor ? snapshot : running?.permissions?.project(snapshot) ?? snapshot
+      return paginateDetail({ id, row: current, turns, running, job, modelSlug: model.slug,
+        bounded, cursor, label: 'Claude Code', applySummary })
     },
     async dispatch(command, attachments) {
       const id = command.threadId
       await lookup(id)
       const row = session(id)
+      if (dispatchBridgeCommand(command, {
+        id, row, update, kick, label: 'Claude Code',
+        touch: () => { revision++; notify(id, true) },
+      })) return
       switch (command.type) {
-        case 'thread.visit': return
-        case 'runtime-request.respond':
-          if (!row.running?.permissions) throw Error('This Claude Code request has already closed')
-          row.running.permissions.respond(command)
-          revision++
-          notify(id, true)
-          return
         case 'thread.model-selection.set': {
-          const selection = command.modelSelection
-          const chosen = models.find(candidate => candidate.slug === selection?.model)
-          const effort = selection?.options?.find(option => option.id === 'reasoningEffort')?.value
-          const options = chosen?.capabilities?.optionDescriptors[0]?.options
-          if (selection?.instanceId !== driver || !chosen || (effort !== undefined && !options?.some(option => option.id === effort))) {
-            throw Error('The selected Claude Code model or reasoning effort is unavailable')
-          }
+          const { chosen, effort } = selectBridgeModel({
+            models, selection: command.modelSelection, driver, label: 'Claude Code',
+          })
           return update(id, row, { model: chosen.isDefault ? null : chosen.slug, effort: effort ?? null })
-        }
-        case 'thread.archive': return update(id, row, { archivedAt: timestamp() })
-        case 'thread.unarchive': return update(id, row, { archivedAt: null })
-        case 'thread.pin': return update(id, row, { pinnedAt: timestamp() })
-        case 'thread.unpin': return update(id, row, { pinnedAt: null })
-        case 'thread.metadata.update':
-          if (command.title?.trim()) return update(id, row, { title: command.title.trim() })
-          break
-        case 'thread.stop':
-        case 'run.interrupt':
-          if (row.running && (!command.runId || command.runId === row.running.turn.id)) {
-            row.running.stopping = true
-            row.running.terminate?.()
-          }
-          return
-        case 'queue.resume':
-          update(id, row, { held: false, last: interruptedJob(row) })
-          kick(id)
-          return
-        case 'queued-run.edit':
-        case 'queued-run.cancel':
-        case 'queued-run.start': {
-          const queue = row.data?.queue ?? []
-          const queued = queue.find(job => queueRunId(job) === command.runId)
-          if (!queued) throw Error('The Claude Code queue item changed or has already started')
-          if (command.type === 'queued-run.start') {
-            if (row.running) throw Error('Claude Code already has an active turn')
-            update(id, row, { held: false, last: interruptedJob(row), queue: [queued, ...queue.filter(job => job !== queued)] })
-            kick(id)
-            return
-          }
-          const editing = command.type === 'queued-run.edit'
-          if (editing && (!command.text?.trim() || command.attachments?.length)) throw Error('A text edit is required')
-          const replacement = { ...queued, text: command.text, revision: randomUUID() }
-          return update(id, row, { queue: editing ? queue.map(job => job === queued ? replacement : job) : queue.filter(job => job !== queued) })
         }
         case 'message.dispatch':
           if ((command.attachments?.length && !attachments) || command.context?.records?.length || command.freshContext ||

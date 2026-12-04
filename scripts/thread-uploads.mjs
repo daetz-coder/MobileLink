@@ -69,7 +69,8 @@ export function installThreadUploads(app, state, key) {
     const [body, signature, extra] = token.split(".");
     if (!body || !signature || extra !== undefined || !/^[\w-]{43}$/.test(signature) ||
         !timingSafeEqual(Buffer.from(signature), Buffer.from(sign(body)))) return c.notFound();
-    const data = JSON.parse(Buffer.from(body, "base64url").toString());
+    let data;
+    try { data = JSON.parse(Buffer.from(body, "base64url").toString()); } catch { return c.notFound(); }
     const { id, mimeType, sizeBytes, expiresAt } = data;
     if (expiresAt <= Date.now()) return c.notFound();
     const contentLength = c.req.header("content-length");

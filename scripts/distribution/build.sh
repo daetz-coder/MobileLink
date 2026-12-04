@@ -37,7 +37,15 @@ npm run build
   -I "$root/scripts/distribution/android-notices.gradle" -PreactNativeArchitectures=arm64-v8a --max-workers="$max_workers" "$@")
 sdk_dir=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME to the Android SDK directory}}
 apk="$mobile/android/app/build/outputs/apk/release/app-release.apk"
-sdk_tools="$sdk_dir/build-tools/37.0.0"
+build_tools_version="${MOBILELINK_BUILD_TOOLS_VERSION:-}"
+if [[ -z "$build_tools_version" ]]; then
+  if [[ -d "$sdk_dir/build-tools/37.0.0" ]]; then
+    build_tools_version="37.0.0"
+  elif [[ -d "$sdk_dir/build-tools" ]]; then
+    build_tools_version="$(ls -1 "$sdk_dir/build-tools" | sort -V | tail -n 1)"
+  fi
+fi
+sdk_tools="$sdk_dir/build-tools/${build_tools_version:?No Android build-tools found under $sdk_dir/build-tools}"
 "$sdk_tools/apksigner" verify "$apk"
 "$sdk_tools/aapt" dump badging "$apk" > "$temp_dir/badging"
 grep -q "^package: name='io.github.daetzcoder.mobilelink'" "$temp_dir/badging"

@@ -103,7 +103,7 @@ test('antigravity bridge creates, streams, resumes, and manages queue', async ()
       launch,
     })
     assert.ok(bridge)
-    assert.equal(bridge.providerInfo().driver, 'antigravity')
+    assert.equal((await bridge.providerInfo()).driver, 'antigravity')
 
     const req1 = '11111111-1111-4111-8111-111111111111'
     const threadId = await bridge.create(workspace, req1, {})

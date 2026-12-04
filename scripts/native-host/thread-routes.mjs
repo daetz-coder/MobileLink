@@ -1,0 +1,233 @@
+import { createHash } from "node:crypto";
+import { readGitBranch } from "../thread-git-review.mjs";
+import { threadResult } from "../thread-result.mjs";
+
+export function installThreadRoutes(app, host) {
+  const {
+    openDesktop, models, harness, claude, antigravity, workspaceForThread,
+    readCatalog, catalog, shell, detail, withDesktop, compactSnapshot,
+    catalogWatchers, refreshCatalogWatchers, detailHash, rememberDetail,
+  } = host;
+  // Retried submissions share the in-flight operation and the resulting desktop thread.
+  const creations = new Map();
+  const forks = new Map();
+  app.post("/api/mobilecodex/threads/:threadId/fork", async (c) => {
+    const source = c.req.param("threadId");
+    const { requestId } = await c.req.json().catch(() => ({}));
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+    if (!uuid.test(source) || typeof requestId !== "string" || !uuid.test(requestId)) return c.body(null, 400);
+    const existing = forks.get(requestId);
+    if (existing && existing.source !== source) return c.body(null, 409);
+    if (!existing) {
+      const operation = (async () => {
+        const client = openDesktop();
+        try {
+          const { thread } = await client.call("thread/fork", { threadId: source, excludeTurns: true });
+          if (typeof thread?.id !== "string" || !uuid.test(thread.id)) throw Error("Invalid fork result.");
+          refreshCatalogWatchers();
+          return thread.id;
+        } finally {
+          client.close();
+        }
+      })();
+      forks.set(requestId, { source, operation });
+      operation.then(() => setTimeout(() => forks.delete(requestId), 30 * 60_000).unref(), () => forks.delete(requestId));
+    }
+    try {
+      return c.json({ threadId: await (existing ?? forks.get(requestId)).operation });
+    } catch {
+      return c.body(null, 503);
+    }
+  });
+  app.post("/api/mobilecodex/threads", async (c) => {
+    const payload = await c.req.json().catch(() => null);
+    if (!payload || typeof payload !== "object") return c.json({ error: "Invalid thread request" }, 400);
+    const { projectId, text, requestId, engine = "codex", model, effort, reviewSource } = payload;
+    if (
+      typeof projectId !== "string" || !/^[a-f0-9]{64}$/.test(projectId) ||
+      typeof requestId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId) ||
+      !["codex", "dsh", "claude", "antigravity"].includes(engine) ||
+      (reviewSource !== undefined && (typeof reviewSource !== "string" || reviewSource.length > 240)) ||
+      (model !== undefined && (typeof model !== "string" || !model)) ||
+      (effort !== undefined && (typeof effort !== "string" || !effort || !model)) ||
+      typeof text !== "string" ||
+      !text.trim()
+    )
+      return c.json({ error: "Invalid thread request" }, 400);
+    const bridge = engine === "dsh" ? harness : engine === "antigravity" ? antigravity : claude;
+    if (engine !== "codex" && !bridge) return c.json({ error: "Chat bridge is unavailable" }, 503);
+    const signature = createHash("sha256")
+      .update(JSON.stringify([projectId, engine, text, model, effort, reviewSource]))
+      .digest("hex");
+    const previous = creations.get(requestId);
+    if (previous && previous.signature !== signature)
+      return c.json({ error: "Request changed" }, 409);
+    if (!previous) {
+      const operation = (async () => {
+        const client = openDesktop();
+        try {
+          if (model !== undefined) {
+            const available = engine === "codex" ? await models(client) : (await bridge.providerInfo()).models;
+            const chosen = available.find((entry) => entry.slug === model);
+            const reasoning = chosen?.capabilities?.optionDescriptors?.find((option) => option.role === "reasoning");
+            if (!chosen || (effort !== undefined && !reasoning?.options.some((option) => option.id === effort)))
+              return { invalidSelection: true };
+          }
+          const findProject = (snapshot) => snapshot.projects.find((p) => p.id === projectId);
+          const current = await readCatalog();
+          const project = findProject(current) ?? findProject(await shell(client, false));
+          if (!project) throw Error("Project is unavailable");
+          let cwd = project.workspaceRoot;
+          if (reviewSource !== undefined) {
+            const source = current.threads.find((thread) => thread.id === reviewSource &&
+              thread.projectId === projectId && !thread.archivedAt && !thread.deletedAt);
+            if (!source) throw Error("The source chat is unavailable in this project.");
+            cwd = await workspaceForThread(source.id);
+            if (!cwd) throw Error("The source workspace is unavailable.");
+          }
+          if (engine !== "codex") {
+            const threadId = await bridge.create(cwd, requestId, { model, effort });
+            if (engine === "dsh" && model !== undefined)
+              await bridge.dispatch({
+                type: "thread.model-selection.set", threadId,
+                modelSelection: {
+                  instanceId: "dsh", model,
+                  ...(effort === undefined ? {} : { options: [{ id: "reasoning", value: effort }] }),
+                },
+              });
+            try {
+              await bridge.prompt(threadId, requestId, text);
+              for (const schedule of catalogWatchers) schedule();
+            } catch (error) {
+              return { threadId, warning: error.message };
+            }
+            return { threadId };
+          }
+          const { thread } = await client.call("thread/start", {
+            cwd, ...(model === undefined ? {} : { model }),
+          });
+          try {
+            await client.call("turn/start", {
+              threadId: thread.id,
+              clientUserMessageId: requestId,
+              input: [{ type: "text", text }],
+              ...(model === undefined ? {} : { model }),
+              ...(effort === undefined ? {} : { effort }),
+            });
+          } catch (error) {
+            // Return the created thread so the user can inspect the outcome and continue there.
+            return { threadId: thread.id, warning: error.message };
+          }
+          return { threadId: thread.id };
+        } finally {
+          client.close();
+        }
+      })();
+      creations.set(requestId, { signature, operation });
+      operation.then(
+        () => setTimeout(() => creations.delete(requestId), 30 * 60_000).unref(),
+        () => creations.delete(requestId),
+      );
+    }
+    try {
+      const result = await (previous ?? creations.get(requestId)).operation;
+      return result.invalidSelection
+        ? c.json({ error: "The selected model or reasoning effort is unavailable" }, 400)
+        : c.json(result);
+    } catch (error) {
+      return c.json({ error: error.message }, 503);
+    }
+  });
+  app.get("/api/orchestration/shell", async (c) => {
+    try {
+      // The socket refreshes the catalog before it replays from this cursor.
+      if (catalog.since(Number(c.req.query("resumeFrom"))) !== null) return c.json({ resumable: true });
+      return c.json(await readCatalog());
+    } catch (e) {
+      return c.json({ error: e.message }, 503);
+    }
+  });
+  app.get("/api/mobilecodex/connection-check", async (c) => {
+    try {
+      const { snapshotSequence } = await readCatalog();
+      return c.json({ catalog: true, snapshotSequence, checkedAt: new Date().toISOString() });
+    } catch {
+      return c.json({ catalog: false, checkedAt: new Date().toISOString() }, 503);
+    }
+  });
+  app.get("/api/mobilecodex/active-subagents", async (c) => {
+    try {
+      const { threads } = await readCatalog();
+      return c.json(Object.fromEntries(threads
+        .filter((thread) => thread.activeSubagentCount > 0)
+        .map((thread) => [thread.id, thread.activeSubagentCount])));
+    } catch (error) {
+      return c.json({ error: error.message }, 503);
+    }
+  });
+  app.get("/api/mobilecodex/thread-result/:threadId", (c) =>
+    withDesktop(c, async (client) => {
+      const id = c.req.param("threadId");
+      const snapshot = await detail(client, id, { bounded: true, deferMedia: true });
+      const workspacePath = snapshot.projection.thread.worktreePath;
+      const workspace = typeof workspacePath === "string" ? workspacePath : await workspaceForThread(id);
+      const branch = workspace ? await readGitBranch(workspace).catch(() => null) : null;
+      return threadResult(snapshot, workspace, branch?.refName ?? snapshot.projection.thread.branch);
+    }),
+  );
+  app.get("/api/projects", async (c) => {
+    try {
+      return c.json({ projects: (await readCatalog()).projects, updatedAt: new Date().toISOString() });
+    } catch (error) {
+      return c.json({ error: error.message }, 503);
+    }
+  });
+  for (const suffix of ["", "/bounded", "/transcript"]) {
+    app.get("/api/orchestration/threads/:threadId" + suffix, (c) =>
+      withDesktop(c, async (client) => {
+        const bounded = suffix === "/bounded";
+        const s = await detail(client, c.req.param("threadId"), {
+          bounded,
+          deferMedia: bounded && c.req.query("deferWork") === "1",
+        });
+        if (suffix !== "/transcript") rememberDetail(s.snapshotSequence, detailHash(s));
+        return suffix === "/transcript"
+          ? {
+              threadId: s.projection.thread.id,
+              title: s.projection.thread.title,
+              updatedAt: s.projection.updatedAt,
+              items: s.projection.visibleTurnItems,
+            }
+          : compactSnapshot(s, bounded && c.req.query("compactTurnItems") === "1");
+      }),
+    );
+  }
+  app.get("/api/orchestration/threads/:threadId/history", (c) =>
+    withDesktop(c, async (client) => {
+      let cursor = c.req.query("cursor");
+      if (!cursor) throw Error("Missing history cursor");
+      const through = c.req.query("throughEntryId");
+      const items = [];
+      let page;
+      do {
+        page = await detail(client, c.req.param("threadId"), {
+          bounded: true,
+          cursor,
+          deferMedia: c.req.query("deferWork") === "1",
+        });
+        items.unshift(...page.projection.visibleTurnItems);
+        cursor = page.historyCursor;
+      } while (
+        cursor &&
+        through &&
+        !items.some((row) => row.sourceItemId === through || row.item.messageId === through)
+      );
+      return {
+        items,
+        snapshotSequence: page.snapshotSequence,
+        nextCursor: cursor,
+        hasMoreHistory: Boolean(cursor),
+      };
+    }),
+  );
+}

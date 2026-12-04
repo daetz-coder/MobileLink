@@ -20,7 +20,9 @@ import { discoverHarness } from './scripts/harness.mjs'
 import queue from './scripts/desktop-queue.cjs'
 
 const port = Number(process.env.PORT || 3773)
-const origin = process.env.PUBLIC_ORIGIN || 'https://t3-123-57-64-231.sslip.io'
+const configuredOrigin = process.env.PUBLIC_ORIGIN?.trim().replace(/\/+$/, '') || null
+const requestOrigin = (host, proto) => configuredOrigin ||
+  (host ? `${String(proto || 'http').split(',')[0].trim() || 'http'}://${host}` : '')
 const state = process.env.MOBILECODEX_STATE || join(homedir(), '.mobilecodex')
 process.env.PATH = [join(state, 'managed-engines', 'bin'), process.env.PATH || '/usr/bin:/bin'].join(delimiter)
 mkdirSync(state, { recursive: true, mode: 0o700 })
@@ -41,6 +43,7 @@ app.use('*', async (c,next) => {
   c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
   if(c.req.path.startsWith('/api/')) c.header('Cache-Control','no-store')
   const signedUpload = c.req.method === 'POST' && c.req.path.startsWith('/api/attachments/upload/')
+  const origin = requestOrigin(c.req.header('host'), c.req.header('x-forwarded-proto'))
   if(!signedUpload && !['GET','HEAD'].includes(c.req.method) && c.req.header('Origin') !== origin && !(c.req.header('Origin') == null && (nativeAuth(c.req.header('Authorization')) || ['/oauth/token','/api/pair'].includes(c.req.path)))) return c.text('Origin rejected',403)
   await next()
 })
@@ -56,6 +59,7 @@ app.post('/api/pair', async c => {
   try { body = JSON.parse(raw) } catch { return c.json({error:'请求格式无效'},400) }
   if (!body || typeof body !== 'object' || !matches(body.key,key)) return c.json({error:'配对码无效'},403)
   if (body.client === 'native') return c.json({token:nativeToken})
+  const origin = requestOrigin(c.req.header('host'), c.req.header('x-forwarded-proto'))
   setCookie(c,'mc_owner',cookie,{httpOnly:true, secure: origin.startsWith('https:'), sameSite:'Strict', path:'/',maxAge:2592000})
   return c.json({ok:true})
 })
@@ -112,6 +116,7 @@ const sockets = new WebSocketServer({noServer:true,perMessageDeflate:{threshold:
 server.on('upgrade',(req,socket,head)=>{
   if(upgradeNative(req,socket,head))return
   const token = /(?:^|;\s*)mc_owner=([^;]+)/.exec(req.headers.cookie || '')?.[1]
+  const origin = requestOrigin(req.headers.host, req.headers['x-forwarded-proto'])
   const browserAuthenticated = req.headers.origin === origin && matches(token,cookie)
   const nativeAuthenticated = (!req.headers.origin || req.headers.origin === origin) && nativeAuth(req.headers.authorization)
   if(req.url !== '/rpc' || !(browserAuthenticated || nativeAuthenticated)){

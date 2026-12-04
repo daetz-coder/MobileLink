@@ -25,6 +25,10 @@ def stop(_signal=None, _frame=None):
         os.killpg(child_pid, signal.SIGHUP)
     except ProcessLookupError:
         pass
+    try:
+        os.waitpid(child_pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
     raise SystemExit(0)
 
 signal.signal(signal.SIGTERM, stop)
@@ -35,6 +39,7 @@ selector = selectors.DefaultSelector()
 selector.register(terminal, selectors.EVENT_READ)
 selector.register(sys.stdin.buffer, selectors.EVENT_READ)
 pending = b""
+discarding = False
 write_queue = bytearray()
 MAX_PENDING = 128 * 1024
 MAX_WRITE_QUEUE = 256 * 1024
@@ -77,8 +82,15 @@ try:
                 if not data:
                     stop()
                 pending += data
+                if discarding:
+                    if b"\n" not in pending:
+                        pending = b""
+                        continue
+                    pending = pending.split(b"\n", 1)[1]
+                    discarding = False
                 if len(pending) > MAX_PENDING and b"\n" not in pending:
                     pending = b""
+                    discarding = True
                     continue
                 while b"\n" in pending:
                     line, pending = pending.split(b"\n", 1)

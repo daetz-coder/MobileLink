@@ -13,6 +13,9 @@
     "android:release": "bash scripts/android-build.sh release",
     "android:stop": "bash scripts/android-build.sh stop"
   },
+  "engines": {
+    "node": ">=22.15.0"
+  },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.22",

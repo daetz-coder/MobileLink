@@ -21,7 +21,7 @@ export function installThreadFilePreview(app, workspaceForThread) {
       const candidate = resolve(root, path);
       if (!inside(root, candidate) || relative(root, candidate).split(sep).includes(".git")) return c.body(null, 403);
       const target = await realpath(candidate);
-      if (target !== candidate || !inside(root, target)) return c.body(null, 403);
+      if (!inside(root, target) || relative(root, target).split(sep).includes(".git")) return c.body(null, 403);
       const before = await lstat(target);
       if (!before.isDirectory()) return c.body(null, 404);
       const entries = (await readdir(target, { withFileTypes: true }))

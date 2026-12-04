@@ -21,6 +21,12 @@ test('previews text only inside the authenticated conversation workspace', async
     symlink(join(dir, 'outside.md'), join(root, 'escape.md')),
     symlink(join(root, '使用 指南.md'), join(root, 'alias.md')),
     symlink(root, join(dir, 'worktree-alias')),
+    mkdir(join(root, 'nested')),
+    mkdir(join(root, '.git')),
+    mkdir(join(dir, 'outside-dir')),
+    symlink(join(root, 'nested'), join(root, 'nested-link')),
+    symlink(join(root, '.git'), join(root, 'git-link')),
+    symlink(join(dir, 'outside-dir'), join(root, 'outside-link')),
   ])
   const app = new Hono()
   app.use('/api/*', (c, next) => c.req.header('authorization') === 'Bearer owner' ? next() : c.body(null, 401))
@@ -51,4 +57,7 @@ test('previews text only inside the authenticated conversation workspace', async
   assert.equal(directory.entries.some(row => row.name === '使用 指南.md'), true)
   assert.equal(directory.entries.some(row => row.name === 'escape.md'), false)
   assert.equal((await list('..')).status, 403)
+  assert.equal((await list('nested-link')).status, 200)
+  assert.equal((await list('git-link')).status, 403)
+  assert.equal((await list('outside-link')).status, 403)
 })

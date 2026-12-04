@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
 
-const providers = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DeepSeek Harness']]
+const providers = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DeepSeek Harness'], ['antigravity', 'Antigravity']]
 const accountIds = {codex: 'codex', claude: 'claudeAgent', dsh: 'dsh'}
 const locale = 'zh-CN'
 const count = new Intl.NumberFormat(locale)
@@ -82,7 +82,7 @@ export function Usage({onClose}) {
         <section className="usage-card" aria-label="用量额度">
           <small>用量额度</small>
           {accounts.error ? <p role="alert">{accounts.error}</p> : !accounts.data ? <p role="status">正在查询额度…</p> :
-            providers.map(([id,label]) => {
+            providers.filter(([id]) => Object.hasOwn(accountIds, id)).map(([id,label]) => {
               const account=accounts.data[accountIds[id]]
               return <div className="usage-account" key={id}><b>{label}{account?.externalUsage?.label === 'OpenCode Go' ? ' · OpenCode Go' : ''}</b>
                 {account?.windows.length ? account.windows.map(window => {
