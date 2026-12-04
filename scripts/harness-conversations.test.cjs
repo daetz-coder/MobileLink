@@ -212,3 +212,29 @@ test('a paired Harness stays visible across an offline start and later outage', 
   assert.equal(stale.status, 'error')
   assert.deepEqual(stale.models, ready.models)
 })
+
+test('Harness replace frames remove tool cards from the rewritten range', async () => {
+  const { harnessConversations } = await import('./harness-conversations.mjs')
+  const time = 1_800_000_000_000
+  const entry = (seq, type, data, surfaceOp) => ({ type: 'event', event: { seq, time: time + seq, type, data, surfaceOp } })
+  const bridge = harnessConversations({
+    list: async () => [{ sessionId: 'replace-session', cwd: '/project', updatedAt: time }],
+    events: async () => ({
+      cursor: 14,
+      hasMore: false,
+      records: [
+        entry(10, 'turn/start', { turn: 1 }),
+        entry(11, 'tool/call', { turn: 1, callId: 'call-old', name: 'bash', arguments: { command: 'echo old' } }, 'append'),
+        entry(12, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'old' }] } }, 'append'),
+        entry(13, 'assistant/message', {
+          turn: 1, message: { content: [{ type: 'text', text: 'new' }] },
+        }, { op: 'replace', startSeq: 11, endSeq: 12 }),
+        entry(14, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+      ],
+    }),
+  })
+  const detail = await bridge.detail('dsh:replace-session', { bounded: true })
+  assert.equal(detail.projection.turnItems.some((item) =>
+    item.type === 'harnessTool' || item.type === 'commandExecution'), false)
+  assert.equal(detail.projection.messages.some((message) => message.text === 'new'), true)
+})

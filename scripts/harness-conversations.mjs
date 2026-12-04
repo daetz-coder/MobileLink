@@ -223,15 +223,16 @@ function historyTurns(id, records, running, live, children, olderPage) {
         }
       }
     }
-    if (['tool/call', 'tool/result', 'tool/ptc-dispatch-start', 'tool/ptc-dispatch'].includes(type)) {
-      toolItem(id, event, turn, calls)
-      continue
-    }
     if (surfaceOp?.op === 'replace') {
       for (const prior of turns.values()) {
         prior.items = prior.items.filter(item => item.seq < surfaceOp.startSeq || item.seq > surfaceOp.endSeq)
       }
-    } else if (surfaceOp !== 'append') continue
+    } else if (surfaceOp !== 'append' &&
+      !['tool/call', 'tool/result', 'tool/ptc-dispatch-start', 'tool/ptc-dispatch'].includes(type)) continue
+    if (['tool/call', 'tool/result', 'tool/ptc-dispatch-start', 'tool/ptc-dispatch'].includes(type)) {
+      toolItem(id, event, turn, calls)
+      continue
+    }
     const user = type === 'user/message'
     if (!user && type !== 'assistant/message') continue
     const message = user ? data.message ?? data : data.message
