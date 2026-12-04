@@ -549,6 +549,11 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
     let buf = ''
     let child
     const updates = []
+    const build = () => {
+      if (!updates.length) return null
+      try { return buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline) }
+      catch { return null }
+    }
     const finish = (turns) => {
       if (settled) return
       settled = true
@@ -556,14 +561,14 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
       try { child?.kill('SIGTERM') } catch {}
       resolve(turns)
     }
-    const timer = setTimeout(() => finish(updates.length ? buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline) : null), 10_000)
+    const timer = setTimeout(() => finish(build()), 10_000)
     timer.unref?.()
     try {
       const args = ['acp', '--stdio', '--app-data-dir', appDataDir || 'antigravity']
       child = launch(binary, args, { cwd: cwd || homedir(), env: process.env, stdio: ['pipe', 'pipe', 'ignore'] })
       if (!child?.stdout || !child?.stdin) return finish(null)
-      child.once('error', () => finish(null))
-      child.once('close', () => finish(updates.length ? buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline) : null))
+      child.once('error', () => finish(null));
+      child.once('close', () => finish(build()));
       child.stdout.on('data', (chunk) => {
         buf += chunk.toString()
         const lines = buf.split('\n')
@@ -583,7 +588,7 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
           } else if (msg.method === 'session/update' && msg.params?.update) {
             updates.push(msg.params.update)
           } else if (msg.id === 2) {
-            finish(updates.length ? buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline) : [])
+            finish(updates.length ? build() : [])
           }
         }
       })
