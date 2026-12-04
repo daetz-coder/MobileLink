@@ -279,3 +279,74 @@ test('an ACP turn that finished stays completed when the CLI exits by signal', a
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a failed resume reports the turn instead of silently starting a new conversation', async () => {
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-resume-'))
+  try {
+    const state = join(root, 'state')
+    const workspace = join(root, 'repo')
+    const fakeBin = join(root, 'agy')
+    mkdirSync(state, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n')
+    chmodSync(fakeBin, 0o755)
+
+    let sessions = 0
+    let resumes = 0
+    const { launch } = fakeAcpLaunch((child, message) => {
+      if (message.id === 1) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }) + '\n')
+      } else if (message.id === 2) {
+        if (message.method === 'session/new') sessions += 1
+        if (message.method === 'session/resume') {
+          resumes += 1
+          if (resumes >= 1) {
+            child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, error: {
+              code: -32000, message: 'conversation is busy',
+            } }) + '\n')
+            return
+          }
+        }
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sessionId: 'acp-conv-resume' } }) + '\n')
+      } else if (message.id === 3) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 3, result: {} }) + '\n')
+      } else if (message.id === 4) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 4, result: { stopReason: 'end_turn' } }) + '\n')
+      }
+    })
+
+    const bridge = await loadAntigravityConversations(state, {
+      home: join(root, 'agy-home'),
+      configuredBinary: fakeBin,
+      launch,
+    })
+    const req = '55555555-5555-4555-8555-555555555555'
+    const threadId = await bridge.create(workspace, req, {})
+    await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'auto-accept-edits' })
+
+    const settled = async (expectedRuns) => {
+      let last
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        last = await bridge.detail(threadId)
+        if ((last.projection.runs?.length ?? 0) >= expectedRuns && last.projection.thread.status !== 'running') return last
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      throw Error('turn did not settle: ' + JSON.stringify({
+        status: last?.projection?.thread?.status,
+        runs: last?.projection?.runs?.map((run) => run.status),
+        items: last?.projection?.turnItems?.map((item) => [item.type, item.text]),
+      }))
+    }
+
+    await bridge.prompt(threadId, req, 'first')
+    assert.equal((await settled(1)).projection.thread.status, 'completed')
+    await bridge.prompt(threadId, '66666666-6666-4666-8666-666666666666', 'second')
+    const failed = await settled(2)
+    assert.equal(sessions, 1)
+    assert.equal(resumes, 1)
+    assert.equal(failed.projection.thread.status, 'failed')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

@@ -991,8 +991,9 @@ export async function loadAntigravityConversations(state, {
           }
           if (message.id === 2) {
             if (message.error && remoteConversationId) {
-              remoteConversationId = null
-              write({ jsonrpc: '2.0', id: 2, method: 'session/new', params: { cwd: row.cwd, mcpServers: [] } })
+              failed = true
+              result = { is_error: true, result: message.error.message || 'Antigravity could not resume this conversation.' }
+              terminateChild(child)
               continue
             }
             const session = message.result?.sessionId
