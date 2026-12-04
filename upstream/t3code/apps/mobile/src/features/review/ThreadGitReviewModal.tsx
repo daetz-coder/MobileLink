@@ -94,8 +94,11 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
       signal: controller.signal,
       redirect: "error",
     }).then(async (response) => {
-      const data = (await response.json()) as GitResponse;
-      if (!controller.signal.aborted) setResult(data);
+      const data = await response.json().catch(() => null) as GitResponse | null;
+      if (!controller.signal.aborted) {
+        if (!response.ok && !(data && "error" in data)) setResult({ error: "gitUnavailable" });
+        else setResult(data ?? { error: "gitUnavailable" });
+      }
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ error: "gitUnavailable" });
     });
@@ -144,26 +147,34 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
     untracked: gt("Untracked file"),
   };
 
-  if (workspaceFile) {
-    return <ThreadFilePreviewModal environmentId={environmentId} threadId={threadId} cwd={cwd}
-      target={workspaceFile} onOpen={setWorkspaceFile} onClose={() => setWorkspaceFile(undefined)} />;
+  function handleRequestClose() {
+    if (view === "git" && file) {
+      openFile();
+      return;
+    }
+    if (view === "files" && directory.length > 0) {
+      setDirectory((current) => current.slice(0, -1));
+      return;
+    }
+    onClose();
   }
 
   return (
-    <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={view === "git" && file ? () => openFile() : onClose}>
-      <SafeAreaProvider style={{ flex: 1 }}>
-        <SafeAreaView style={{ flex: 1 }} className="bg-sheet">
-          <SheetHeader presentation="inline" title={gt("Workspace")} onClose={onClose}
-            actions={[
-              ...(taskPushAvailable ? [{ icon: "bell.badge" as const,
-                accessibilityLabel: following ? gt("Stop following task") : gt("Follow task"),
-                onPress: () => void toggleFollow(), loading: savingFollow }] : []),
-              ...(onFork ? [{ icon: "square.on.square" as const, accessibilityLabel: gt("Fork chat"),
-                onPress: () => void forkChat(), loading: forking }] : []),
-              ...(onOpenMacAdmin ? [{ icon: "terminal" as const, accessibilityLabel: gt("Mac administration"),
-                onPress: onOpenMacAdmin }] : []),
-            ]} />
-          <View className="flex-row gap-2 px-4 pb-2">
+    <>
+      <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={handleRequestClose}>
+        <SafeAreaProvider style={{ flex: 1 }}>
+          <SafeAreaView style={{ flex: 1 }} className="bg-sheet">
+            <SheetHeader presentation="inline" title={gt("Workspace")} onClose={onClose}
+              actions={[
+                ...(taskPushAvailable ? [{ icon: "bell.badge" as const,
+                  accessibilityLabel: following ? gt("Stop following task") : gt("Follow task"),
+                  onPress: () => void toggleFollow(), loading: savingFollow }] : []),
+                ...(onFork ? [{ icon: "square.on.square" as const, accessibilityLabel: gt("Fork chat"),
+                  onPress: () => void forkChat(), loading: forking }] : []),
+                ...(onOpenMacAdmin ? [{ icon: "terminal" as const, accessibilityLabel: gt("Mac administration"),
+                  onPress: onOpenMacAdmin }] : []),
+              ]} />
+            <View className="flex-row flex-wrap gap-2 px-4 pb-2">
             <Button label={gt("Review changes")} icon="arrow.triangle.branch" size="compact"
               tone={view === "git" ? "primary" : "text"} onPress={() => setView("git")} />
             <Button label={gt("Result")} size="compact"
@@ -241,8 +252,13 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
               ))}
             </ScrollView>
           ) : null}
-        </SafeAreaView>
-      </SafeAreaProvider>
-    </Modal>
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
+      {workspaceFile ? (
+        <ThreadFilePreviewModal environmentId={environmentId} threadId={threadId} cwd={cwd}
+          target={workspaceFile} onOpen={setWorkspaceFile} onClose={() => setWorkspaceFile(undefined)} />
+      ) : null}
+    </>
   );
 }

@@ -5,12 +5,27 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -24,14 +39,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scrim
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Scrim
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +68,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -75,11 +89,11 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("expandedTabTitles") { view: T3WorkspaceNavigationView, value: Map<String, String> ->
         view.expandedTabTitles = value
       }
-      Prop("newThreadTitle") { view: T3WorkspaceNavigationView, value: String ->
-        view.newThreadTitle = value
-      }
       Prop("selectedTab") { view: T3WorkspaceNavigationView, value: String ->
         view.selectedTab = value
+      }
+      Prop("acknowledgedTap") { view: T3WorkspaceNavigationView, value: Int ->
+        view.acknowledgedTap = value
       }
       Prop("floating") { view: T3WorkspaceNavigationView, value: Boolean ->
         view.floating = value
@@ -89,9 +103,6 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("rail") { view: T3WorkspaceNavigationView, value: Boolean -> view.rail = value }
       Prop("dark") { view: T3WorkspaceNavigationView, value: Boolean -> view.dark = value }
       Prop("textScale") { view: T3WorkspaceNavigationView, value: Float -> view.textScale = value }
-      Prop("newEnabled") { view: T3WorkspaceNavigationView, value: Boolean ->
-        view.newEnabled = value
-      }
       Prop("safeAreaTop") { view: T3WorkspaceNavigationView, value: Float ->
         view.safeAreaTop = value
       }
@@ -110,16 +121,18 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("indicatorColor") { view: T3WorkspaceNavigationView, value: Int ->
         view.indicatorColor = value
       }
+      Prop("badgeColor") { view: T3WorkspaceNavigationView, value: Int ->
+        view.badgeColor = value
+      }
+      Prop("recentResultsLabel") { view: T3WorkspaceNavigationView, value: String ->
+        view.recentResultsLabel = value
+      }
       Prop("unselectedColor") { view: T3WorkspaceNavigationView, value: Int ->
         view.unselectedColor = value
       }
-      Prop("actionColor") { view: T3WorkspaceNavigationView, value: Int ->
-        view.actionColor = value
-      }
-      Prop("actionContentColor") { view: T3WorkspaceNavigationView, value: Int ->
-        view.actionContentColor = value
-      }
-      Events("onTabSelected", "onNewThread", "onOverlayChange")
+      Prop("unreadChats") { view: T3WorkspaceNavigationView, value: Int -> view.unreadChats = value }
+      Prop("markReadLabel") { view: T3WorkspaceNavigationView, value: String -> view.markReadLabel = value }
+      Events("onTabSelected", "onOverlayChange", "onMarkAllRead")
     }
   }
 }
@@ -132,28 +145,34 @@ class T3WorkspaceNavigationView(
   // Compose must remeasure native children when Yoga resizes the folded window.
   override val shouldUseAndroidLayout = true
 
+  private val onMarkAllRead by EventDispatcher()
+  var unreadChats by mutableStateOf(0)
+  var markReadLabel by mutableStateOf("")
+  private val badgeDrag = ChatBadgeDrag(this)
+  private var draggingBadge by mutableStateOf(false)
+  private var chatsOrigin = Offset.Zero
+
   private val onTabSelected by EventDispatcher()
-  private val onNewThread by EventDispatcher()
   private val onOverlayChange by EventDispatcher()
   var tabs by mutableStateOf(listOf("threads", "pullRequests", "issues", "usage", "settings"))
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
-  var newThreadTitle by mutableStateOf("New thread")
   var selectedTab by mutableStateOf("threads")
+  var acknowledgedTap by mutableStateOf(0)
+  private var pendingTap by mutableStateOf<Pair<Int, String>?>(null)
   var rail by mutableStateOf(false)
   var floating by mutableStateOf(false)
   var dark by mutableStateOf(false)
   var textScale by mutableStateOf(1f)
-  var newEnabled by mutableStateOf(false)
   var safeAreaTop by mutableStateOf(0f)
   var safeAreaBottom by mutableStateOf(0f)
   var headerHeight by mutableStateOf(56f)
   var containerColor by mutableStateOf(0)
   var selectedColor by mutableStateOf(0)
   var indicatorColor by mutableStateOf(0)
+  var badgeColor by mutableStateOf(0)
+  var recentResultsLabel by mutableStateOf("")
   var unselectedColor by mutableStateOf(0)
-  var actionColor by mutableStateOf(0)
-  var actionContentColor by mutableStateOf(0)
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     // Fabric measures the replacement bar before attaching it on a fold.
@@ -191,34 +210,62 @@ class T3WorkspaceNavigationView(
             } else if (floating) {
               floatingTabs()
             } else {
-              NavigationBar(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = Color(containerColor),
-                tonalElevation = androidx.compose.ui.unit.Dp(0f),
-                windowInsets = WindowInsets(0),
-              ) {
-                tabs.forEach { tab ->
-                  NavigationBarItem(
-                    selected = selectedTab == tab,
-                    onClick = { onTabSelected(mapOf("tab" to tab)) },
-                    icon = { Icon(tabIconPainter(tab), contentDescription = null) },
-                    label = { Text(tabTitle(tab), fontSize = (12 * textScale).sp) },
-                    colors = NavigationBarItemDefaults.colors(
-                      selectedIconColor = Color(selectedColor),
-                      selectedTextColor = Color(selectedColor),
-                      indicatorColor = Color(indicatorColor),
-                      unselectedIconColor = Color(unselectedColor),
-                      unselectedTextColor = Color(unselectedColor),
-                    ),
-                  )
-                }
-              }
+              bottomTabs()
             }
           }
         }
       },
       LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     )
+  }
+
+  @Composable
+  private fun bottomTabs() {
+    val shownTab = pendingTap?.takeIf { it.first > acknowledgedTap }?.second ?: selectedTab
+    Row(Modifier.fillMaxSize().background(Color(containerColor)).selectableGroup()) {
+      tabs.forEach { tab ->
+        val selected = shownTab == tab
+        val hasNewResults = tab == "recent" && recentResultsLabel.isNotEmpty()
+        val tint = Color(if (selected) selectedColor else unselectedColor)
+        val interaction = remember(tab) { MutableInteractionSource() }
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .then(chatsGesture(tab))
+            .selectable(
+              selected = selected,
+              role = Role.Tab,
+              interactionSource = interaction,
+              indication = null,
+              onClick = {
+                val tap = maxOf(pendingTap?.first ?: 0, acknowledgedTap) + 1
+                pendingTap = tap to tab
+                onTabSelected(mapOf("tab" to tab, "tap" to tap))
+              },
+            )
+            .semantics {
+              contentDescription = expandedTabTitle(tab)
+              if (hasNewResults) stateDescription = recentResultsLabel
+            },
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+              modifier = Modifier
+                .size(26.dp)
+                .indication(interaction, ripple(bounded = false, radius = 20.dp, color = tint)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(tabIconPainter(tab, outlined = !selected), contentDescription = null, tint = tint)
+              if (hasNewResults) RecentResultsDot(Modifier.align(Alignment.TopEnd))
+              if (tab == "threads") ChatsBadge(Modifier.align(Alignment.TopEnd))
+            }
+            Text(tabTitle(tab), color = tint, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+          }
+        }
+      }
+    }
   }
 
   @Composable
@@ -235,32 +282,104 @@ class T3WorkspaceNavigationView(
       ) {
         tabs.forEach { tab ->
           val selected = selectedTab == tab
+          val hasNewResults = tab == "recent" && recentResultsLabel.isNotEmpty()
           val tint = Color(if (selected) selectedColor else unselectedColor)
           Box(
             modifier = Modifier
               .weight(1f)
               .fillMaxHeight()
               .clip(CircleShape)
+              .then(chatsGesture(tab))
               .selectable(
                 selected = selected,
                 role = Role.Tab,
                 onClick = { onTabSelected(mapOf("tab" to tab)) },
               )
-              .semantics { contentDescription = expandedTabTitle(tab) }
+              .semantics {
+                contentDescription = expandedTabTitle(tab)
+                if (hasNewResults) stateDescription = recentResultsLabel
+              }
               .padding(4.dp)
               .background(if (selected) Color(indicatorColor) else Color.Transparent, CircleShape),
             contentAlignment = Alignment.Center,
           ) {
-            Icon(
-              tabIconPainter(tab),
-              contentDescription = null,
-              modifier = Modifier.size((24 * textScale).dp),
-              tint = tint,
-            )
+            Box(Modifier.size((32 * textScale).dp), contentAlignment = Alignment.Center) {
+              Icon(
+                tabIconPainter(tab),
+                contentDescription = null,
+                modifier = Modifier.size((24 * textScale).dp),
+                tint = tint,
+              )
+              if (hasNewResults) RecentResultsDot(Modifier.align(Alignment.TopEnd))
+              if (tab == "threads") ChatsBadge(Modifier.align(Alignment.TopEnd))
+            }
           }
         }
       }
     }
+  }
+
+  private fun clearBadge() {
+    if (unreadChats > 0) onMarkAllRead(emptyMap<String, Any>())
+  }
+
+  private fun chatsGesture(tab: String): Modifier {
+    if (tab != "threads" || unreadChats <= 0) return Modifier
+    return Modifier
+      .semantics {
+        stateDescription = unreadChats.toString()
+        customActions = listOf(CustomAccessibilityAction(markReadLabel) { clearBadge(); true })
+      }
+      .onGloballyPositioned { chatsOrigin = it.positionInWindow() }
+      .pointerInput(Unit) {
+        try {
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val start = chatsOrigin + down.position
+            if (!badgeDrag.contains(start.x, start.y)) return@awaitEachGesture
+            val firstMove = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+              ?: return@awaitEachGesture
+            badgeDrag.start(if (unreadChats > 99) "99+" else unreadChats.toString())
+            draggingBadge = true
+            val initialDelta = firstMove.position - down.position
+            badgeDrag.move(initialDelta.x, initialDelta.y)
+            val released = drag(firstMove.id) { change ->
+              val delta = change.positionChange()
+              badgeDrag.move(delta.x, delta.y)
+              change.consume()
+            }
+            badgeDrag.release(allowClear = released, onClear = ::clearBadge) { draggingBadge = false }
+          }
+        } finally {
+          badgeDrag.reset()
+          draggingBadge = false
+        }
+      }
+  }
+
+  @Composable
+  private fun ChatsBadge(modifier: Modifier) {
+    if (unreadChats == 0) return
+    Box(
+      modifier.wrapContentSize(Alignment.Center, unbounded = true).offset(x = 8.dp, y = (-2).dp)
+        .height(16.dp).widthIn(min = 16.dp)
+        .onGloballyPositioned {
+          val pos = it.positionInWindow()
+          badgeDrag.anchor(pos.x + it.size.width / 2f, pos.y + it.size.height / 2f, it.size.width)
+        }
+        .alpha(if (draggingBadge) 0f else 1f)
+        .background(Color(ChatBadgeDrag.RED), CircleShape).padding(horizontal = 3.dp)
+        .clearAndSetSemantics {},
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(if (unreadChats > 99) "99+" else unreadChats.toString(), color = Color.White,
+        fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
+    }
+  }
+
+  @Composable
+  private fun RecentResultsDot(modifier: Modifier) {
+    Box(modifier.size(5.dp).background(Color(badgeColor), CircleShape))
   }
 
   @Composable
@@ -332,15 +451,6 @@ class T3WorkspaceNavigationView(
             )
           }
         }
-        // Other tabs keep the button's slot so the destinations below never move between tabs.
-        if (selectedTab == "threads") {
-          newThreadButton(fraction) {
-            expanded = false
-            onNewThread(emptyMap<String, Any>())
-          }
-        } else {
-          Spacer(Modifier.padding(top = 12.dp).height(FAB_SIZE))
-        }
         Spacer(Modifier.weight(1f))
         tabs.forEach { tab ->
           railItem(tab, fraction) {
@@ -349,40 +459,6 @@ class T3WorkspaceNavigationView(
           }
         }
         Spacer(Modifier.weight(1f))
-      }
-    }
-  }
-
-  /** The collapsed FAB widens with the rail and reveals its label as it goes. */
-  @Composable
-  private fun newThreadButton(fraction: Float, onClick: () -> Unit) {
-    Surface(
-      onClick = onClick,
-      enabled = newEnabled,
-      shape = MaterialTheme.shapes.large,
-      color = Color(actionColor),
-      contentColor = Color(actionContentColor),
-      shadowElevation = 3.dp,
-      modifier = Modifier
-        .padding(start = RAIL_INSET, top = 12.dp)
-        .height(FAB_SIZE)
-        .width(lerp(FAB_SIZE, EXPANDED_RAIL_WIDTH - RAIL_INSET * 2, fraction))
-        .alpha(if (newEnabled) 1f else DISABLED_ALPHA)
-        .semantics { contentDescription = newThreadTitle },
-    ) {
-      Row(
-        Modifier.padding(start = (FAB_SIZE - ICON_SIZE) / 2).clipToBounds(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(painterResource(R.drawable.t3_new_thread), contentDescription = null)
-        Text(
-          newThreadTitle,
-          Modifier.padding(start = 12.dp).alpha(labelAlpha(fraction)).clearAndSetSemantics {},
-          style = MaterialTheme.typography.labelLarge,
-          fontSize = (14 * textScale).sp,
-          maxLines = 1,
-          softWrap = false,
-        )
       }
     }
   }
@@ -403,6 +479,7 @@ class T3WorkspaceNavigationView(
         .width(lerp(ITEM_HEIGHT, EXPANDED_RAIL_WIDTH - RAIL_INSET * 2, fraction))
         .clip(CircleShape)
         .background(if (selected) Color(indicatorColor) else Color.Transparent)
+        .then(chatsGesture(tab))
         .selectable(selected = selected, role = Role.Tab, onClick = onClick)
         .semantics { contentDescription = title },
     ) {
@@ -410,7 +487,11 @@ class T3WorkspaceNavigationView(
         Modifier.fillMaxHeight().padding(start = (ITEM_HEIGHT - ICON_SIZE) / 2).clipToBounds(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(tabIconPainter(tab), contentDescription = null, tint = tint)
+        Box(Modifier.size(ICON_SIZE), contentAlignment = Alignment.Center) {
+          Icon(tabIconPainter(tab), contentDescription = null, tint = tint)
+          if (tab == "threads") ChatsBadge(Modifier.align(Alignment.TopEnd))
+          if (tab == "recent" && recentResultsLabel.isNotEmpty()) RecentResultsDot(Modifier.align(Alignment.TopEnd))
+        }
         Text(
           title,
           Modifier.padding(start = 12.dp).alpha(labelAlpha(fraction)).clearAndSetSemantics {},
@@ -426,7 +507,7 @@ class T3WorkspaceNavigationView(
 
   private fun tabTitle(tab: String) = tabTitles[tab] ?: when (tab) {
     "dsh" -> "DSH"
-    "recent" -> "最近"
+    "recent" -> "Recent"
     "threads" -> "Chats"
     "pullRequests" -> "Pulls"
     "issues" -> "Issues"
@@ -439,16 +520,16 @@ class T3WorkspaceNavigationView(
     expandedTabTitles[tab] ?: if (tab == "pullRequests") "Pull requests" else tabTitle(tab)
 
   @Composable
-  private fun tabIconPainter(tab: String) = painterResource(
+  private fun tabIconPainter(tab: String, outlined: Boolean = false) = painterResource(
     when (tab) {
       "dsh" -> R.drawable.t3_dsh
       "recent" -> R.drawable.t3_recent
-      "threads" -> R.drawable.t3_chats
+      "threads" -> if (outlined) R.drawable.t3_chats_outline else R.drawable.t3_chats
       "pullRequests" -> R.drawable.t3_pull_requests
       "issues" -> R.drawable.t3_issues
       "workflows" -> R.drawable.t3_workflows
       "usage" -> R.drawable.t3_usage
-      else -> R.drawable.t3_settings
+      else -> if (outlined) R.drawable.t3_settings_outline else R.drawable.t3_settings
     }
   )
 
@@ -458,10 +539,8 @@ class T3WorkspaceNavigationView(
     val EXPANDED_RAIL_WIDTH = 240.dp
     val RAIL_INSET = 12.dp
     val ITEM_HEIGHT = 48.dp
-    val FAB_SIZE = 48.dp
     val ICON_SIZE = 24.dp
     val RAIL_SHADOW = 6.dp
-    const val DISABLED_ALPHA = 0.4f
 
     // Labels fade in over the second half of the widening, once there is room for them, and
     // fade out over the first half of the narrowing, before the surface clips them.

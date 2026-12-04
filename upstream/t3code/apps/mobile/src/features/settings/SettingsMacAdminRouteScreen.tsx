@@ -4,7 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { useGT } from "gt-react-native";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { StaticScreenProps } from "@react-navigation/native";
-import { View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -80,6 +80,7 @@ function MacAdminHost({ environmentId, initialThread, hostPicker }: {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [session, setSession] = useState<MacAdminSession>();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the separate administrator credential for this host
@@ -120,7 +121,7 @@ function MacAdminHost({ environmentId, initialThread, hostPicker }: {
         const [value, list] = await Promise.all([host.json(), schedule.json()]);
         if (!controller.signal.aborted) {
           setStatus(value);
-          setPlans(list.prompts);
+          setPlans(Array.isArray(list?.prompts) ? list.prompts : []);
         }
       }).catch((failure) => {
         if (controller.signal.aborted) return;
@@ -148,19 +149,25 @@ function MacAdminHost({ environmentId, initialThread, hostPicker }: {
   }
 
   async function refresh() {
-    try {
+    if (refreshing) return;
+    setRefreshing(true);
+    const load = async () => {
       const [host, schedule] = await Promise.all([request("/status"), request("/schedules")]);
-      setStatus(await host.json());
-      setPlans((await schedule.json()).prompts);
+      const [value, list] = await Promise.all([host.json(), schedule.json()]);
+      setStatus(value);
+      setPlans(Array.isArray(list?.prompts) ? list.prompts : []);
       setError("");
-    } catch (failure) {
+    };
+    await load().catch((failure) => {
       setError(describe(failure));
       if (forbidden(failure)) {
         setStatus(undefined);
         setCredential(null);
-        await SecureStore.deleteItemAsync(credentialKey).catch(() => {});
+        void SecureStore.deleteItemAsync(credentialKey).catch(() => {});
       }
-    }
+    }).finally(() => {
+      setRefreshing(false);
+    });
   }
 
   async function claim() {
@@ -211,8 +218,12 @@ function MacAdminHost({ environmentId, initialThread, hostPicker }: {
             secureTextEntry editable={!busy} className="rounded-xl border border-border bg-card p-3 text-foreground" />
           <Button label={gt("Authorize this device")} onPress={() => void claim()} disabled={!code.trim()} loading={busy} tone="primary" />
         </>
+      ) : credential === undefined || (!status && !error) ? (
+        <View className="items-center py-8">
+          <ActivityIndicator />
+        </View>
       ) : !status ? (
-        <Button label={gt("Refresh")} onPress={() => void refresh()} disabled={!credential} />
+        <Button label={gt("Refresh")} loading={refreshing} onPress={() => void refresh()} disabled={!credential || refreshing} />
       ) : (
         <>
           <View className="gap-2">
@@ -220,7 +231,7 @@ function MacAdminHost({ environmentId, initialThread, hostPicker }: {
             <AppText className="text-foreground-muted">{gt("Authorized device")} · {status.device.label}</AppText>
             <View className="flex-row flex-wrap gap-2">
               <Button label={gt("Open Mac terminal")} icon="terminal" onPress={() => void open("/terminal", { threadId: initialThread })} disabled={busy} tone="primary" />
-              <Button label={gt("Refresh")} onPress={() => void refresh()} />
+              <Button label={gt("Refresh")} loading={refreshing} disabled={refreshing} onPress={() => void refresh()} />
             </View>
             {status.activeSessions?.map((item) => (
               <Button key={item.id} label={item.label} onPress={() => setSession(item)} />
@@ -299,6 +310,7 @@ function SchedulePrompts({ environmentId, initialThread, plans, request, refresh
   const [text, setText] = useState("");
   const [time, setTime] = useState("");
   const [sending, setSending] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string>();
   const selected = threads.find((thread) => thread.id === threadId);
   const dueAt = dueTime(time);
   const validDate = Number.isFinite(dueAt) && dueAt > Date.now();
@@ -335,6 +347,9 @@ function SchedulePrompts({ environmentId, initialThread, plans, request, refresh
         multiline className="min-h-16 rounded-xl border border-border bg-card p-3 text-foreground" />
       <AppTextInput accessibilityLabel={gt("Run at local time")} placeholder="YYYY-MM-DD HH:mm" value={time} onChangeText={setTime}
         autoCorrect={false} className="rounded-xl border border-border bg-card p-3 text-foreground" />
+      {time.trim().length > 0 && !validDate ? (
+        <AppText textRole="footnote" className="text-danger-foreground">YYYY-MM-DD HH:mm</AppText>
+      ) : null}
       <Button label={gt("Schedule prompt")} tone="primary" loading={sending} onPress={() => void submit()}
         disabled={!selected || !text.trim() || !validDate} />
       {plans.map((plan) => (
@@ -343,8 +358,19 @@ function SchedulePrompts({ environmentId, initialThread, plans, request, refresh
           <AppText className="text-foreground-muted">{new Date(plan.dueAt).toLocaleString()} · {planStatus[plan.status]}</AppText>
           {plan.error ? <AppText className="text-danger-foreground">{plan.error}</AppText> : null}
           {plan.status === "scheduled" ? <Button label={gt("Cancel scheduled prompt")} size="compact" tone="text"
-            onPress={() => void request("/schedules/" + encodeURIComponent(plan.id), { method: "DELETE" })
-              .then(refresh).catch(onError)} /> : null}
+            loading={cancellingId === plan.id} disabled={cancellingId !== undefined}
+            onPress={() => Dialog.confirm({
+              title: gt("Cancel scheduled prompt"),
+              confirmText: gt("Cancel scheduled prompt"),
+              cancelText: gt("Cancel"),
+              onConfirm: async () => {
+                setCancellingId(plan.id);
+                await request("/schedules/" + encodeURIComponent(plan.id), { method: "DELETE" })
+                  .then(refresh)
+                  .catch(onError)
+                  .finally(() => setCancellingId(undefined));
+              },
+            })} /> : null}
         </View>
       ))}
     </View>
