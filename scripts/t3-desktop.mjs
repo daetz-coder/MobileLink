@@ -607,7 +607,7 @@ export async function detailSnapshot(
   }
   const [{ thread }, queued, firstPage] = await Promise.all([
     client.call("thread/read", { threadId: id, includeTurns: false }),
-    queue.list(id),
+    queue.list(id).catch(() => []),
     readPage(cursor),
   ]);
   const turns = [...firstPage.data];

@@ -78,6 +78,24 @@ test("the initial mobile snapshot includes two turns before the older history cu
   assert.deepEqual(requests.map(({ cursor, limit }) => [cursor, limit]), [[null, 2], ["older", 4]]);
 });
 
+test("a queue failure does not hide the thread detail", async () => {
+  const { detailSnapshot } = await import("./t3-desktop.mjs");
+  const thread = { id: "test", cwd: "/test", createdAt: 1, updatedAt: 2 };
+  const turns = [{
+    id: "turn-1", startedAt: 1, completedAt: 1, status: "completed",
+    items: [{ id: "message-1", type: "agentMessage", text: "Hi" }],
+  }];
+  const desktop = {
+    async call(method) {
+      if (method === "thread/read") return { thread };
+      return { data: [...turns], nextCursor: null };
+    },
+  };
+  const queue = { list: async () => { throw Error("user message queue is unavailable"); } };
+  const snapshot = await detailSnapshot(desktop, queue, thread.id, "model", { bounded: true });
+  assert.deepEqual(snapshot.projection.messages.map((message) => message.text), ["Hi"]);
+});
+
 test("new Codex chat validates and sends the model and effort before running its first message", async () => {
   const { installNativeHost } = await import("./t3-connection.mjs");
   const { threadShell } = await import("./t3-desktop.mjs");
