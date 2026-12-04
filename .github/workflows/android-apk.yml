@@ -11,7 +11,6 @@ jobs:
         working-directory: upstream/t3code
     env:
       APP_VARIANT: production
-      T3CODE_MOBILE_UPDATES_ENABLED: '0'
       CI: '1'
     steps:
       - uses: actions/checkout@v4
@@ -32,22 +31,20 @@ jobs:
         run: |
           npm install --global "$(node -p 'require("./package.json").packageManager')"
           pnpm install --frozen-lockfile
-      - name: Build standalone ARM64 test APK
-        working-directory: upstream/t3code/apps/mobile
+      - name: Build and verify unified distribution
+        working-directory: .
         run: |
-          pnpm exec expo prebuild --platform android --no-install
-          cd android
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a -x lintVitalAnalyzeRelease -x lintVitalRelease --max-workers=2
-      - name: Verify package, signature and embedded bundle
+          npm ci
+          npm test
+          npm run distribution
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MobileLink-complete-arm64
+          path: output/MobileLink-complete-arm64.tar.gz
+          if-no-files-found: error
+      - name: Preserve standalone APK download
         working-directory: upstream/t3code/apps/mobile/android/app/build/outputs/apk/release
-        run: |
-          tools_dir="$ANDROID_HOME/build-tools/37.0.0"
-          "$tools_dir/apksigner" verify app-release.apk
-          "$tools_dir/aapt" dump badging app-release.apk > "$RUNNER_TEMP/mobilelink-badging"
-          grep -F "package: name='io.github.daetzcoder.mobilelink'" "$RUNNER_TEMP/mobilelink-badging"
-          unzip -Z1 app-release.apk > "$RUNNER_TEMP/mobilelink-contents"
-          grep -Fx 'assets/index.android.bundle' "$RUNNER_TEMP/mobilelink-contents"
-          mv app-release.apk MobileLink-arm64-test.apk
+        run: cp app-release.apk MobileLink-arm64-test.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MobileLink-Android-arm64-test

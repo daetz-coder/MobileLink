@@ -1224,6 +1224,7 @@ function deriveThreadFeedRunFolds(
   latestRun: ThreadFeedLatestRun | null,
   runlessWorkActive: boolean,
   feedFailedRunIds: ReadonlySet<RunId>,
+  recentResponseRunIds: ReadonlySet<RunId>,
   resolve: MessageResolver,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const terminalAssistantMessageIdByRun = new Map<RunId, string>();
@@ -1327,7 +1328,10 @@ function deriveThreadFeedRunFolds(
         .filter(
           (entry) =>
             entry.id !== terminalAssistantId &&
-            !(entry.type === "message" && retainedAnswerIds.has(entry.message.id)) &&
+            !(
+              entry.type === "message" &&
+              (recentResponseRunIds.has(runId) || retainedAnswerIds.has(entry.message.id))
+            ) &&
             entry.id !== visibleCompactionId &&
             !staysOutOfFold(entry),
         )
@@ -1480,6 +1484,7 @@ interface ThreadFeedPresentationBuild {
   readonly expandedWorkGroupIds: ReadonlySet<string>;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive: boolean;
+  readonly recentResponseRunIds: ReadonlySet<RunId>;
   readonly display: ThreadFeedDisplay;
   readonly locale: string | undefined;
   readonly rows: ReadonlyArray<ThreadFeedEntry>;
@@ -1547,6 +1552,7 @@ function presentationRestart(
   expandedWorkGroupIds: ReadonlySet<string>,
   activeWorkStartedAt: string | null,
   runlessWorkActive: boolean,
+  recentResponseRunIds: ReadonlySet<RunId>,
   display: ThreadFeedDisplay,
   locale: string | undefined,
 ): { readonly entry: number; readonly rowsLength: number; readonly index: number } | null {
@@ -1556,6 +1562,7 @@ function presentationRestart(
     !latestRunsEqual(previous.latestRun, latestRun) ||
     previous.activeWorkStartedAt !== activeWorkStartedAt ||
     previous.runlessWorkActive !== runlessWorkActive ||
+    !setsEqual(previous.recentResponseRunIds, recentResponseRunIds) ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -1623,6 +1630,22 @@ function isSteerMessage(message: ThreadFeedMessage): boolean {
     message.role === "user" &&
     (message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer")
   );
+}
+
+function recentResponseRuns(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<RunId> {
+  const runs = new Set<RunId>();
+  for (let index = feed.length - 1; index >= 0 && runs.size < 2; index -= 1) {
+    const entry = feed[index]!;
+    if (
+      entry.type === "message" &&
+      entry.message.role === "user" &&
+      !isSteerMessage(entry.message) &&
+      !isCompactionCommandMessage(entry.message)
+    ) {
+      runs.add(entry.message.runId ?? RunId.make(`runless:${entry.id}`));
+    }
+  }
+  return runs;
 }
 
 function startsResponse(entry: ThreadFeedEntry): boolean {
@@ -1730,6 +1753,8 @@ export function deriveThreadFeedPresentation(
   locale?: string,
 ): ThreadFeedEntry[] {
   const previous = cache?.presentation ?? null;
+  const recentResponseRunIds =
+    display.toolCallVisibility === "zen" ? new Set<RunId>() : recentResponseRuns(feed);
   const restart = presentationRestart(
     previous,
     feed,
@@ -1738,6 +1763,7 @@ export function deriveThreadFeedPresentation(
     expandedWorkGroupIds,
     activeWorkStartedAt,
     runlessWorkActive,
+    recentResponseRunIds,
     display,
     locale,
   );
@@ -1831,6 +1857,7 @@ export function deriveThreadFeedPresentation(
         latestRun,
         isWorking && runlessWorkActive,
         failedRunIds,
+        recentResponseRunIds,
         resolve,
       );
   const collapsedEntryIds = new Set<string>();
@@ -2036,6 +2063,7 @@ export function deriveThreadFeedPresentation(
       expandedWorkGroupIds,
       activeWorkStartedAt,
       runlessWorkActive,
+      recentResponseRunIds,
       display,
       locale,
       rows: result,

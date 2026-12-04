@@ -2,8 +2,6 @@ import { useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -22,11 +20,6 @@ export function ConnectionsRouteScreen() {
   } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [expandedId, setExpandedId] = useState<EnvironmentId | null>(null);
-  const handleToggle = (environmentId: EnvironmentId) => {
-    setExpandedId((prev) => (prev === environmentId ? null : environmentId));
-  };
-
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <AppBar
@@ -53,8 +46,6 @@ export function ConnectionsRouteScreen() {
       >
         <LocalEnvironmentList
           environments={connectedEnvironments}
-          expandedId={expandedId}
-          onToggle={handleToggle}
           onReconnect={onReconnectEnvironment}
           onRemove={onRemoveEnvironmentPress}
           onSetEnabled={onSetEnvironmentEnabled}

@@ -23,6 +23,7 @@ vi.mock("@expo/ui/jetpack-compose", () => {
     OutlinedButton: Button,
     Column: Slot,
     FlowRow: Slot,
+    Row: Slot,
     Icon: () => null,
     OutlinedTextField: Object.assign(Slot, { Label: Slot, Placeholder: Slot }),
     Text: Slot,
@@ -58,6 +59,28 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   renderedClicks.length = 0;
   document.body.innerHTML = "";
+});
+
+it("shows the guide action to the left of Close and opens settings only on confirmation", () => {
+  const { container } = mountHost();
+  const onConfirm = vi.fn();
+  const show = () => Dialog.confirm({
+    title: "Connect Claude Code",
+    confirmText: "Connection settings",
+    cancelText: "Close",
+    inlineActions: true,
+    onConfirm,
+  });
+  act(show);
+  const [settings, close] = container.querySelectorAll("button");
+  expect(settings?.textContent).toBe("Connection settings");
+  expect(close?.textContent).toBe("Close");
+  expect(settings?.parentElement).toBe(close?.parentElement);
+  act(() => close!.click());
+  expect(onConfirm).not.toHaveBeenCalled();
+  act(show);
+  act(() => container.querySelector("button")!.click());
+  expect(onConfirm).toHaveBeenCalledOnce();
 });
 
 it("keeps presenting dialogs after an older root's Host unmounts", () => {

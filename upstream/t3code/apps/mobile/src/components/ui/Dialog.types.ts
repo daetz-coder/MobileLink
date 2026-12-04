@@ -4,6 +4,7 @@ export type ConfirmDialogRequest = {
   readonly cancelText?: string;
   readonly confirmText: string;
   readonly destructive?: boolean;
+  readonly inlineActions?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel?: () => void;
 };

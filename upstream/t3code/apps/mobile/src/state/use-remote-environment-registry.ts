@@ -1,8 +1,6 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
-import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-react-native";
@@ -23,18 +21,6 @@ import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-pro
 import { serverEnvironment } from "./server";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
 
-const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string> = {
-  registered: msg(
-    "It stays on your {connect} account and keeps its host space. Deregister it under {account} → {connect} to free it.",
-    { connect: "T3 Connect", account: "T3 Account" },
-  ),
-  unregistered: msg("It's no longer on your {connect} account.", { connect: "T3 Connect" }),
-  unknown: msg(
-    "This doesn't change your {connect} account. To deregister it there, use {account} → {connect}.",
-    { connect: "T3 Connect", account: "T3 Account" },
-  ),
-};
-
 const connectionPairingUrlAtom = Atom.make("").pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:connection-pairing-url"),
@@ -53,6 +39,7 @@ export interface PairingOutcome {
   readonly ok: boolean;
   /** Shown beside the pairing form; null when the failure got its own dialog. */
   readonly error: string | null;
+  readonly step?: "address" | "code" | "host";
 }
 
 /** Pairs with the environment behind a pairing link and saves it. */
@@ -81,7 +68,12 @@ export async function pairEnvironment(
     Dialog.alert(m(msg("Client not supported")), message);
     return { ok: false, error: null };
   }
-  return { ok: false, error: message };
+  const reason = error && typeof error === "object" && "reason" in error ? error.reason : null;
+  const step = reason === "configuration" ? "address"
+    : reason === "authentication" ? "code"
+    : ["network", "timeout", "transport", "endpoint-unavailable", "relay-unavailable", "remote-unavailable"].includes(String(reason))
+      ? "host" : undefined;
+  return { ok: false, error: message, ...(step ? { step } : {}) };
 }
 
 const remoteEnvironmentProjections = createRemoteEnvironmentProjectionAtoms({
@@ -161,7 +153,6 @@ export function useRemoteConnectionStatus() {
 
 export function useRemoteConnections() {
   const controller = useConnectionController();
-  const navigation = useNavigation();
   const connectionPairingUrl = useAtomValue(connectionPairingUrlAtom);
   const { connectedEnvironments, connectionError, connectionState } = useRemoteConnectionStatus();
 

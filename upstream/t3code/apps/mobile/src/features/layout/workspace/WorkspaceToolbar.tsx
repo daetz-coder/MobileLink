@@ -1,12 +1,11 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
-import { useFocusEffect, useIsFocused, useNavigationState } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, useCallback, useEffect, useRef } from "react";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
-import { useSettingsEnvironmentMenu } from "../../settings/components/SettingsEnvironmentFilterHeader";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../../native/native-glass";
@@ -53,7 +52,7 @@ export function WorkspaceToolbar(props: {
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const searchRef = useRef<SearchBarCommands>(null);
-  const settingsMenu = useSettingsEnvironmentMenu();
+  const navigation = useNavigation();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
@@ -153,8 +152,6 @@ export function WorkspaceToolbar(props: {
         optionsVersion={[selectedTab, tab.searchMode]}
         listeners={{ transitionEnd: restoreSearch }}
         options={{
-          // Without Liquid Glass, Settings keeps its search field out instead of a search button,
-          // which would take the header's trailing items from the scope filter.
           headerSearchBarOptions:
             (NATIVE_LIQUID_GLASS_SUPPORTED ||
               tab.searchMode !== "resting" ||
@@ -196,13 +193,26 @@ export function WorkspaceToolbar(props: {
       {workspace.settingsOpen ? (
         <Toolbar placement="right">
           {searchButton}
-          {createNativeHeaderMenu(settingsMenu)}
         </Toolbar>
       ) : (
         <Toolbar placement="right">
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {composeButton}
+          {selectedTab === "threads" && !props.sidebar
+            ? createNativeHeaderMenu({
+                title: gt("Thread list options"),
+                icon: "ellipsis",
+                items: [
+                  {
+                    id: "archived-threads",
+                    title: gt("Archived threads"),
+                    icon: "archivebox",
+                    onPress: () => navigation.navigate("ArchivedThreads"),
+                  },
+                ],
+              })
+            : null}
           {compose === null ||
           isDuoDevice(deviceType) ||
           (deviceType === "pad" && layout.usesSplitView) ||

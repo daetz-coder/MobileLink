@@ -14,7 +14,11 @@ import {
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { resolveThreadConnectionStatus } from "@t3tools/client-runtime/state/models";
+import {
+  formatWorkingDurationLabel,
+  resolveThreadConnectionStatus,
+} from "@t3tools/client-runtime/state/models";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   threadSearchMatchKey,
   threadSearchSubject,
@@ -228,6 +232,25 @@ export function threadListV2LayoutTime(input: {
 export const THREAD_LIST_V2_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_V2_SETTLED_PAGE_COUNT = 25;
 
+export function lastTurnDurationMs(
+  run: Pick<NonNullable<EnvironmentThreadShell["latestRun"]>, "startedAt" | "completedAt"> | null,
+): number | null {
+  const start = Date.parse(run?.startedAt ?? "");
+  const end = Date.parse(run?.completedAt ?? "");
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
+}
+
+export function formatThreadListRunDuration(
+  elapsedMs: number | null,
+  phase: "running" | "finished",
+  resolve: MessageResolver = m,
+): string | null {
+  if (elapsedMs === null) return null;
+  return phase === "running"
+    ? formatWorkingDurationLabel(elapsedMs, resolve)
+    : formatDuration(elapsedMs, resolve);
+}
+
 export function threadHasUnseenCompletion(
   thread: Pick<EnvironmentThreadShell, "latestRun" | "lastVisitedAt">,
 ): boolean {
@@ -310,6 +333,13 @@ export function threadListV2ShowMoreAccessibilityLabel(
     ),
     { count: Math.min(hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) },
   );
+}
+
+export function threadListV2Title(title: string): string {
+  const compact = title.replace(/\\?(?:\r\n?|\n)/g, " ").replace(/\s+/g, " ").trim();
+  // Codex-generated names can flatten a pasted timestamp and stop banner into the title.
+  const transcript = compact.search(/\d{1,2}:[0-5]\d\s*你已停止[，,]\s*已用时/u);
+  return transcript > 0 ? compact.slice(0, transcript).trimEnd() : compact;
 }
 
 export function threadListV2RowAccessibilityLabel(
@@ -488,6 +518,7 @@ export interface ProjectSectionItem {
   readonly key: string;
   readonly groupKey: string;
   readonly title: string;
+  readonly canCompose: boolean;
   readonly more: boolean;
   readonly mode: "closed" | "preview" | "all";
   readonly count: number;
@@ -524,6 +555,7 @@ export function threadListV2ListItemsAreEqual(
         previous.type === item.type &&
         previous.key === item.key &&
         previous.title === item.title &&
+        previous.canCompose === item.canCompose &&
         previous.mode === item.mode &&
         previous.count === item.count
       );
@@ -599,6 +631,10 @@ function resolveThreadListV2ItemTimeLabel(
   );
 }
 
+export function threadListV2ThreadKey(thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) {
+  return `v2-thread:${thread.environmentId}:${thread.id}`;
+}
+
 export function buildThreadListV2ListItems(input: {
   readonly items: ReadonlyArray<ThreadListV2Item>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
@@ -639,7 +675,7 @@ export function buildThreadListV2ListItems(input: {
         : undefined;
     return {
       type: "v2-thread",
-      key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
+      key: threadListV2ThreadKey(item.thread),
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
@@ -746,6 +782,7 @@ export function buildThreadListV2Items(input: {
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly settledLimit?: number;
+  readonly recentThreadKeys?: ReadonlySet<string> | undefined;
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
@@ -912,8 +949,15 @@ export function buildThreadListV2Items(input: {
       : orderedSettled.filter(input.isListedSettled);
   const settledTotal = orderedSettled.length + (input.unloadedSettledCount ?? 0);
   const settledLimit = input.settledLimit ?? Number.POSITIVE_INFINITY;
-  const limitedSettled =
+  const ordinarySettled =
     listedSettled.length > settledLimit ? listedSettled.slice(0, settledLimit) : listedSettled;
+  const recentThreadKeys = input.recentThreadKeys;
+  const ordinaryPage = recentThreadKeys?.size ? new Set(ordinarySettled) : null;
+  const limitedSettled = ordinaryPage
+    ? orderedSettled.filter(
+        (thread) => ordinaryPage.has(thread) || recentThreadKeys?.has(threadListV2ThreadKey(thread)),
+      )
+    : ordinarySettled;
   const selectedSettled =
     selectedThreadKey === null ||
     limitedSettled.some((thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey)

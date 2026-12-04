@@ -224,6 +224,12 @@ describe("Android Settings tab", () => {
   const openTab = (state: State, tab: Tab, columns = false) =>
     apply(state, CommonActions.reset(androidWorkspaceTabNavigationState(state, tab, columns)));
 
+  it("keeps the root stack untouched when switching between list tabs on Home", () => {
+    const home = router.getInitialState(options);
+    expect(androidWorkspaceTabNavigationState(home, "recent")).toBe(home);
+    expect(androidWorkspaceTabNavigationState(home, "threads")).toBe(home);
+  });
+
   it("opens a default Settings page beside the category list in wide layouts", () => {
     const settings = openTab(legacyHistory(), "settings", true);
     expect(names(settings)).toEqual(["Home", "Settings", "SettingsEnvironments"]);

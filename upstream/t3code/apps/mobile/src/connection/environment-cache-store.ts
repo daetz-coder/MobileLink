@@ -18,6 +18,7 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import { noteBackgroundSnapshotSaved, tracksBackgroundThread } from "./background-sync-cache";
 import { decodeStoredShellSnapshot } from "./shell-cache-decoding";
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
@@ -100,6 +101,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({ format: "compact" });
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
+    persistActiveThread: tracksBackgroundThread,
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
         database,
@@ -178,6 +180,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
             encoded,
           ),
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+      if (Option.isSome(payload) && isLatest()) noteBackgroundSnapshotSaved(environmentId, snapshot);
     }),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);

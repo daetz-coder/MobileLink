@@ -1,0 +1,201 @@
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { EventEmitter, once } = require('node:events');
+const { mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { PassThrough } = require('node:stream');
+const { test } = require('node:test');
+
+test('Claude Code history, queued edits, resume and archive survive the mobile bridge', async (t) => {
+  const { loadClaudeConversations } = await import('./claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-test-'));
+  t.after(() => rm(root, { recursive: true }));
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  await mkdir(logDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const log = join(logDirectory, sessionId + '.jsonl');
+  const row = (type, content, id = randomUUID(), fields = {}) => ({
+    type, cwd: root, uuid: id, sessionId, timestamp: new Date().toISOString(),
+    message: { role: type, content }, ...fields,
+  });
+  const replyAt = new Date(Date.now() - 2000).toISOString();
+  const initial = [
+    row('user', 'First question', undefined, { timestamp: new Date(Date.parse(replyAt) - 1000).toISOString() }),
+    row('assistant', [{ type: 'tool_use', name: 'Read', id: 'tool-1', input: { file_path: 'README.md' } }]),
+    row('user', [{ type: 'tool_result', tool_use_id: 'tool-1', content: 'Found it' }]),
+    row('assistant', [{ type: 'tool_use', name: 'Agent', id: 'agent-1', input: { description: 'Review', prompt: 'Read the code' } }]),
+    row('user', [{ type: 'tool_result', tool_use_id: 'agent-1', content: 'Agent launched' }], undefined,
+      { toolUseResult: { status: 'async_launched', resolvedModel: 'sonnet' } }),
+    row('user', '<task-notification><tool-use-id>agent-1</tool-use-id><status>completed</status><summary>Review complete</summary></task-notification>'),
+    row('assistant', [{ type: 'text', text: 'First answer' }], undefined, { timestamp: replyAt, message: { content: 'First answer', stop_reason: 'end_turn' } }),
+    row('user', 'Hidden subagent transcript', undefined, { isSidechain: true }),
+    { type: 'custom-title', customTitle: 'Desktop chat', sessionId },
+  ];
+  await writeFile(log, initial.map(value => JSON.stringify(value)).join('\n') + '\n');
+  const started = new EventEmitter();
+  const launch = (_binary, args, options) => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stdin = new PassThrough();
+    let input = '';
+    child.stdin.on('data', chunk => {
+      input += chunk;
+      const lines = input.split('\n');
+      input = lines.pop();
+      for (const line of lines) {
+        const message = JSON.parse(line);
+        if (message.type === 'user') started.emit('run', { child, args, options, user: message });
+        else if (message.type === 'control_request' && message.request.subtype === 'initialize') {
+          child.stdout.write(JSON.stringify({ type: 'control_response', response: {
+            subtype: 'success', request_id: message.request_id,
+          } }) + '\n');
+        }
+        else started.emit('control', message);
+      }
+    });
+    child.kill = () => {
+      child.stdout.end();
+      child.emit('close', null);
+    };
+    return child;
+  };
+  const bridge = await loadClaudeConversations(join(root, 'state'), {
+    home, configuredBinary: process.execPath, launch,
+  });
+  const [shell] = (await bridge.catalog()).threads;
+  assert.equal(shell.id, threadId);
+  assert.equal(shell.title, 'Desktop chat');
+  assert.equal(shell.providerInstanceId, 'claudeAgent');
+  assert.equal(shell.status, 'completed');
+  assert.equal(shell.latestRunStartedAt, initial[0].timestamp);
+  assert.equal(shell.latestRunCompletedAt, replyAt);
+  assert.equal(shell.latestRunId, threadId + ':run:' + initial[0].uuid);
+  let { projection } = await bridge.detail(threadId);
+  assert.deepEqual(projection.messages.map(message => message.text), ['First question', 'First answer']);
+  assert.equal(projection.messages.find(message => message.role === 'assistant').updatedAt, replyAt);
+  assert.equal(projection.turnItems.find(item => item.type === 'dynamic_tool').output, 'Found it');
+  assert.deepEqual(projection.subagents.map(({ title, model, status, result }) => [title, model, status, result]), [
+    ['Review', 'sonnet', 'completed', 'Review complete'],
+  ]);
+
+  const firstRun = once(started, 'run');
+  const firstId = randomUUID();
+  await bridge.prompt(threadId, firstId, 'Follow up');
+  const [{ child, args, options, user }] = await firstRun;
+  assert.deepEqual(args.slice(-2), ['--resume', sessionId]);
+  assert.equal(options.cwd, root);
+  assert.equal(user.uuid, firstId);
+  assert.equal(args.includes('--permission-prompt-tool=stdio'), true);
+
+  async function streamSubagent(event) {
+    const changed = new Promise(resolve => {
+      const unwatch = bridge.onCatalogChange(() => { unwatch(); resolve(); });
+    });
+    child.stdout.write(JSON.stringify(event) + '\n');
+    await changed;
+    return (await bridge.catalog()).threads[0].activeSubagentCount;
+  }
+  assert.equal(await streamSubagent(row('assistant', [
+    { type: 'tool_use', name: 'Agent', id: 'agent-live', input: { prompt: 'Review' } },
+  ])), 1);
+  assert.equal(await streamSubagent(row('user', [
+    { type: 'tool_result', tool_use_id: 'agent-live', content: 'Done' },
+  ])), undefined);
+
+  const permissionChanged = new Promise(resolve => {
+    const unwatch = bridge.onCatalogChange(() => { unwatch(); resolve(); });
+  });
+  child.stdout.write(JSON.stringify({
+    type: 'control_request', request_id: 'permission-1', request: {
+      subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'tool-use-1', input: { command: 'pwd' },
+    },
+  }) + '\n');
+  await permissionChanged;
+  ({ projection } = await bridge.detail(threadId));
+  assert.equal(projection.thread.pendingRuntimeRequest.id, 'permission-1');
+  assert.equal(projection.runtimeRequests[0].status, 'pending');
+  const reply = once(started, 'control');
+  await bridge.dispatch({ threadId, type: 'runtime-request.respond', requestId: 'permission-1', decision: 'accept' });
+  assert.deepEqual((await reply)[0], { type: 'control_response', response: {
+    subtype: 'success', request_id: 'permission-1', response: {
+      behavior: 'allow', updatedInput: { command: 'pwd' }, toolUseID: 'tool-use-1',
+    },
+  } });
+  assert.equal((await bridge.detail(threadId)).projection.thread.pendingRuntimeRequest, null);
+
+  const queuedId = randomUUID();
+  const firstRunStartedAt = (await bridge.detail(threadId)).projection.thread.latestRunStartedAt;
+  await bridge.prompt(threadId, queuedId, 'Before edit');
+  ({ projection } = await bridge.detail(threadId));
+  const queued = projection.runs.find(run => run.status === 'queued');
+  assert.equal(queued.userMessageId, queuedId);
+  assert.ok(Date.parse(queued.requestedAt) >= Date.parse(firstRunStartedAt));
+  await bridge.dispatch({ threadId, type: 'queued-run.edit', runId: queued.id, text: 'After edit' });
+  ({ projection } = await bridge.detail(threadId));
+  assert.equal(projection.runs.find(run => run.status === 'queued').requestedAt, queued.requestedAt);
+  await assert.rejects(bridge.dispatch({ threadId, type: 'queued-run.cancel', runId: queued.id }), /changed/);
+  const nextRun = once(started, 'run');
+  child.stdout.end(JSON.stringify({ type: 'result', is_error: false }) + '\n');
+  child.emit('close', 0);
+  const [next] = await nextRun;
+  assert.equal(next.user.message.content, 'After edit');
+
+  const heldId = randomUUID();
+  await bridge.prompt(threadId, heldId, 'Wait here');
+  const waitForStop = () => new Promise(resolve => {
+    const follow = bridge.follow(threadId, async () => {
+      const detail = await bridge.detail(threadId);
+      if (detail.projection.thread.status === 'interrupted') {
+        follow.stop();
+        resolve();
+      }
+    });
+  });
+  const finished = waitForStop();
+  await bridge.dispatch({ threadId, type: 'thread.stop' });
+  await finished;
+  const laterId = randomUUID();
+  await bridge.prompt(threadId, laterId, 'Wait here too');
+  ({ projection } = await bridge.detail(threadId));
+  assert.equal(projection.thread.status, 'interrupted');
+  const heldRuns = projection.runs.filter(run => run.status === 'queued');
+  assert.deepEqual(heldRuns.map(run => [run.userMessageId, run.queueHeld]), [[heldId, true], [laterId, true]]);
+  await bridge.dispatch({ threadId, type: 'queued-run.cancel', runId: heldRuns[1].id });
+  const resumed = once(started, 'run');
+  await bridge.dispatch({ threadId, type: 'queue.resume' });
+  const [{ user: resumedUser }] = await resumed;
+  assert.equal(resumedUser.uuid, heldId);
+  const resumedFinished = waitForStop();
+  await bridge.dispatch({ threadId, type: 'thread.stop' });
+  await resumedFinished;
+  await bridge.dispatch({ threadId, type: 'thread.archive' });
+  const reopened = await loadClaudeConversations(join(root, 'state'), { home, configuredBinary: process.execPath });
+  assert.equal((await reopened.catalog()).threads.length, 0);
+  assert.equal((await reopened.catalog(true)).threads[0].id, threadId);
+  assert.equal((await reopened.detail(threadId)).projection.thread.status, 'interrupted');
+
+  const newId = randomUUID();
+  const newThread = await bridge.create(root, newId, { model: 'sonnet', effort: 'high' });
+  const newRun = once(started, 'run');
+  await bridge.prompt(newThread, newId, 'Test model selection');
+  const [configured] = await newRun;
+  assert.deepEqual(configured.args.slice(-4), ['--model', 'sonnet', '--effort', 'high']);
+  const completed = new Promise(resolve => {
+    const follow = bridge.follow(newThread, async () => {
+      const detail = await bridge.detail(newThread);
+      if (detail.projection.thread.status === 'completed') {
+        follow.stop();
+        resolve(detail.projection.thread.modelSelection);
+      }
+    });
+  });
+  configured.child.stdout.end(JSON.stringify({ type: 'result', is_error: false }) + '\n');
+  configured.child.emit('close', 0);
+  assert.deepEqual(await completed, {
+    instanceId: 'claudeAgent', model: 'sonnet',
+    options: [{ id: 'reasoningEffort', value: 'high' }],
+  });
+});

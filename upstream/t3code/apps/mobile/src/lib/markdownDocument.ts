@@ -151,8 +151,14 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
   for (let index = 0; index < delimiters.length; index += 1) {
     const opening = delimiters[index]!;
     const lineStart = content.lastIndexOf("\n", opening.index - 1) + 1;
+    const lineEnd = content.indexOf("\n", opening.index);
     const fenced =
-      opening[0].length >= 3 && /^ {0,3}$/.test(content.slice(lineStart, opening.index));
+      opening[0].length >= 3 &&
+      /^ {0,3}$/.test(content.slice(lineStart, opening.index)) &&
+      (opening[0][0] === "~" ||
+        !content
+          .slice(opening.index + opening[0].length, lineEnd === -1 ? undefined : lineEnd)
+          .includes("`"));
     if (opening[0][0] === "~" && !fenced) continue;
     let closingIndex = -1;
     for (let candidate = index + 1; candidate < delimiters.length; candidate += 1) {
@@ -685,4 +691,43 @@ export function markdownWithTextDirection(markdown: string): string {
     mark(block);
   }
   return applyMarkdownEdits(markdown, edits);
+}
+
+export function mobileMarkdownBlocks(markdown: string) {
+  if (!markdown.includes("|") || !markdown.split(/\r\n|\r|\n/).some(isTableDelimiterRow)) return null;
+  const [, source] = splitLeadingBom(markdown);
+  const root = parser.parse(source) as Root;
+  const tables = root.children.filter((node) => node.type === "table");
+  if (!tables.length) return null;
+  const blocks: Array<{ markdown: string; rows?: string[][] }> = [];
+  const definitions = root.children.flatMap((node) =>
+    node.type === "definition" && node.position
+      ? [source.slice(node.position.start.offset, node.position.end.offset)]
+      : [],
+  );
+  const withDefinitions = (text: string) =>
+    definitions.length ? text + "\n\n" + definitions.join("\n") : text;
+  let offset = 0;
+  for (const table of tables) {
+    const start = table.position?.start.offset;
+    const end = table.position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+    if (source.slice(offset, start).trim())
+      blocks.push({ markdown: withDefinitions(source.slice(offset, start)) });
+    blocks.push({
+      markdown: withDefinitions(source.slice(start, end)),
+      rows: table.children.map((row) =>
+        row.children.map((cell) => {
+          const first = cell.children[0]?.position?.start.offset;
+          const last = cell.children.at(-1)?.position?.end.offset;
+          return first === undefined || last === undefined
+            ? ""
+            : withDefinitions(source.slice(first, last));
+        }),
+      ),
+    });
+    offset = end;
+  }
+  if (source.slice(offset).trim()) blocks.push({ markdown: withDefinitions(source.slice(offset)) });
+  return blocks.length ? blocks : null;
 }

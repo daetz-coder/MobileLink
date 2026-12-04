@@ -47,6 +47,17 @@ class T3NativeControlsModule : Module() {
       DateFormat.is24HourFormat(context)
     }
 
+    AsyncFunction("startBackgroundSync") { session: String ->
+      val context = appContext.reactContext as? com.facebook.react.bridge.ReactContext
+      val activity = appContext.currentActivity
+      if (activity == null || activity.isFinishing || context?.lifecycleState != com.facebook.react.common.LifecycleState.RESUMED) {
+        return@AsyncFunction false
+      }
+      val intent = Intent(activity, MobileLinkSyncService::class.java).putExtra("session", session)
+      androidx.core.content.ContextCompat.startForegroundService(activity, intent)
+      true
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { privateKey: ByteArray, publicKey: ByteArray ->

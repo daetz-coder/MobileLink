@@ -20,6 +20,7 @@ import {
   CommonActions,
   NavigationContext,
   NavigationRouteContext,
+  StackActions,
   useNavigation,
 } from "@react-navigation/native";
 import {
@@ -61,7 +62,6 @@ import {
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
-import { useProjects } from "../../state/entities";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import {
@@ -211,6 +211,7 @@ function useStableActions(actions: Required<AdaptiveWorkspaceActions>): Adaptive
   });
   const [stable] = useState((): AdaptiveWorkspaceActions => ({
     startNewTask: () => latest.current.startNewTask(),
+    startProjectChat: (projectKey) => latest.current.startProjectChat(projectKey),
     selectDetail: (detail, sheet) => latest.current.selectDetail(detail, sheet),
     registerWorkspaceInspector: (content, routeKey, revealKey) =>
       latest.current.registerWorkspaceInspector(content, routeKey, revealKey),
@@ -569,12 +570,12 @@ function AdaptiveWorkspaceLayoutContent(
       navigation.dispatch(selectWorkspaceDetail(detail, sheet));
     });
   }
-  const handleSelectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
-    handleSelectDetail({ name: "Thread", params });
 
-  const projects = useProjects();
   const compactAndroidSettings =
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
+  const compactAndroidTabs =
+    compactAndroidSettings ||
+    (Platform.OS === "android" && !layout.usesSplitView && props.workspaceRouteName === "Home");
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => navigation.dispatch(CommonActions.navigate("NewTaskProject"));
 
@@ -868,6 +869,8 @@ function AdaptiveWorkspaceLayoutContent(
 
   const actions = useStableActions({
     startNewTask: handleStartNewTask,
+    startProjectChat: (projectKey) =>
+      navigation.dispatch(StackActions.push("NewTaskProject", { projectKey })),
     selectDetail: handleSelectDetail,
     registerWorkspaceInspector,
     setPrimarySidebarSearchQuery,
@@ -976,7 +979,6 @@ function AdaptiveWorkspaceLayoutContent(
             {floatingTabsEnabled && !workspacePage ? (
               <FloatingWorkspaceTabs
                 paneWidth={layout.listPaneWidth}
-                onNewThread={handleStartNewTask}
                 onSelect={revealPrimarySidebar}
               />
             ) : null}
@@ -1041,14 +1043,13 @@ function AdaptiveWorkspaceLayoutContent(
                 </View>
               </SafeAreaInsetsContext>
               {floatingTabsEnabled &&
-              (compactAndroidSettings || (layout.usesSplitView && workspacePage)) ? (
+              (compactAndroidTabs || (layout.usesSplitView && workspacePage)) ? (
                 <FloatingWorkspaceTabs
                   paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  fillWidth={compactAndroidSettings}
-                  onNewThread={handleStartNewTask}
+                  fillWidth={compactAndroidTabs}
                 />
-              ) : compactAndroidSettings ? (
-                <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
+              ) : compactAndroidTabs ? (
+                <AndroidWorkspaceNavigation />
               ) : null}
             </WorkspaceSettledContentWidthContext>
           </WorkspaceContentWidthContext>
@@ -1091,7 +1092,6 @@ function AdaptiveWorkspaceLayoutContent(
           ]}
         >
           <AndroidWorkspaceNavigation
-            onNewThread={handleStartNewTask}
             rail
             onSelect={revealPrimarySidebar}
             onOverlayChange={setRailOverlay}

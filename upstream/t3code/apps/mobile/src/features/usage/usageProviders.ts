@@ -5,6 +5,7 @@ import { providerColors } from "./providerColors";
 export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "codex",
   "claude",
+  "dsh",
   "grok",
   "cursor",
   "opencode",
@@ -21,6 +22,7 @@ export function usageProviderKind(driver: string): UsageProviderKind | null {
 export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
+  dsh: "DeepSeek Harness",
   grok: "Grok Build",
   cursor: "Cursor",
   opencode: "OpenCode",

@@ -10,6 +10,12 @@
 
 Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列操作转换为 Codex 桌面接口。会话标识来自 Mac。展开已发送的用户消息，点铅笔，在编辑器里修改并发送更正。队列面板的编辑会更新原队列项，Mac 已经改动或开始执行的条目会拒绝过期编辑。历史消息分批读取。浏览器入口仍提供旧版网页。
 
+「最近」按活动时间展示最近的 15 个会话。其中待审批、待回答或最近一轮失败的会话会出现在「需要我处理」里。在「会话」搜索可以匹配已加载项目中未归档会话的历史正文。打开会话标题栏的分支图标，可以查看当前分支、逐文件差异和工作区目录。Git 变更审阅提供暂存、未暂存和未跟踪文件的差异。
+
+点击「最近 → 待验收」中的任务会进入对话。要查看验收详情，点击对话标题栏的分支图标，在工作区选择「成果」，即可查看最终回复、产物链接、记录到的测试命令和变更文件。浏览会话仍会标为已读，验收后可单独点击「标为已验收」。在结果页也可以选择由另一个引擎复核，发送前可编辑预填的指令，复核会话使用原会话的工作目录。
+
+已有会话的输入框可以上传图片或文件。Codex 和 Claude Code 会收到图像输入，普通文件会附上 Mac 上的路径。DeepSeek Harness 收到附件的 Mac 路径，使用引擎可用的本机文件工具读取。已发送附件保存在桥接服务的状态目录下，供队列和历史继续使用。
+
 原生 App 提供简体中文和英文。连接 Mac 时使用该 Mac 的配对码。
 
 在 Mac 安装服务使用 `bash scripts/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
@@ -31,13 +37,13 @@ node scripts/harness-setup.mjs pair http://127.0.0.1:<Harness端口>
 node scripts/harness-setup.mjs status
 ```
 
-用实际端口替换 `<Harness端口>`。可先使用 `check` 验证连接，命令退出时会撤销临时设备。Mac 服务和配对命令共用 `MOBILECODEX_STATE`（默认 `~/.mobilecodex`）。要解除配对，使用 `revoke` 和 Harness 当前的本机地址，再重启 MobileCodex 服务。原生文本对话通过 Mac 的 Harness 局域网网关连接，支持编辑和撤回待处理的文本消息。审批及附件可使用 Harness 自己的网页。
+用实际端口替换 `<Harness端口>`。可先使用 `check` 验证连接，命令退出时会撤销临时设备。Mac 服务和配对命令共用 `MOBILECODEX_STATE`（默认 `~/.mobilecodex`）。要解除配对，使用 `revoke` 和 Harness 当前的本机地址，再重启 MobileCodex 服务。原生对话通过 Mac 的 Harness 局域网网关连接，支持编辑和撤回待处理的文本消息，以及在手机回答问题和处理单次审批。
 
 ## Claude Code 原生对话
 
 在 Mac 安装 Claude Code 并完成登录或配置模型后，更新 Mac 服务与原生 App。在「新建对话」选好项目和 **Claude Code** 即可发首条消息。项目列表与「最近」也会显示 Mac 的 Claude Code 本地会话，可打开历史、继续对话、停止当前轮，以及编辑或撤回排队中的文本。归档、置顶与重命名保存在 MobileLink。
 
-服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILECODEX_CLAUDE_BIN`。手机发起的轮次遵循 Claude Code 的 `dontAsk` 权限模式，需要交互审批的操作会被拒绝。桌面终端正在运行同一会话时，先结束该轮再从手机续聊。此接入支持原生 App 的文本对话，附件、手机审批及旧版浏览器入口暂未接入。
+服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILECODEX_CLAUDE_BIN`。手机发起的轮次使用 Claude Code 的 `manual` 权限模式，待审批工具和提问会出现在原生会话里。桌面终端正在运行同一会话时，先结束该轮再从手机续聊。
 
 ## 手机连接同一台 Mac
 
@@ -78,7 +84,7 @@ node scripts/harness-setup.mjs status
 
 ## 来源
 
-桌面队列和 stdio 桥来自本机旧项目。WebSocket 入口直接连接同一个私有 socket。手机端使用 T3 Code 的 WorkLog 组件、消息 Markdown 样式及适配过的时间线分隔显示，上游版本为 4c89cd59b3faef4d5a1038cbeb0329e4e142793e。授权文件见 web/vendor/T3-LICENSE 和 web/vendor/markdown-it-LICENSE。
+桌面队列来自本机旧项目。WebSocket 入口直接连接 Codex 桌面共享后台的私有 socket。手机端使用 T3 Code 的 WorkLog 组件、消息 Markdown 样式及适配过的时间线分隔显示，上游版本为 4c89cd59b3faef4d5a1038cbeb0329e4e142793e。授权文件见 web/vendor/T3-LICENSE 和 web/vendor/markdown-it-LICENSE。
 
 ### Android 测试版
 
@@ -91,7 +97,7 @@ MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。在本仓�
 ```sh
 npm run android:debug    # 日常迭代：增量构建，约 40 秒
 npm run android:stop     # 回收后台 Gradle daemon
-npm run android:release  # 自包含 Release APK（R8 + Hermes）
+npm run distribution     # 只有出包时才构建 Release（R8 + Hermes + 签名 APK）
 ```
 
 Debug 包不内嵌 JavaScript，真机调试前先做端口反向并启动 Metro：
@@ -103,7 +109,7 @@ adb -s <序列号> reverse tcp:8081 tcp:8081
 
 只改 JS 时靠 Metro 热更新；改原生代码才需要重新 `npm run android:debug`。Debug 与 Release 使用同一应用 ID，调试包会覆盖手机上已装的 Release 包。
 
-Gradle 堆限制为 3 GB、Kotlin daemon 限制为 2 GB，默认 `org.gradle.workers.max=3`，daemon 空闲 30 分钟回收。16 GB 内存的机器同时运行其他应用时，可用 `MOBILELINK_GRADLE_WORKERS=2` 进一步降低并行度。
+Gradle 堆限制为 3 GB、Kotlin daemon 限制为 2 GB，默认 `org.gradle.workers.max=3`，daemon 空闲 30 分钟回收。16 GB 内存的机器同时运行其他应用时，可用 `MOBILELINK_GRADLE_WORKERS=2` 进一步降低并行度；`npm run distribution` 默认使用 2。
 
 ### 用量统计
 
@@ -118,3 +124,27 @@ Android 的「设置 → 通用 → 后台同步」默认关闭。打开后，Ap
 兼容的 iOS 和 Android 安装包可接收 Mac 发出的审批、提问和失败推送。打开会话的工作区并点击「关注任务」，可额外接收这条会话的后续完成通知。锁屏通知仅显示事件类型，点开后由已配对的 App 加载详情。Mac 与对应引擎需在线。
 
 构建支持推送的 App 时，设置 `MOBILELINK_EXPO_PROJECT_ID`。在同一 Expo 项目配置 Android FCM v1 和 iOS APNs。Android 构建还需通过 `T3CODE_ANDROID_GOOGLE_SERVICES_FILE` 指向对应包名的 Firebase 配置文件，iOS 构建需要启用推送的签名配置。启用 Expo 推送访问令牌，将令牌存为 Mac 状态目录下的 `expo-push-access-token`（默认 `~/.mobilecodex/expo-push-access-token`，权限 `0600`）后重启桥接。也可在服务进程中设置 `MOBILELINK_EXPO_PUSH_ACCESS_TOKEN`。App 打开并允许系统通知后会登记此设备。
+
+### Android 更新
+
+从 2.4.1 开始，手机可在「设置 → 检查更新」查询已配对 Mac 提供的 APK。发现更新后点击「下载更新」，下载完成后由 Android 安装。覆盖安装需要 APK 使用与当前安装相同的签名。
+
+要向已配对手机提供后续版本，先用 `npm run distribution` 生成签名一致的 ARM64 APK。统一构建会按 UTC 时间生成 Android 构建号。然后在运行新版桥接的 Mac 上执行：
+
+```sh
+python3 scripts/distribution/stage-android-update.py /path/to/MobileLink-arm64.apk
+```
+
+### Mac 管理
+
+普通配对与 Mac 管理使用各自的凭据。先在 Mac 上为指定设备生成一次性授权码，然后在这台手机打开「设置 → Mac 管理」输入。授权码有效期为 5 分钟，用过即失效。可在 Mac 上查看和撤销单台设备的授权。
+
+```sh
+node scripts/admin-devices.mjs authorize "我的手机"
+node scripts/admin-devices.mjs list
+node scripts/admin-devices.mjs revoke <设备ID>
+```
+
+已授权设备可打开 Mac 真实终端，调整空闲超时时间，以及为已有会话安排或取消单次定时提示。Mac 和桥接服务在线时处理到期提示，正在运行的会话由引擎排队。暂停定时提示会保留计划，恢复后处理到期项目。设备被撤销后，它的未发送计划会在到期时标记失败。
+
+在同一页可安装和更新 Codex、Claude Code 的官方 CLI，并打开对应的登录流程。CLI 安装在桥接的 `managed-engines` 目录，卸载入口只针对这个目录里的安装。新装引擎要被现有桥接识别时，可在任务空闲后从 Mac 重启桥接。DeepSeek Harness 的桌面安装和登录仍在 Mac 上管理。远程终端需要 Mac 上的 Python 3。

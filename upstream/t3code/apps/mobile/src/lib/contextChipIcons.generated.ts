@@ -27,10 +27,13 @@ export const PROVIDER_CHIP_ICONS: Readonly<
     }
   >
 > = {
+  antigravity: {
+    source: require("../../assets/context-chip-icons/provider-antigravity.png"),
+    tintsIcon: true,
+  },
   claudeAgent: {
     source: require("../../assets/context-chip-icons/provider-claudeAgent.png"),
-    tintsIcon: false,
-    accent: "#D97757",
+    tintsIcon: true,
   },
   codex: {
     source: require("../../assets/context-chip-icons/provider-codex.png"),
@@ -65,10 +68,5 @@ export const PROVIDER_CHIP_ICONS: Readonly<
   pi: {
     source: require("../../assets/context-chip-icons/provider-pi.png"),
     tintsIcon: true,
-  },
-  antigravity: {
-    source: require("../../assets/antigravity.png"),
-    tintsIcon: false,
-    accent: "#5b87bf",
   },
 };

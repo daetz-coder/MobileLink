@@ -47,7 +47,6 @@ import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import {
   useDelegatedUnderParent,
   useProjects,
-  useServerConfigs,
   useThreadShell,
   useVisibleThreadShells,
 } from "../../state/entities";
@@ -59,8 +58,6 @@ import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
-import { useNewTaskFlow } from "../threads/new-task-flow-provider";
-import { useActiveNewTask } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
   nextPaletteIndex,
@@ -272,11 +269,7 @@ export function CommandPalette(props: {
     query.startsWith(">") ? "" : query,
     environmentLabels === undefined ? {} : { environmentLabels },
   );
-  const serverConfigs = useServerConfigs();
 
-  const newTaskFlow = useNewTaskFlow();
-  const draftEnvironmentId =
-    useActiveNewTask() === null ? null : (newTaskFlow.selectedProject?.environmentId ?? null);
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
@@ -302,7 +295,7 @@ export function CommandPalette(props: {
         key: "appearance",
         kind: "action",
         title: gt("Appearance"),
-        searchTerms: ["theme", "colors", "dark", "light"],
+        searchTerms: ["colors", "dark", "light"],
         run: () => openSettings(navigation, "SettingsAppearance"),
       },
       {
@@ -317,7 +310,7 @@ export function CommandPalette(props: {
         kind: "action",
         title: gt("Archived threads"),
         searchTerms: ["restore", "history"],
-        run: () => openSettings(navigation, "SettingsArchive"),
+        run: () => navigation.navigate("ArchivedThreads"),
       },
     ];
     const projectByKey = new Map(

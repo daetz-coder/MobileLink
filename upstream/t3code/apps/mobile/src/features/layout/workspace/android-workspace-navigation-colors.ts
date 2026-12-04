@@ -1,7 +1,6 @@
 import {
   flattenThemeColor,
   isDarkThemeColor,
-  themeColorWithAlpha,
   themeColorWithContrast,
   type MobileThemeVariables,
 } from "../../../lib/mobileTheme";
@@ -26,11 +25,24 @@ export function androidWorkspaceNavigationColors(
 ) {
   const screen = colors["--color-screen"];
   const header = flattenThemeColor(colors["--color-header"], screen);
-  const containerColor = rail
-    ? header
-    : floating
-      ? floatingContainerColor(colors)
-      : flattenThemeColor(themeColorWithAlpha(colors["--color-header-foreground"], 0.05), header);
+  if (!rail && !floating) {
+    const iconColor = themeColorWithContrast(
+      flattenThemeColor(colors["--color-header-foreground"], screen),
+      screen,
+    );
+    const accentColor = themeColorWithContrast(
+      flattenThemeColor(colors["--color-primary"], screen),
+      screen,
+    );
+    return {
+      containerColor: screen,
+      indicatorColor: "transparent",
+      badgeColor: accentColor,
+      selectedColor: accentColor,
+      unselectedColor: iconColor,
+    };
+  }
+  const containerColor = rail ? header : floatingContainerColor(colors);
   // The lifted dark pill already took the secondary fill's place, so its indicator lifts further.
   const indicatorColor = themeColorWithContrast(
     floating && isDarkThemeColor(screen)
@@ -42,6 +54,11 @@ export function androidWorkspaceNavigationColors(
   return {
     containerColor,
     indicatorColor,
+    badgeColor: themeColorWithContrast(
+      flattenThemeColor(colors["--color-primary"], containerColor),
+      [containerColor, indicatorColor],
+      3,
+    ),
     selectedColor: themeColorWithContrast(
       flattenThemeColor(colors["--color-secondary-foreground"], indicatorColor),
       [indicatorColor, containerColor],

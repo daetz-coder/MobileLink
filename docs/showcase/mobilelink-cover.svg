@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 208" role="img" aria-labelledby="title">
+  <title id="title">MobileLink</title>
+  <defs>
+    <linearGradient id="back" x2="1" y2=".2" gradientUnits="objectBoundingBox"><stop stop-color="#161616"/><stop offset="1" stop-color="#303030"/></linearGradient>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#b5b5b5" opacity=".28"/></pattern>
+  </defs>
+  <rect width="920" height="208" rx="20" fill="url(#back)"/>
+  <path fill="url(#grid)" d="M514 0h386q20 0 20 20v168q0 20-20 20H514z"/>
+  <g transform="translate(47 68) scale(1.12)">  <path id="tile" fill="#FFFFFF" d="M16 0H48Q64 0 64 16V48Q64 64 48 64H16Q0 64 0 48V16Q0 0 16 0Z"/>
+  <path id="devices" fill="none" stroke="#191919" stroke-width="4" stroke-linecap="butt" stroke-linejoin="round" d="M22.5 22V18Q22.5 13 27.5 13H47Q51.5 13 51.5 17.5V30Q51.5 34.5 47 34.5H27Q22.5 34.5 22.5 30V26.5M31 31V28Q31 23 26 23H17Q12 23 12 28V46Q12 51 17 51H26Q31 51 31 46V37"/>
+</g>
+  <text x="139" y="124" fill="#fafafa" font-family="Inter, Helvetica, Arial, sans-serif" font-size="58" font-weight="700" letter-spacing="-2">MobileLink</text>
+  <g fill="#252525" stroke="#cccccc" stroke-width="3" stroke-linejoin="round">
+    <rect x="560" y="47" width="156" height="97" rx="8"/><path d="M638 145v14m-33 2h66"/>
+    <rect x="783" y="78" width="51" height="88" rx="10"/>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-width="4"><path d="m582 76 11 9-11 9m21 0h16" stroke="#aaaaaa"/>
+    <path d="M797 103h23m-23 11h15" stroke="#aaaaaa"/>
+    <path d="M688 107h49q12 0 12 12v2q0 11 11 11h26" stroke="#ffffff"/>
+  </g>
+  <g fill="#ffffff"><circle cx="688" cy="107" r="5"/><circle cx="786" cy="132" r="5"/></g>
+</svg>

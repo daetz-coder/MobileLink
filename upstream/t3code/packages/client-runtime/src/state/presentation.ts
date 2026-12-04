@@ -219,13 +219,20 @@ export interface EnvironmentConnectionSummary {
   readonly connectionErrorTraceId: string | null;
 }
 
+export function displayEnvironmentLabel(environmentId: EnvironmentId, savedLabel: string, hostLabel?: string) {
+  if (environmentId.startsWith("mobilecodex-") && savedLabel === "MobileCodex · Mac") {
+    return hostLabel && hostLabel !== savedLabel ? hostLabel : "Mac";
+  }
+  return savedLabel;
+}
+
 export function projectEnvironmentConnectionSummary(
   environmentId: EnvironmentId,
   environment: EnvironmentPresentation,
 ): EnvironmentConnectionSummary {
   return {
     environmentId,
-    environmentLabel: environment.entry.target.label,
+    environmentLabel: displayEnvironmentLabel(environmentId, environment.entry.target.label, environment.serverConfig?.environment?.label),
     displayUrl: connectionCatalogDisplayUrl(environment.entry) ?? "",
     isRelayManaged: hasRelayRoute(environment.entry),
     isEnabled: environment.entry.enabled,

@@ -1,6 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
@@ -17,6 +16,8 @@ import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-v
 import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
+import { threadRunResultAt } from "../home/recent-run-results";
+import { updateLocalThreadResultRead } from "../../state/thread-result-reads";
 import {
   effectiveSnoozed,
   threadWokeAt,
@@ -25,7 +26,6 @@ import {
   snoozeWakeLabel,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
-import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
@@ -212,7 +212,7 @@ import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
-import { useThreadQueuedCount } from "./ThreadQueueControl";
+import { ThreadQueueControl, useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -293,10 +293,6 @@ export interface ThreadDetailScreenProps {
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onOpenConnectionEditor: () => void;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: () => Promise<void>;
-  readonly onPickDraftFiles: () => Promise<void>;
-  readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
-  readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
@@ -389,6 +385,11 @@ const threadVisitTracker = createThreadVisitTracker({
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  markLocalVisit: (ref) => {
+    const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+    const endedAt = shell && threadRunResultAt(shell);
+    if (endedAt) updateLocalThreadResultRead(scopedThreadKey(ref.environmentId, ref.threadId), endedAt);
+  },
 });
 
 // Past the composer's 180 ms height animation.
@@ -435,7 +436,6 @@ function ThreadDetailBody(
   if (sidebarSearchActive && composerOwnsKeyboard) setComposerOwnsKeyboard(false);
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
-  const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const isKeyboardVisible = useKeyboardState((state) => state.isVisible);
@@ -899,7 +899,11 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
-  const showFloatingStatus = showWorkingControl || queuedCount > 0 || agentsSegment !== null;
+  const inlineQueueTarget = props.selectedThreadDetailRef?.environmentId.startsWith("mobilecodex-")
+    ? props.selectedThreadDetailRef
+    : null;
+  const floatingQueueCount = inlineQueueTarget === null ? queuedCount : 0;
+  const showFloatingStatus = showWorkingControl || floatingQueueCount > 0 || agentsSegment !== null;
   const selectedThreadFeed = props.selectedThreadFeed;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
@@ -1205,10 +1209,11 @@ function ThreadDetailBody(
     }
   };
   const showContent = props.showContent ?? true;
+  const appActiveForVisit = useAppActive();
   // Showing the thread counts as viewing it, before its live shell arrives too.
   useAtomMount(
     threadVisitTracker(
-      showContent && !props.draftMode
+      showContent && appActiveForVisit && !props.draftMode
         ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
         : null,
     ),
@@ -1526,6 +1531,7 @@ function ThreadDetailBody(
                   }
                   queuedMessages={props.queuedMessages}
                   dispatchingMessageId={props.dispatchingMessageId}
+                  deliveryDeferred={props.connectionStateLabel !== "connected"}
                   // A native subagent has no composer to edit a pending message in;
                   // Cancel on the edit banner would discard it.
                   onEditPendingMessage={
@@ -1653,7 +1659,7 @@ function ThreadDetailBody(
                         threadId: props.selectedThread.id,
                       });
                     }}
-                    queuedCount={queuedCount}
+                    queuedCount={floatingQueueCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {
@@ -1823,6 +1829,24 @@ function ThreadDetailBody(
                 </View>
 
                 <View style={composerSlotHidden ? { display: "none" } : undefined}>
+                  {inlineQueueTarget && queuedCount > 0 && !isProviderSubagent ? (
+                    <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
+                      <ThreadQueueControl
+                        key={selectedThreadKey}
+                        target={inlineQueueTarget}
+                        inline
+                        canOperate={props.canOperateThread}
+                        onOpenQueue={
+                          props.selectedThread.id.startsWith("claude:")
+                            ? () => {
+                                Keyboard.dismiss();
+                                navigation.navigate("ThreadQueue", inlineQueueTarget);
+                              }
+                            : undefined
+                        }
+                      />
+                    </View>
+                  ) : null}
                   {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"
@@ -1939,16 +1963,16 @@ function ThreadDetailBody(
                         }
                         bottomInset={composerBottomInset}
                         onChangeDraftMessage={props.onChangeDraftMessage}
-                        onPickDraftMedia={props.onPickDraftMedia}
-                        onPickDraftFiles={props.onPickDraftFiles}
-                        onNativePasteImages={props.onNativePasteImages}
-                        onNativePasteText={props.onNativePasteText}
                         onRemoveDraftImage={props.onRemoveDraftImage}
                         onStopThread={props.onStopThread}
                         onResumeQueue={props.onResumeQueue}
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
-                        canSwitchProvider={props.canSwitchThreadProvider && props.selectedThread.modelSelection.instanceId !== "dsh"}
+                        canSwitchProvider={
+                          props.canSwitchThreadProvider &&
+                          props.selectedThread.modelSelection.instanceId !== "dsh" &&
+                          !props.selectedThread.id.startsWith("claude:")
+                        }
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />

@@ -8,6 +8,7 @@ import { createPrivateEndpoints } from "./tailscale-endpoint.mjs";
 import { createShellSync } from "./shell-sync.mjs";
 import { isHarnessThread, mergeShellCatalogs } from "./harness-conversations.mjs";
 import { isClaudeThread } from "./claude-conversations.mjs";
+import { isAntigravityThread } from "./antigravity-conversations.mjs";
 import { mobileRequests } from "./t3-requests.mjs";
 import { installSignedThreadAssets, installThreadAssetResolver } from "./thread-assets.mjs";
 import { usageSummaryReader } from "./usage-history.mjs";
@@ -38,13 +39,18 @@ const auth = {
 };
 const tokenType = "urn:ietf:params:oauth:token-type:access_token";
 
-export function installNativeHost(app, { key, matches, nativeToken, queue, harness, claude, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
+export function installNativeHost(app, { key, matches, nativeToken, queue, harness, claude, antigravity, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
   uploads, state,
   readUsage = usageSummaryReader(), usageAccounts = usageAccountReader({ openDesktop, claude, harness }),
 }) {
-  const bridgeFor = (id) => isHarnessThread(id) ? harness : isClaudeThread(id) ? claude : null;
-  const isBridgeThread = (id) => isHarnessThread(id) || isClaudeThread(id);
+  const bridgeFor = (id) =>
+    isHarnessThread(id) ? harness
+    : isClaudeThread(id) ? claude
+    : isAntigravityThread(id) ? antigravity
+    : null;
+  const isBridgeThread = (id) => isHarnessThread(id) || isClaudeThread(id) || isAntigravityThread(id);
   const claudeProvider = claude?.providerInfo();
+  const antigravityProvider = antigravity?.providerInfo();
   const pins = state ? codexThreadPins(state) : null;
   const environment = {
     environmentId: "mobilecodex-" + createHash("sha256").update(key).digest("hex").slice(0, 16),
@@ -61,6 +67,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
       ...(uploads ? { attachmentUploads: true, fileAttachments: { maxUploadBytes: 50 * 1024 * 1024 } } : {}),
       ...(harness ? { harnessChats: true } : {}),
       ...(claude ? { claudeChats: true } : {}),
+      ...(antigravity ? { antigravityChats: true } : {}),
     },
   };
   app.use("/api/orchestration/*", compress());
@@ -233,7 +240,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
       desktopCatalogs.set(Boolean(archived), snapshot);
       return snapshot;
     } catch (error) {
-      if (!harness && !claude) throw error;
+      if (!harness && !claude && !antigravity) throw error;
       return desktopCatalogs.get(Boolean(archived)) ?? {
         schemaVersion: 1, snapshotSequence: nextSequence(), threads: [], projects: [], archivedThreads: [],
       };
@@ -264,11 +271,12 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
   }
   async function shell(client, archived) {
     const snapshot = readDesktopShell(client, archived);
-    const [base, supplemental] = await Promise.all([
+    const [base, claudeSnapshot, antigravitySnapshot] = await Promise.all([
       harness ? harness.merge(snapshot, archived) : snapshot,
       claude?.catalog(archived).catch(() => undefined),
+      antigravity?.catalog(archived).catch(() => undefined),
     ]);
-    return mergeShellCatalogs(base, supplemental);
+    return mergeShellCatalogs(mergeShellCatalogs(base, claudeSnapshot), antigravitySnapshot);
   }
   async function detail(client, id, options) {
     if (isBridgeThread(id)) {
@@ -336,7 +344,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
     if (
       typeof projectId !== "string" || !/^[a-f0-9]{64}$/.test(projectId) ||
       typeof requestId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId) ||
-      !["codex", "dsh", "claude"].includes(engine) ||
+      !["codex", "dsh", "claude", "antigravity"].includes(engine) ||
       (reviewSource !== undefined && (typeof reviewSource !== "string" || reviewSource.length > 240)) ||
       (model !== undefined && (typeof model !== "string" || !model)) ||
       (effort !== undefined && (typeof effort !== "string" || !effort || !model)) ||
@@ -344,7 +352,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
       !text.trim()
     )
       return c.json({ error: "Invalid thread request" }, 400);
-    const bridge = engine === "dsh" ? harness : claude;
+    const bridge = engine === "dsh" ? harness : engine === "antigravity" ? antigravity : claude;
     if (engine !== "codex" && !bridge) return c.json({ error: "Chat bridge is unavailable" }, 503);
     const signature = createHash("sha256")
       .update(JSON.stringify([projectId, engine, text, model, effort, reviewSource]))
@@ -439,9 +447,11 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
     for (const notify of detailWatchers.get(threadId) ?? []) notify();
   }
   claude?.onCatalogChange(() => { for (const schedule of catalogWatchers) schedule(); });
+  antigravity?.onCatalogChange(() => { for (const schedule of catalogWatchers) schedule(); });
   const configWatchers = new Set();
   let harnessCatalog, harnessCatalogRead, harnessProvider, harnessProviderRead;
   let claudeCatalog, claudeCatalogRead, claudeRevision, refreshClaudeAfter = 0;
+  let antigravityCatalog, antigravityCatalogRead, antigravityRevision, refreshAntigravityAfter = 0;
   let refreshHarnessAfter = 0, scanDesktopAfter;
 
   function refreshHarnessProvider() {
@@ -474,8 +484,11 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
         return request ? { ...thread, pendingRuntimeRequest: request } : thread;
       });
       return mergeShellCatalogs(
-        mergeShellCatalogs({ ...snapshot, threads }, harnessCatalog),
-        claudeCatalog,
+        mergeShellCatalogs(
+          mergeShellCatalogs({ ...snapshot, threads }, harnessCatalog),
+          claudeCatalog,
+        ),
+        antigravityCatalog,
       );
     } finally {
       client.close();
@@ -494,6 +507,20 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
         claudeRevision = revision;
         refreshClaudeAfter = Date.now() + 3_000;
         claudeCatalogRead = undefined;
+      });
+    }
+    if (antigravity && !antigravityCatalogRead &&
+        (Date.now() >= refreshAntigravityAfter || antigravityRevision !== antigravity.revision())) {
+      const revision = antigravity.revision();
+      antigravityCatalogRead = antigravity.catalog().then((snapshot) => {
+        if (!antigravityCatalog && snapshot.threads.length === 0) return;
+        if (isDeepStrictEqual(snapshot, antigravityCatalog)) return;
+        antigravityCatalog = snapshot;
+        for (const schedule of catalogWatchers) schedule();
+      }).catch(() => {}).finally(() => {
+        antigravityRevision = revision;
+        refreshAntigravityAfter = Date.now() + 3_000;
+        antigravityCatalogRead = undefined;
       });
     }
     if (harness && !harnessCatalogRead && Date.now() >= refreshHarnessAfter) {
@@ -868,7 +895,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
             if (!refreshing) refreshHarnessProvider();
             const [codexModels, providerInfo, directEndpoints] = await Promise.all([
               models(client).catch((error) => {
-                if (!harness && !claude) throw error;
+                if (!harness && !claude && !antigravity) throw error;
                 return [];
               }),
               refreshing ? harness?.providerInfo(payload.refreshModels === true) : undefined,
@@ -886,7 +913,12 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
               models: codexModels,
             };
             const dsh = providerInfo ?? harnessProvider;
-            const providers = withUsageLimits([provider, ...(dsh ? [dsh] : []), ...(claudeProvider ? [claudeProvider] : [])]);
+            const providers = withUsageLimits([
+              provider,
+              ...(dsh ? [dsh] : []),
+              ...(claudeProvider ? [claudeProvider] : []),
+              ...(antigravityProvider ? [antigravityProvider] : []),
+            ]);
             if (refreshing) {
               const workspaceSnapshots = payload.cwd
                 ? [
@@ -921,10 +953,11 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
                 otlpTracesEnabled: false,
                 otlpMetricsEnabled: false,
               },
-              settings: harness || claude ? { providerInstances: {
+              settings: harness || claude || antigravity ? { providerInstances: {
                 codex: { driver: "codex", enabled: true },
                 ...(harness ? { dsh: { driver: "dsh", enabled: true, displayName: "DeepSeek Harness" } } : {}),
                 ...(claude ? { claudeAgent: { driver: "claudeAgent", enabled: true, displayName: "Claude Code" } } : {}),
+                ...(antigravity ? { antigravity: { driver: "antigravity", enabled: true, displayName: "Antigravity" } } : {}),
               } } : {},
               shellResumeCompletionMarker: true,
               threadResumeCompletionMarker: true,
@@ -937,7 +970,12 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
             notify = (dsh) => chunk(id, {
               version: 1,
               type: "providerStatuses",
-              payload: { providers: withUsageLimits([provider, ...(dsh ? [dsh] : []), ...(claudeProvider ? [claudeProvider] : [])]) },
+              payload: { providers: withUsageLimits([
+                provider,
+                ...(dsh ? [dsh] : []),
+                ...(claudeProvider ? [claudeProvider] : []),
+                ...(antigravityProvider ? [antigravityProvider] : []),
+              ]) },
             });
             configWatchers.add(notify);
             return;

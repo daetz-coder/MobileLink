@@ -427,6 +427,16 @@ function userMessage(updatedAt = "2026-06-20T00:00:01.000Z") {
   };
 }
 
+function laterPrompt(turn: number) {
+  const id = `later-prompt-${turn}`;
+  return {
+    ...userMessage(`2026-06-20T00:01:0${turn}.000Z`),
+    id: TurnItemId.make(id),
+    messageId: MessageId.make(id),
+    runId: RunId.make(`run-${turn}`),
+  };
+}
+
 function command(updatedAt = "2026-06-20T00:00:02.000Z") {
   return {
     ...base("item-command", updatedAt, 1),
@@ -861,9 +871,11 @@ describe("buildThreadFeed", () => {
     const items = [userMessage(), command(), middle, assistantMessage()];
     for (const runless of [false, true]) {
       const feed = buildThreadFeed(
-        items.map((item, position) =>
-          projected(runless ? { ...item, runId: null } : item, position),
-        ),
+        [
+          ...items.map((item) => (runless ? { ...item, runId: null } : item)),
+          laterPrompt(2),
+          laterPrompt(3),
+        ].map((item, position) => projected(item, position)),
       );
       const ids = (expanded: ReadonlySet<RunId>) =>
         deriveThreadFeedPresentation(feed, null, expanded).map((entry) => entry.id);
@@ -881,7 +893,7 @@ describe("buildThreadFeed", () => {
     ).toBe(null);
   });
 
-  it("folds progress messages while keeping the final assistant answer visible", () => {
+  it("folds older progress messages while keeping the final assistant answer visible", () => {
     const opening = {
       ...assistantMessage("2026-06-20T00:00:01.500Z"),
       id: TurnItemId.make("item-opening"),
@@ -908,7 +920,11 @@ describe("buildThreadFeed", () => {
       completedAt: "2026-06-20T00:00:03.000Z",
     };
 
-    const collapsed = deriveThreadFeedPresentation(feed, latestRun, new Set());
+    const historical = [
+      ...feed,
+      ...buildThreadFeed([projected(laterPrompt(2), 5), projected(laterPrompt(3), 6)]),
+    ];
+    const collapsed = deriveThreadFeedPresentation(historical, latestRun, new Set()).slice(0, -2);
     expect(collapsed.map((entry) => entry.id)).toEqual([
       "message-user",
       "run-fold:run-1",
@@ -920,7 +936,10 @@ describe("buildThreadFeed", () => {
       label: "Worked for 2s",
     });
 
-    const expanded = deriveThreadFeedPresentation(feed, latestRun, new Set([runId]));
+    const expanded = deriveThreadFeedPresentation(historical, latestRun, new Set([runId])).slice(
+      0,
+      -2,
+    );
     expect(expanded.map((entry) => entry.type)).toEqual([
       "message",
       "run-fold",
@@ -959,9 +978,8 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
-  // regression: #21393 show plans and fold settled progress notes
-  it("folds progress even when a response has no tool calls", () => {
-    const feed = buildThreadFeed([
+  it("keeps both recent prompts and replies visible and folds older progress after a third prompt", () => {
+    const completed = [
       projected(userMessage(), 0),
       projected(
         {
@@ -973,13 +991,52 @@ describe("buildThreadFeed", () => {
         1,
       ),
       projected(assistantMessage(), 2),
-    ]);
-
-    const presented = deriveThreadFeedPresentation(feed, null, new Set());
-    expect(presented.map((entry) => entry.id)).toEqual([
+    ];
+    const nextUser = laterPrompt(2);
+    const nextPrompt = projected(nextUser, 3);
+    const nextReplies = ["second-progress", "second-answer"].map((id, index) =>
+      projected(
+        {
+          ...assistantMessage(`2026-06-20T00:01:0${5 + index}.000Z`),
+          id: TurnItemId.make(id),
+          messageId: MessageId.make(id),
+          runId: nextUser.runId,
+        },
+        4 + index,
+      ),
+    );
+    const cache = createThreadFeedCache();
+    const ids = (
+      items: OrchestrationV2ProjectedTurnItem[],
+      latestRun: ThreadFeedLatestRun | null = null,
+    ) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(items, { cache }),
+        latestRun,
+        new Set(),
+        new Set(),
+        latestRun?.startedAt ?? null,
+        false,
+        cache,
+      ).map((entry) => entry.id);
+    const firstTurn = ["message-user", "message-opening", "message-assistant"];
+    expect(ids(completed)).toEqual(firstTurn);
+    expect(
+      ids([...completed, nextPrompt], {
+        runId: nextUser.runId,
+        status: "running",
+        startedAt: DateTime.formatIso(nextUser.startedAt),
+        completedAt: null,
+      }).slice(0, 4),
+    ).toEqual([...firstTurn, "later-prompt-2"]);
+    const secondTurn = ["later-prompt-2", "second-progress", "second-answer"];
+    expect(ids([...completed, nextPrompt, ...nextReplies])).toEqual([...firstTurn, ...secondTurn]);
+    expect(ids([...completed, nextPrompt, ...nextReplies, projected(laterPrompt(3), 6)])).toEqual([
       "message-user",
       "run-fold:run-1",
       "message-assistant",
+      ...secondTurn,
+      "later-prompt-3",
     ]);
   });
 
@@ -1004,13 +1061,15 @@ describe("buildThreadFeed", () => {
         after,
         progress,
         assistantMessage("2026-06-20T00:00:09.000Z"),
+        laterPrompt(2),
+        laterPrompt(3),
       ].map((item, position) => projected(item, position)),
     );
 
     expect(
-      deriveThreadFeedPresentation(feed, null, new Set()).map((entry) =>
-        entry.type === "message" ? entry.id : entry.type,
-      ),
+      deriveThreadFeedPresentation(feed, null, new Set())
+        .slice(0, -2)
+        .map((entry) => (entry.type === "message" ? entry.id : entry.type)),
     ).toEqual(["message-user", "run-fold", "message-steer", "run-fold", "message-assistant"]);
     const foldRunId = messageFoldRunId(
       feed,
@@ -1018,9 +1077,9 @@ describe("buildThreadFeed", () => {
       deriveThreadFeedPresentation(feed, null, new Set()),
     );
     expect(
-      deriveThreadFeedPresentation(feed, null, new Set([foldRunId!])).map((entry) =>
-        entry.type === "message" ? entry.id : entry.type,
-      ),
+      deriveThreadFeedPresentation(feed, null, new Set([foldRunId!]))
+        .slice(0, -2)
+        .map((entry) => (entry.type === "message" ? entry.id : entry.type)),
     ).toEqual([
       "message-user",
       "run-fold",
@@ -1271,7 +1330,7 @@ describe("buildThreadFeed", () => {
     expect(working[4]?.id).toBe(settled[4]?.id);
   });
 
-  it("keeps imported V1 turns folded once the thread's first V2 run starts", () => {
+  it("keeps the preceding imported V1 reply visible when a V2 run starts", () => {
     const imported = <T extends OrchestrationV2TurnItem>(item: T, id: string) => ({
       ...item,
       id: TurnItemId.make(id),
@@ -1305,8 +1364,8 @@ describe("buildThreadFeed", () => {
         new Set(),
         "2026-06-20T00:01:00.000Z",
       )
-        .slice(0, 3)
-        .map((entry) => (entry.type === "message" ? entry.message.role : entry.type));
+        .slice(0, 4)
+        .map((entry) => entry.id);
 
     expect(
       presented({
@@ -1314,7 +1373,7 @@ describe("buildThreadFeed", () => {
         id: TurnItemId.make("new-prompt"),
         messageId: MessageId.make("new-prompt"),
       }),
-    ).toEqual(["user", "run-fold", "assistant"]);
+    ).toEqual(["message-user", "update", "run-fold:runless:message-user", "answer"]);
     expect(
       presented({
         ...base("wake", "2026-06-20T00:01:00.000Z", 4),
@@ -1323,7 +1382,7 @@ describe("buildThreadFeed", () => {
         outcome: "completed",
         summary: "Background task finished",
       }),
-    ).toEqual(["user", "run-fold", "assistant"]);
+    ).toEqual(["message-user", "update", "run-fold:runless:message-user", "answer"]);
   });
 
   it("keeps a provider-native subagent's runless tool call live while it works", () => {
@@ -1492,8 +1551,8 @@ describe("buildThreadFeed", () => {
       );
 
     const turn = [user, step, passed, failed, final];
-    expect(rows(turn, "hideSuccessful")).toEqual(["user", "fold", "step", "failed", "final"]);
-    expect(rows(turn, "hideAll")).toEqual(["user", "fold", "step", "final"]);
+    expect(rows(turn, "hideSuccessful")).toEqual(["user", "step", "fold", "failed", "final"]);
+    expect(rows(turn, "hideAll")).toEqual(["user", "step", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
     const [steer, answer] = [say("steer", 2, true, true), say("answer", 3)];
     expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
@@ -1508,7 +1567,7 @@ describe("buildThreadFeed", () => {
         deriveThreadFeedPresentation(interrupted, null, new Set()).some(
           (row) => row.type === "message" && row.message.id === answer.messageId,
         ),
-      ).toBe(phase === "final_answer");
+      ).toBe(true);
       expect(rows([user, partial, steer, final], "zen").includes("answer")).toBe(
         phase === "final_answer",
       );
@@ -1805,6 +1864,7 @@ describe("subagent continued by a later turn", () => {
       "answer-1",
       "prompt-2",
       `run-fold:${run2}`,
+      "answer-2",
       "closing-2",
     ]);
 

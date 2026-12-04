@@ -1,15 +1,135 @@
 import { useGT } from "gt-react-native";
-import { StackActions, useNavigation } from "@react-navigation/native";
-import { useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useRef, useState, type ReactNode } from "react";
+import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { ListRowLayout, type ListRowContentProps } from "../../components/ui/ListRowLayout";
+import { ListSection } from "../../components/ui/ListSection";
+import { Sheet } from "../../components/ui/Sheet";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { useSavedRemoteConnection } from "../../state/use-remote-environment-registry";
 import { uuidv4 } from "../../lib/uuid";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import * as Dialog from "../../components/ui/Dialog";
 
-type ChatEngine = "codex" | "dsh";
+type ChatEngine = "codex" | "dsh" | "claude" | "antigravity";
+type Picker = "project" | "provider" | "model" | "effort";
+
+type Choice = ListRowContentProps & {
+  readonly key: string;
+  readonly selected: boolean;
+  readonly select: () => void;
+};
+
+const groupClassName = "overflow-hidden rounded-2xl border-continuous bg-card dark:bg-grouped-card";
+
+function SettingRow(props: ListRowContentProps & { readonly onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[props.label, props.detail].filter(Boolean).join(", ")}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className="active:bg-row-hover"
+    >
+      <ListRowLayout
+        {...props}
+        accessory={
+          <SymbolView
+            name="chevron.right"
+            size={13}
+            weight="semibold"
+            tintColorClassName="accent-chevron"
+          />
+        }
+      />
+    </Pressable>
+  );
+}
+
+function RowSeparator() {
+  return <View className="ml-4 bg-border-subtle" style={{ height: StyleSheet.hairlineWidth }} />;
+}
+
+function PickerSheet(props: {
+  readonly title: string;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const list = (
+    <ScrollView
+      nestedScrollEnabled
+      className={Platform.OS === "ios" ? "flex-1" : "grow-0 shrink"}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerClassName="w-full max-w-[600px] self-center px-5 pb-8 pt-3"
+    >
+      {props.children}
+    </ScrollView>
+  );
+  if (Platform.OS === "ios") {
+    return (
+      <Sheet title={props.title} onClose={props.onClose}>
+        {list}
+      </Sheet>
+    );
+  }
+  return (
+    <Modal transparent animationType="fade" onRequestClose={props.onClose}>
+      <View className="flex-1 justify-end">
+        <Pressable
+          importantForAccessibility="no"
+          className="absolute inset-0 bg-black/40"
+          onPress={props.onClose}
+        />
+        <View
+          accessibilityViewIsModal
+          style={{ paddingBottom: insets.bottom }}
+          className="max-h-[82%] overflow-hidden rounded-t-[28px] bg-screen"
+        >
+          <View className="flex-row items-center justify-between gap-3 px-5 pb-1 pt-3">
+            <AppText textRole="headline" className="shrink">
+              {props.title}
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Close {title}", { title: props.title })}
+              onPress={props.onClose}
+              className="size-11 items-center justify-center rounded-full bg-grouped-card"
+            >
+              <SymbolView
+                name="xmark"
+                size={15}
+                weight="semibold"
+                tintColorClassName="accent-foreground-muted"
+              />
+            </Pressable>
+          </View>
+          {list}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const engineLabels: Record<ChatEngine, string> = {
+  codex: "Codex",
+  dsh: "DeepSeek Harness",
+  claude: "Claude Code",
+  antigravity: "Antigravity",
+};
+const providerIds = {
+  codex: "codex",
+  dsh: "dsh",
+  claude: "claudeAgent",
+  antigravity: "antigravity",
+} as const;
 
 async function createDesktopThread(
   baseUrl: string,
@@ -18,6 +138,9 @@ async function createDesktopThread(
   text: string,
   requestId: string,
   engine: ChatEngine,
+  model: string | undefined,
+  effort: string | undefined,
+  reviewSource?: string,
 ): Promise<{ threadId: string; warning?: string }> {
   const response = await fetch(new URL("/api/mobilecodex/threads", baseUrl).href, {
     method: "POST",
@@ -25,7 +148,15 @@ async function createDesktopThread(
       Authorization: "Bearer " + token,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ projectId, text, requestId, ...(engine === "dsh" ? { engine } : {}) }),
+    body: JSON.stringify({
+      projectId,
+      text,
+      requestId,
+      model,
+      effort,
+      reviewSource,
+      ...(engine !== "codex" ? { engine } : {}),
+    }),
   });
   const result = await response.json();
   if (!response.ok || typeof result.threadId !== "string")
@@ -33,25 +164,60 @@ async function createDesktopThread(
   return result;
 }
 
-export function NewTaskRouteScreen() {
+type ReviewDraft = { readonly text: string; readonly engine: ChatEngine; readonly source: string };
+
+export function NewTaskProjectRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly projectKey: string; readonly review?: ReviewDraft } | undefined>) {
+  return <NewTaskRouteScreen folderProjectKey={route.params?.projectKey} review={route.params?.review} />;
+}
+
+export function NewTaskRouteScreen({ folderProjectKey, review }: {
+  readonly folderProjectKey?: string;
+  readonly review?: ReviewDraft;
+}) {
   const gt = useGT();
   const projects = useProjects();
   const navigation = useNavigation();
-  const [projectKey, setProjectKey] = useState("");
-  const [engine, setEngine] = useState<ChatEngine>("codex");
-  const [text, setText] = useState("");
+  const [pickedProjectKey, setProjectKey] = useState("");
+  const projectKey = folderProjectKey ?? pickedProjectKey;
+  const [engine, setEngine] = useState<ChatEngine>(review?.engine ?? "codex");
+  const [pickedModel, setModel] = useState<string>();
+  const [pickedEffort, setEffort] = useState<string>();
+  const [picker, setPicker] = useState<Picker | null>(null);
+  const [text, setText] = useState(review?.text ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const operation = useRef({ signature: "", id: "", pending: false });
-  const selected = projects.find((p) => p.environmentId + ":" + p.id === projectKey);
+  const selected = projects.find((p) => scopedProjectKey(p.environmentId, p.id) === projectKey);
   const connection = useSavedRemoteConnection(selected?.environmentId ?? null);
-  const harnessAvailable =
-    useEnvironmentServerConfig(selected?.environmentId ?? null)?.environment.capabilities
-      .harnessChats === true;
-  const activeEngine = harnessAvailable ? engine : "codex";
+  const config = useEnvironmentServerConfig(selected?.environmentId ?? null);
+  const capabilities = config?.environment.capabilities;
+  const engines: ChatEngine[] = ["codex"];
+  if (capabilities?.harnessChats) engines.push("dsh");
+  if (capabilities?.claudeChats) engines.push("claude");
+  if (capabilities?.antigravityChats) engines.push("antigravity");
+  const activeEngine = engines.includes(engine) ? engine : "codex";
+  const models =
+    config?.providers?.find((provider) => provider.instanceId === providerIds[activeEngine])
+      ?.models ?? [];
+  const model = models.find((option) => option.slug === pickedModel);
+  const defaultModel = models.find((option) => option.isDefault);
+  const reasoning = (model ?? defaultModel)?.capabilities?.optionDescriptors?.find(
+    (option) => option.type === "select" && option.role === "reasoning",
+  );
+  const efforts = reasoning?.type === "select" ? reasoning.options : [];
+  const effort = efforts.find((option) => option.id === pickedEffort)?.id;
+  const effectiveModel = model?.slug ?? (effort ? defaultModel?.slug : undefined);
+  const defaultEffort = efforts.find((option) => option.isDefault);
+  function pickEngine(option: ChatEngine) {
+    setEngine(option);
+    setModel(undefined);
+    setEffort(undefined);
+  }
   async function submit() {
     if (!selected || !connection?.bearerToken || !text.trim() || operation.current.pending) return;
-    const signature = JSON.stringify([projectKey, activeEngine, text]);
+    const signature = JSON.stringify([projectKey, activeEngine, text, effectiveModel, effort]);
     if (operation.current.signature !== signature)
       operation.current = { signature, id: uuidv4(), pending: false };
     operation.current.pending = true;
@@ -64,6 +230,9 @@ export function NewTaskRouteScreen() {
       text,
       operation.current.id,
       activeEngine,
+      effectiveModel,
+      effort,
+      review?.source,
     ).then(
       (result) => {
         navigation.dispatch(
@@ -85,87 +254,227 @@ export function NewTaskRouteScreen() {
     operation.current.pending = false;
     setBusy(false);
   }
+  const labels = {
+    project: gt("Project"),
+    provider: gt("Provider"),
+    model: gt("Model"),
+    effort: gt("Reasoning effort"),
+  };
+  const defaultLabel = gt("Default");
+  const defaultEffortLabel = defaultEffort
+    ? `${defaultLabel} · ${defaultEffort.label}`
+    : defaultLabel;
+  const canSend = Boolean(selected && connection?.bearerToken && text.trim() && !busy);
+
+  function openPicker(field: Picker) {
+    Keyboard.dismiss();
+    setPicker(field);
+  }
+
+  let choices: Choice[] = [];
+  switch (picker) {
+    case "project":
+      choices = projects.map((project) => {
+        const key = scopedProjectKey(project.environmentId, project.id);
+        return {
+          key,
+          label: project.title,
+          description: project.workspaceRoot,
+          selected: key === projectKey,
+          select: () => {
+            if (key === projectKey) return;
+            setProjectKey(key);
+            pickEngine("codex");
+          },
+        };
+      });
+      break;
+    case "provider":
+      choices = engines.map((option) => ({
+        key: option,
+        label: engineLabels[option],
+        selected: option === activeEngine,
+        leading: <ProviderIcon provider={providerIds[option]} size={19} />,
+        select: () => {
+          if (option !== activeEngine) pickEngine(option);
+        },
+      }));
+      break;
+    case "model":
+      choices = [{ slug: undefined, name: defaultLabel, subProvider: undefined }, ...models].map(
+        (option) => ({
+          key: option.slug ?? "",
+          label: option.name,
+          description: option.subProvider,
+          selected: option.slug === model?.slug,
+          select: () => {
+            if (option.slug === model?.slug) return;
+            setModel(option.slug);
+            setEffort(undefined);
+          },
+        }),
+      );
+      break;
+    case "effort":
+      choices = [{ id: undefined, label: defaultEffortLabel }, ...efforts].map((option) => ({
+        key: option.id ?? "",
+        label: option.label,
+        selected: option.id === effort,
+        select: () => setEffort(option.id),
+      }));
+      break;
+  }
+
   return (
-    <View className="flex-1 bg-screen">
-      <AppBar title={gt("New chat")} onBack={() => navigation.goBack()} />
+    <View className="flex-1 bg-grouped-card dark:bg-screen">
+      <AppBar title={gt("New chat")} onBack={() => navigation.goBack()} hideBottomBorder />
       <ScrollView
+        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-3 p-4"
+        contentContainerClassName="w-full max-w-[600px] self-center gap-5 px-5 pb-8 pt-5"
       >
-        <AppText className="text-foreground-secondary">{gt("Existing projects")}</AppText>
-        {selected ? (
-          <Pressable disabled={busy} onPress={() => {
-            setProjectKey("");
-            setEngine("codex");
-          }}>
-            <AppText className="py-3 text-foreground">
-              {selected.workspaceRoot} · {gt("Change project")}
-            </AppText>
-          </Pressable>
-        ) : (
-          projects.map((p) => (
-            <Pressable
-              key={p.environmentId + ":" + p.id}
-              accessibilityRole="button"
-              onPress={() => setProjectKey(p.environmentId + ":" + p.id)}
-            >
-              <AppText className="text-foreground">{p.title}</AppText>
-              <AppText className="text-xs text-foreground-secondary">{p.workspaceRoot}</AppText>
-            </Pressable>
-          ))
-        )}
-        {!projects.length && (
-          <AppText className="text-foreground-secondary">
+        <View className={groupClassName}>
+          {folderProjectKey ? (
+            <ListRowLayout
+              icon="folder.fill"
+              label={selected?.title ?? gt("This project is no longer available.")}
+              description={selected?.workspaceRoot}
+            />
+          ) : (
+            <SettingRow
+              icon="folder.fill"
+              label={labels.project}
+              detail={selected?.title ?? gt("Choose project")}
+              disabled={busy || !projects.length}
+              onPress={() => openPicker("project")}
+            />
+          )}
+        </View>
+        {!folderProjectKey && !projects.length && (
+          <AppText textRole="footnote" className="px-4 text-foreground-muted">
             {gt("Connect to a Mac to choose an existing project.")}
           </AppText>
         )}
         {selected && (
           <>
-            {harnessAvailable && (
-              <View className="flex-row gap-2">
-                {(["codex", "dsh"] as const).map((option) => (
-                  <Pressable
-                    key={option}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: activeEngine === option }}
+            <View className={groupClassName}>
+              {engines.length > 1 ? (
+                <SettingRow
+                  label={labels.provider}
+                  detail={engineLabels[activeEngine]}
+                  disabled={busy}
+                  onPress={() => openPicker("provider")}
+                />
+              ) : (
+                <ListRowLayout label={labels.provider} detail={engineLabels[activeEngine]} />
+              )}
+              {models.length > 0 && (
+                <>
+                  <RowSeparator />
+                  <SettingRow
+                    label={labels.model}
+                    detail={model?.name ?? defaultModel?.name ?? defaultLabel}
                     disabled={busy}
-                    onPress={() => setEngine(option)}
-                    className={`rounded-xl px-3 py-2 ${activeEngine === option ? "bg-subtle-strong" : "bg-input"}`}
-                  >
-                    <AppText className="text-foreground">
-                      {option === "codex" ? "Codex" : "DeepSeek Harness"}
-                    </AppText>
-                  </Pressable>
-                ))}
+                    onPress={() => openPicker("model")}
+                  />
+                </>
+              )}
+              {efforts.length > 0 && (
+                <>
+                  <RowSeparator />
+                  <SettingRow
+                    label={labels.effort}
+                    detail={
+                      efforts.find((option) => option.id === effort)?.label ?? defaultEffortLabel
+                    }
+                    disabled={busy}
+                    onPress={() => openPicker("effort")}
+                  />
+                </>
+              )}
+            </View>
+            <View className={groupClassName}>
+              <AppTextInput
+                accessibilityLabel={gt("First message")}
+                placeholder={gt("First message")}
+                multiline
+                value={text}
+                editable={!busy}
+                onChangeText={setText}
+                textAlignVertical="top"
+                className="min-h-[120px] max-h-[260px] rounded-none border-0 bg-transparent px-4 pt-4 text-foreground"
+              />
+              <View className="flex-row justify-end px-3 pb-3">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={busy ? gt("Sending…") : gt("Send")}
+                  accessibilityState={{ disabled: !canSend, busy }}
+                  disabled={!canSend}
+                  onPress={submit}
+                  className={`size-11 items-center justify-center rounded-full ${canSend ? "bg-primary active:opacity-70" : "bg-grouped-card"}`}
+                >
+                  {busy ? (
+                    <AppActivityIndicator colorClassName="accent-primary-text" />
+                  ) : (
+                    <SymbolView
+                      name="arrow.up"
+                      size={21}
+                      weight="semibold"
+                      tintColorClassName={
+                        canSend ? "accent-primary-foreground" : "accent-foreground-muted"
+                      }
+                    />
+                  )}
+                </Pressable>
               </View>
-            )}
-            <AppTextInput
-              accessibilityLabel={gt("First message")}
-              placeholder={gt("First message")}
-              multiline
-              value={text}
-              editable={!busy}
-              onChangeText={setText}
-              className="min-h-24 rounded-xl bg-input p-3 text-foreground"
-            />
-            <Pressable
-              accessibilityRole="button"
-              disabled={!text.trim() || busy || !connection?.bearerToken}
-              onPress={submit}
-            >
-              <AppText className="py-3 text-foreground">
-                {busy ? gt("Sending…") : gt("Send")}
-              </AppText>
-            </Pressable>
+            </View>
           </>
         )}
         {!!error && (
-          <AppText accessibilityRole="alert" className="text-destructive">
+          <AppText accessibilityRole="alert" className="px-4 text-destructive">
             {error}
           </AppText>
         )}
       </ScrollView>
+      {picker && (
+        <PickerSheet title={labels[picker]} onClose={() => setPicker(null)}>
+          <ListSection>
+            {choices.map(({ key, select, selected: checked, ...row }, index) => (
+              <View key={key}>
+                {index > 0 && <RowSeparator />}
+                <Pressable
+                  accessibilityRole="radio"
+                  accessibilityLabel={[row.label, row.description].filter(Boolean).join(", ")}
+                  accessibilityState={{ checked }}
+                  className="active:bg-subtle"
+                  onPress={() => {
+                    select();
+                    setPicker(null);
+                  }}
+                >
+                  <ListRowLayout
+                    {...row}
+                    accessory={
+                      <View className="size-5 items-center justify-center">
+                        {checked && (
+                          <SymbolView
+                            name="checkmark"
+                            size={16}
+                            weight="semibold"
+                            tintColorClassName="accent-primary-text"
+                          />
+                        )}
+                      </View>
+                    }
+                  />
+                </Pressable>
+              </View>
+            ))}
+          </ListSection>
+        </PickerSheet>
+      )}
     </View>
   );
 }

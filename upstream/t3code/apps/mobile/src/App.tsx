@@ -35,6 +35,9 @@ import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
 } from "./features/agent-awareness/notificationNavigation";
+import { installTaskPushRegistration } from "./features/agent-awareness/task-push";
+import { installAndroidBackgroundSync } from "./connection/android-background-sync";
+import { installTaskNotifications } from "./features/agent-awareness/task-notifications";
 import {
   installAppShortcuts,
   republishAppShortcuts,
@@ -49,12 +52,12 @@ import { RootStack, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
+import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
-import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
   pairingFormLinkAction,
   startDevAutoConnect,
@@ -100,7 +103,6 @@ import {
   linkToRootPath,
   rootNavigationRef,
 } from "./lib/rootNavigation";
-import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
@@ -122,7 +124,6 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
     takeNewTaskPromptLink,
     withoutPairingTarget,
     startDevAutoConnect,
-    takeScheduledTaskNewLink,
   );
 }
 
@@ -197,10 +198,13 @@ const appServiceDisposers = [
   installAppearanceRuntime(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
+  installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
+  installAndroidBackgroundSync(),
+  installTaskPushRegistration(),
+  installTaskNotifications(),
   installAppShortcuts(linkToAppPath),
-  installAppUpdateChecks(),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();

@@ -18,6 +18,7 @@ import { SearchField } from "./SearchField";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
 import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
 import { useHasWorkspaceAppBar, WorkspaceAppBar } from "./WorkspaceAppBar.android";
+import { useWorkspaceTabs } from "../../features/layout/workspace/WorkspaceTabsContext";
 
 function selectMenuItem(items: ReadonlyArray<AppBarMenuItem>, id: string) {
   const action = findAppBarMenuItem(items, id);
@@ -33,11 +34,13 @@ interface SearchState {
 
 export function AppBar(barProps: AppBarProps) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  const workspaceTab = useWorkspaceTabs()?.state.selectedTab;
+  const listBeside = layout.usesSplitView && workspaceTab !== "recent";
   const props = {
     ...barProps,
     onBack:
       barProps.onBack ??
-      (layout.usesSplitView ? barProps.backInSplitView?.onPress : barProps.onBackToList),
+      (listBeside ? barProps.backInSplitView?.onPress : barProps.onBackToList),
   };
   return props.search ? (
     <SearchableAppBar {...props} search={props.search} />
@@ -116,13 +119,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       />
     ) : null;
 
-  if (inWorkspace) {
+  if (inWorkspace && !props.sheet) {
     const menu = props.menus?.[0];
     const icon = typeof menu?.icon === "string" ? menu.icon : menu?.icon.android;
     return (
       <WorkspaceAppBar
         title={props.title}
         titleContent={props.titleContent}
+        createAction={actions?.find((action) => action.icon === "plus" && !action.overflowOnly)}
         search={
           search
             ? {

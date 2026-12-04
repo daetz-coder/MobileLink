@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { steadyNavigationThreadShellsAtom } from "../../../state/threads";
+import { useUnreadChats } from "../../home/MarkAllChatsRead";
 import {
   NAVIGATION_TAB_LABELS,
   selectedNavigationTab,
@@ -6,9 +9,11 @@ import {
 import { requireNativeView } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
+import { useState } from "react";
 import {
   Keyboard,
   processColor,
+  StyleSheet,
   useWindowDimensions,
   View,
   type NativeSyntheticEvent,
@@ -19,7 +24,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
 import { rootNavigationRef } from "../../../lib/rootNavigation";
-import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { androidWorkspaceNavigationColors } from "./android-workspace-navigation-colors";
 import {
   androidWorkspaceTabNavigationState,
@@ -29,7 +33,7 @@ import { useAppearancePreferences } from "../../settings/appearance/AppearancePr
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
-import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
+import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
 
@@ -42,24 +46,27 @@ interface NativeNavigationProps extends ViewProps {
   readonly tabs: readonly string[];
   readonly tabTitles: Readonly<Record<string, string>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
-  readonly newThreadTitle: string;
   readonly selectedTab: AndroidWorkspaceNavigationTab;
+  readonly acknowledgedTap: number;
+  readonly unreadChats: number;
+  readonly markReadLabel: string;
+  readonly onMarkAllRead: () => void;
   readonly dark: boolean;
   readonly textScale: number;
-  readonly newEnabled: boolean;
   readonly safeAreaTop: number;
   readonly safeAreaBottom: number;
   readonly headerHeight: number;
   readonly containerColor: number;
   readonly selectedColor: number;
   readonly indicatorColor: number;
+  readonly badgeColor: number;
   readonly unselectedColor: number;
-  readonly actionColor: number;
-  readonly actionContentColor: number;
   readonly onTabSelected: (
-    event: NativeSyntheticEvent<{ readonly tab: AndroidWorkspaceNavigationTab }>,
+    event: NativeSyntheticEvent<{
+      readonly tab: AndroidWorkspaceNavigationTab;
+      readonly tap?: number;
+    }>,
   ) => void;
-  readonly onNewThread: () => void;
   readonly onOverlayChange: (event: NativeSyntheticEvent<{ readonly overlay: boolean }>) => void;
 }
 
@@ -70,14 +77,12 @@ const TAB_TITLES = {
 };
 
 const NativeNavigation = requireNativeView<NativeNavigationProps>("T3WorkspaceNavigation");
-
 function nativeColor(value: string) {
   const color = processColor(value);
   return typeof color === "number" ? color : 0;
 }
 
 export function AndroidWorkspaceNavigation(props: {
-  readonly onNewThread: () => void;
   readonly rail?: boolean;
   readonly floating?: boolean;
   readonly fillWidth?: boolean;
@@ -87,15 +92,15 @@ export function AndroidWorkspaceNavigation(props: {
   readonly onOverlayChange?: (overlay: boolean) => void;
 }) {
   const workspace = useWorkspaceTabs()!;
+  const unread = useUnreadChats(useAtomValue(steadyNavigationThreadShellsAtom));
   const gt = useGT();
   const m = useMessages();
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
+  const order = useEnabledNavigationTabs();
   const root = useAndroidWorkspaceRoot();
   const navigation = useNavigation();
+  const [acknowledgedTap, setAcknowledgedTap] = useState(0);
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
-  const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
   const { layout } = useAdaptiveWorkspaceLayout();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
@@ -103,14 +108,13 @@ export function AndroidWorkspaceNavigation(props: {
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
-  const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
-  const { containerColor, indicatorColor, selectedColor, unselectedColor } =
+  const tabs = [...visibleNavigationTabs(order, rail ? 5 : 4), "settings" as const];
+  const { containerColor, indicatorColor, badgeColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating);
   const selectedTab = selectedNavigationTab(
     order,
     workspace.state.selectedTab,
     root?.settingsOpen ?? false,
-    hidden,
     rail ? 5 : 4,
   );
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
@@ -129,7 +133,12 @@ export function AndroidWorkspaceNavigation(props: {
           ? { flex: 1 }
           : floating
             ? undefined
-            : { backgroundColor: containerColor, paddingBottom: insets.bottom }
+            : {
+                backgroundColor: containerColor,
+                borderTopColor: colors["--color-separator"],
+                borderTopWidth: StyleSheet.hairlineWidth,
+                paddingBottom: insets.bottom,
+              }
       }
     >
       <NativeNavigation
@@ -138,22 +147,23 @@ export function AndroidWorkspaceNavigation(props: {
         tabs={tabs}
         tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
         expandedTabTitles={{ pullRequests: gt("Pull requests") }}
-        newThreadTitle={gt("New thread")}
         selectedTab={selectedTab}
+        acknowledgedTap={acknowledgedTap}
+        unreadChats={unread.busy ? 0 : unread.count}
+        markReadLabel={gt("Mark all as read")}
+        onMarkAllRead={unread.markAll}
         dark={themeAppearance === "dark"}
         textScale={scale}
-        newEnabled={connectionState.hasConnections}
         safeAreaTop={toolbar.paddingTop}
         safeAreaBottom={insets.bottom}
         headerHeight={toolbar.height}
         containerColor={nativeColor(containerColor)}
         selectedColor={nativeColor(selectedColor)}
         indicatorColor={nativeColor(indicatorColor)}
+        badgeColor={nativeColor(badgeColor)}
         unselectedColor={nativeColor(unselectedColor)}
-        actionColor={nativeColor(colors["--color-primary"])}
-        actionContentColor={nativeColor(colors["--color-primary-foreground"])}
         onTabSelected={(event) => {
-          Keyboard.dismiss();
+          if (Keyboard.isVisible()) Keyboard.dismiss();
           const tab = event.nativeEvent.tab;
           if (tab !== "settings") workspace.dispatch({ type: "select", tab });
           // Reset the root stack even when a nested settings navigator has focus.
@@ -161,18 +171,13 @@ export function AndroidWorkspaceNavigation(props: {
           // that stack's current state.
           const rootState = rootNavigationRef.getRootState();
           if (root && rootState) {
-            navigation.dispatch({
-              ...CommonActions.reset(
-                androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),
-              ),
-              target: root.key,
-            });
+            const next = androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView);
+            if (next !== rootState) {
+              navigation.dispatch({ ...CommonActions.reset(next), target: root.key });
+            }
           }
           props.onSelect?.();
-        }}
-        onNewThread={() => {
-          Keyboard.dismiss();
-          props.onNewThread();
+          if (event.nativeEvent.tap !== undefined) setAcknowledgedTap(event.nativeEvent.tap);
         }}
         onOverlayChange={(event) => props.onOverlayChange?.(event.nativeEvent.overlay)}
         style={
@@ -183,7 +188,7 @@ export function AndroidWorkspaceNavigation(props: {
                   width: metrics.pill + 2 * FLOATING_TABS.shadow,
                   height: metrics.height + 2 * FLOATING_TABS.shadow,
                 }
-              : { height: 80 * Math.max(1, scale) }
+              : { height: 52 }
         }
       />
     </View>
@@ -192,7 +197,6 @@ export function AndroidWorkspaceNavigation(props: {
 
 export function FloatingWorkspaceTabs(props: {
   readonly fillWidth?: boolean;
-  readonly onNewThread: () => void;
   readonly paneWidth?: number;
   readonly onSelect?: () => void;
 }) {

@@ -24,6 +24,7 @@ import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
+import { useWorkspaceTabs } from "../../features/layout/workspace/WorkspaceTabsContext";
 
 function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
@@ -52,6 +53,7 @@ export function AppBar(props: AppBarProps) {
   const deviceType = useDeviceType();
   const headerId = useId();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const workspaceTab = useWorkspaceTabs()?.state.selectedTab;
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
   const setOptions = useScreenOptionsWriter();
@@ -78,7 +80,8 @@ export function AppBar(props: AppBarProps) {
       return route?.name === "Thread" && index > 0 && routes?.[index - 1]?.name === "Thread";
     },
   );
-  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  const listBeside = layout.usesSplitView && workspaceTab !== "recent" &&
+    props.onBackToList !== undefined && !threadBelow;
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList

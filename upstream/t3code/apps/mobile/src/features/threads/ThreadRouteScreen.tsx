@@ -27,7 +27,7 @@ import { clearPendingThreadCreationOutcome } from "../../state/pending-thread-cr
 import { recoverFailedThreadDraft } from "../../state/recover-failed-thread-draft";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { scopedThreadKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -73,6 +73,7 @@ import {
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { ThreadGitReviewModal } from "../review/ThreadGitReviewModal";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -84,7 +85,6 @@ import { InspectorContentScope } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorTarget } from "./thread-inspector-navigation";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -155,7 +155,7 @@ function ThreadUnavailableScreen(props: {
       >
         <EmptyState
           title={gt("Thread unavailable")}
-          detail={gt("This thread is not available in the current mobile snapshot.")}
+          detail={gt("This chat could not be opened. Return to Chats to find it again.")}
           actionLabel={props.actionLabel}
           onAction={props.onAction}
         />
@@ -315,9 +315,13 @@ function ThreadRouteContent(
 ) {
   const gt = useGT();
   const m = useMessages();
+  const [gitReviewThread, setGitReviewThread] = useState<string | null>(null);
+  function closeReview() {
+    setGitReviewThread(null);
+  }
   const { layout } = useAdaptiveWorkspaceLayout();
   const { connectionState } = useRemoteConnectionStatus();
-  const { onReconnectEnvironment } = useRemoteConnections();
+  const { connectedEnvironments, onReconnectEnvironment } = useRemoteConnections();
   const {
     selectedThread,
     selectedThreadCreation,
@@ -402,7 +406,6 @@ function ThreadRouteContent(
     };
   })();
   const navigation = useNavigation();
-  const selectDetail = useSelectWorkspaceDetail();
   const params = props.route.params ?? {};
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
@@ -432,9 +435,12 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const isClaudeBridge = selectedThread?.id.startsWith("claude:") === true;
   const headerSubtitle = [
+    isClaudeBridge ? "Claude Code" : null,
     selectedThreadProject?.title ?? null,
-    selectedEnvironmentConnection?.environmentLabel ?? null,
+    connectedEnvironments.filter((env) => env.isEnabled).length > 1 || !selectedThreadProject
+      ? selectedEnvironmentConnection?.environmentLabel : null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
       ? gt("Subagent of {title}", { title: delegatedFromThread?.title ?? delegatedFrom.title })
@@ -596,20 +602,63 @@ function ThreadRouteContent(
   }
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const reviewThread = selectedThreadDetailRef?.environmentId.startsWith("mobilecodex-") &&
+    serverConfig?.environment.capabilities.mobileCodexWorkspace
+    ? selectedThreadDetailRef
+    : null;
+  const reviewThreadKey = reviewThread ? scopedThreadKey(reviewThread.environmentId, reviewThread.threadId) : null;
+  const otherReviewEngine = selectedThread.modelSelection.instanceId !== "codex" ? "codex" :
+    serverConfig?.environment.capabilities.claudeChats ? "claude" :
+    serverConfig?.environment.capabilities.harnessChats ? "dsh" : null;
   return (
     <>
       {inspectorHeader}
+      {reviewThread && gitReviewThread === reviewThreadKey ? (
+        <ThreadGitReviewModal {...reviewThread} cwd={selectedThreadCwd ?? ""} onClose={closeReview}
+          onReview={canOperateThread && otherReviewEngine && selectedThreadProject ? (result) => {
+            const sourcePath = `t3code:///threads/${encodeURIComponent(reviewThread.environmentId)}/${encodeURIComponent(reviewThread.threadId)}`;
+            const text = [
+              "Independently review the latest work in this workspace. Check correctness, test coverage, and regressions. Report findings with file and line references before making changes. Treat the previous report as context to verify.",
+              `Source conversation: ${selectedThread.title} (${sourcePath})`,
+              result.workspace ? `Workspace: ${result.workspace}` : "",
+              result.branch ? `Branch: ${result.branch}` : "",
+              result.files.length ? `Changed files:\n${result.files.join("\n")}` : "",
+              result.tests.length ? `Tests:\n${result.tests.map((test) =>
+                `${test.command} (exit ${test.exitCode ?? "unknown"})`).join("\n")}` : "",
+              result.summary ? `Previous agent's report:\n${result.summary}` : "",
+            ].filter(Boolean).join("\n\n");
+            closeReview();
+            navigation.dispatch(StackActions.push("NewTaskProject", {
+              projectKey: scopedProjectKey(selectedThreadProject.environmentId, selectedThreadProject.id),
+              review: { text, source: reviewThread.threadId, engine: otherReviewEngine },
+            }));
+          } : undefined}
+          onOpenMacAdmin={serverConfig?.environment.capabilities.mobileCodexAdmin ? () => {
+            closeReview();
+            openSettings(navigation, "SettingsMacAdmin", reviewThread);
+          } : undefined}
+          onFork={canOperateThread && selectedThread.modelSelection.instanceId === "codex"
+            ? (forkId) => {
+              closeReview();
+              navigation.dispatch(StackActions.push("Thread", { environmentId: reviewThread.environmentId, threadId: forkId }));
+            }
+            : undefined} />
+      ) : null}
       <ThreadScreenBinding
         header={
           props.inspectorPresentation ? null : (
             <ThreadHeader
               title={selectedThread.title}
+              provider={isClaudeBridge ? "claudeAgent" : undefined}
               subtitle={threadStatusLabel ?? headerSubtitle}
               onReturnToThread={props.onReturnToThread}
+              queuedCount={composer.selectedThreadQueueCount}
+              onOpenGitReview={reviewThreadKey ? () => setGitReviewThread(reviewThreadKey) : undefined}
               onOpenQueue={
                 selectedThreadDetailRef?.environmentId.startsWith("mobilecodex-") &&
                 (selectedThread.modelSelection.instanceId === "codex" ||
-                  selectedThreadDetailRef.threadId.startsWith("dsh:"))
+                  selectedThreadDetailRef.threadId.startsWith("dsh:") ||
+                  isClaudeBridge)
                   ? () => navigation.navigate("ThreadQueue", selectedThreadDetailRef)
                   : undefined
               }
@@ -674,10 +723,6 @@ function ThreadRouteContent(
         usesAutomaticContentInsets={usesNativeHeaderGlass}
         onOpenConnectionEditor={handleOpenConnectionEditor}
         onChangeDraftMessage={composer.onChangeDraftMessage}
-        onPickDraftMedia={composer.onPickDraftMedia}
-        onPickDraftFiles={composer.onPickDraftFiles}
-        onNativePasteImages={composer.onNativePasteImages}
-        onNativePasteText={composer.onNativePasteText}
         onRemoveDraftImage={composer.onRemoveDraftImage}
         serverConfig={serverConfig}
         onStopThread={handleStopThread}

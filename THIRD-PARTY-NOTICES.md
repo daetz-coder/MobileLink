@@ -28,7 +28,7 @@ Mac 管理的原生终端使用 xterm.js 6.0.0，随客户端保留其 MIT 许�
 
 感谢 Codex、Claude Code、DeepSeek Harness 提供本机开发工具，感谢 Tailscale 和 frp 项目提供可选网络连接方式。分发包包含 MobileLink 自己的适配器与部署脚本。这些外部应用、账户、云服务和 SDK 工具链由使用者单独取得，遵守各自条款。项目名和服务图标用于说明兼容性；面向商店或宣传材料使用提供商品牌时应单独核对品牌规范。Yep Anywhere 是 README 中的同类项目参考。[frp](https://github.com/fatedier/frp) · [Tailscale](https://github.com/tailscale/tailscale) · [Yep Anywhere](https://github.com/kzahel/yepanywhere)
 
-MobileLink 自有代码目前没有顶层开源许可证。提供源码用于交付和构建；下游对原创部分的修改、再分发和商业授权范围仍待权利人确定。桌面队列及 stdio 桥的来源在配置指南中记录为本机旧项目，发布者应确认对这两部分拥有授权。[来源记录](docs/setup.md#来源)
+MobileLink 自有代码目前没有顶层开源许可证。提供源码用于交付和构建。下游对原创部分的修改、再分发和商业授权范围仍待权利人确定。桌面队列的来源在配置指南中记录为本机旧项目，发布者应确认拥有授权。[来源记录](docs/setup.md#来源)
 
 ## 随包凭据
 

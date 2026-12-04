@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher shortcuts and subscription widget resolve these resources by name. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@mipmap/shortcut_icon*, @drawable/t3_widget_hatch*" />

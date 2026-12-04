@@ -1,8 +1,0 @@
-#!/bin/bash
-set -eu
-codex='/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
-url="ws+unix://localhost$HOME/.codex/app-server-control/app-server-control.sock:/rpc"
-if [[ "$(/bin/launchctl getenv CODEX_APP_SERVER_WS_URL || true)" != "$url" ]]; then
-    /bin/launchctl setenv CODEX_APP_SERVER_WS_URL "$url"
-fi
-"$codex" app-server daemon version >/dev/null 2>&1 || exec "$codex" app-server daemon start

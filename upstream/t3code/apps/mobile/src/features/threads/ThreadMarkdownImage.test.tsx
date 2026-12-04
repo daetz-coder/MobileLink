@@ -8,6 +8,7 @@ type GestureHandlers = Record<string, (event: unknown, manager?: unknown) => voi
 type Transform = [{ translateX: number }, { translateY: number }, { scale: number }];
 
 const harness = vi.hoisted(() => ({
+  navigate: vi.fn(),
   failImage: () => {},
   loadImage: (_event: { source: { width: number; height: number } }) => {},
   Passthrough: ({ children }: { children?: unknown }) => children,
@@ -70,13 +71,17 @@ vi.mock("react-native-reanimated", async () => {
 });
 vi.mock("expo-image", () => ({
   Image: (props: {
+    allowDownscaling: boolean;
     onError: () => void;
     onLoad: (event: { source: { width: number; height: number } }) => void;
   }) => {
     harness.failImage = props.onError;
     harness.loadImage = props.onLoad;
-    return <img alt="" />;
+    return <img alt="" data-allow-downscaling={props.allowDownscaling} />;
   },
+}));
+vi.mock("@react-navigation/native", () => ({
+  useNavigation: () => ({ navigate: harness.navigate }),
 }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
@@ -103,6 +108,7 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal.typ
 import { useAssetUrlState } from "../../state/assets";
 import {
   MarkdownImageAvailableWidthContext,
+  ThreadImageFailureGroup,
   ThreadMarkdownImage,
   ThreadMarkdownImageView,
 } from "./ThreadMarkdownImage";
@@ -368,7 +374,9 @@ it("does not open the preview when a touch on the inline image pinches or pans i
 
 it("zooms the inline image around the pinch and keeps it until the source or frame changes", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const root = createRoot(document.createElement("div"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const allowsDownscaling = () => container.querySelector("img")?.dataset.allowDownscaling;
   const touchPan = () => {
     const manager = { fail: vi.fn() };
     harness.gestures.pan!.onTouchesDown!({}, manager);
@@ -376,9 +384,11 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
   };
   try {
     await act(async () => root.render(markdownImage("a")));
+    expect(allowsDownscaling()).toBe("true");
     // The frame center is (172.5, 101); the pinch is off center.
     await layout(345, 202);
     await pinch("onStart", 300, 150, 1);
+    expect(allowsDownscaling()).toBe("false");
     await pinch("onUpdate", 300, 150, 2);
     expect(zoom()).toEqual({ scale: 2, x: -127.5, y: -49 });
     await pinch("onUpdate", 280, 140, 2);
@@ -426,6 +436,7 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
     await endPinch();
     await act(async () => root.render(markdownImage("b")));
     expect(zoom()).toEqual({ scale: 1, x: 0, y: 0 });
+    expect(allowsDownscaling()).toBe("true");
 
     for (const panFirst of [true, false]) {
       await act(async () => root.render(markdownImage(`handoff-${panFirst}`)));
@@ -446,5 +457,36 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
     }
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("groups denied previews and explains how to grant file access", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("host-1");
+  const threadId = ThreadId.make("thread-1");
+  vi.mocked(useAssetUrlState).mockReturnValue({ _tag: "Failure", reason: "missing-file-access" });
+  try {
+    await act(async () =>
+      root.render(
+        <ThreadImageFailureGroup environmentId={environmentId}>
+          {["one.png", "two.png"].map((path) => (
+            <ThreadMarkdownImage
+              key={path}
+              environmentId={environmentId}
+              resource={{ _tag: "media-file", path, threadId }}
+              alt={null}
+              onPressPreview={() => {}}
+            />
+          ))}
+        </ThreadImageFailureGroup>,
+      ),
+    );
+    expect(container.textContent?.match(/ask the host for a pairing link/g)).toHaveLength(1);
+    expect(container.textContent).toContain("one.png");
+    expect(container.textContent).toContain("two.png");
+  } finally {
+    await act(async () => root.unmount());
+    vi.mocked(useAssetUrlState).mockReset();
   }
 });

@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   buildDsymUpload,
   buildSourceMapUpload,
-  otaSourceMapUploads,
   uploadSourceMap,
 } from "./sourcemap-upload.mts";
 
@@ -28,43 +27,21 @@ afterEach(() => {
 });
 
 describe("uploadSourceMap", () => {
-  it("PUTs each published update's map, only what the relay reads, under its update id", async () => {
-    const dist = tempDir();
-    writeFile(
-      NodePath.join(dist, "metadata.json"),
-      JSON.stringify({
-        fileMetadata: {
-          android: { bundle: "_expo/static/js/android/index-abc.hbc" },
-          ios: { bundle: "_expo/static/js/ios/index-def.hbc" },
-        },
-      }),
+  it("uploads only what the relay reads under the embedded bundle's build id", async () => {
+    const project = tempDir();
+    const path = NodePath.join(
+      project,
+      "android/app/build/generated/sourcemaps/react/release/index.android.bundle.map",
     );
-    writeFile(
-      NodePath.join(dist, "eas-update-metadata.json"),
-      JSON.stringify({
-        updates: [
-          { id: "update-android", platform: "android" },
-          { id: "update-ios", platform: "ios" },
-          { id: "update-web", platform: "web" },
-        ],
-      }),
-    );
-    for (const platform of ["android", "ios"]) {
-      writeFile(
-        NodePath.join(
-          dist,
-          `_expo/static/js/${platform}/index-${platform === "ios" ? "def" : "abc"}.hbc.map`,
-        ),
-        JSON.stringify({
-          version: 3,
-          sources: [`${platform}.ts`],
-          sourcesContent: ["secret"],
-          names: ["render"],
-          x_facebook_sources: [[null]],
-          mappings: "",
-        }),
-      );
-    }
+    writeFile(path, JSON.stringify({
+      version: 3,
+      sources: ["android.ts"],
+      sourcesContent: ["secret"],
+      names: ["render"],
+      x_facebook_sources: [[null]],
+      mappings: "",
+    }));
+    const upload = buildSourceMapUpload({ EAS_BUILD_PLATFORM: "android", EAS_BUILD_ID: "build-1" }, project);
 
     const requests: Array<{ method?: string; url?: string; auth?: string; body: string }> = [];
     const server = NodeHttp.createServer((request, response) => {
@@ -89,17 +66,15 @@ describe("uploadSourceMap", () => {
         accessKeyId: "key-id",
         secretAccessKey: "secret-key",
       };
-      for (const upload of otaSourceMapUploads(dist)) {
-        await uploadSourceMap(credentials, upload);
-      }
-      expect(requests).toEqual(
-        ["android", "ios"].map((platform) => ({
+      await uploadSourceMap(credentials, upload);
+      expect(requests).toEqual([
+        {
           method: "PUT",
-          url: `/maps/${platform}/ota/update-${platform}.map`,
+          url: "/maps/android/build/build-1.map",
           auth: expect.stringMatching(/^AWS4-HMAC-SHA256 Credential=key-id\/\d{8}\/auto\/s3\//),
-          body: JSON.stringify({ version: 3, sources: [`${platform}.ts`], mappings: "" }),
-        })),
-      );
+          body: JSON.stringify({ version: 3, sources: ["android.ts"], mappings: "" }),
+        },
+      ]);
     } finally {
       server.close();
     }

@@ -15,10 +15,16 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => useIsFocusedMock(),
 }));
 vi.mock("./AndroidScreenHeader.android", () => ({
-  AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,
+  AndroidScreenHeader: (props: { readonly title: string; readonly leading?: ReactNode }) => (
+    <>
+      {props.leading}
+      <h1>{props.title}</h1>
+    </>
+  ),
 }));
+const useHasWorkspaceAppBarMock = vi.fn(() => false);
 vi.mock("./WorkspaceAppBar.android", () => ({
-  useHasWorkspaceAppBar: () => false,
+  useHasWorkspaceAppBar: () => useHasWorkspaceAppBarMock(),
   WorkspaceAppBar: () => null,
 }));
 vi.mock("./AndroidAnchoredMenu.android", () => ({
@@ -50,16 +56,18 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-it("renders a sheet bar without search outside a navigation container", () => {
+it("renders a sheet header inside a workspace without a navigation container", () => {
+  useHasWorkspaceAppBarMock.mockReturnValueOnce(true);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   roots.push(root);
 
-  act(() => root.render(<AppBar sheet title="Arrange threads" />));
+  act(() => root.render(<AppBar sheet title="Arrange threads" leading={<button>Close</button>} />));
 
-  expect(container.textContent).toBe("Arrange threads");
+  expect(container.querySelector("h1")?.textContent).toBe("Arrange threads");
+  expect(container.querySelector("button")?.textContent).toBe("Close");
 });
 
 it("does not mount the hidden screen header while inline search is active", () => {

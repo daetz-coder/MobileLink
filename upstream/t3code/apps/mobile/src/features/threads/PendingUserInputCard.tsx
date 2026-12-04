@@ -7,7 +7,6 @@ import {
   textDirection,
   type TextDirection,
 } from "@t3tools/shared/textDirection";
-import { useNavigation } from "@react-navigation/native";
 import { Plural, T, useGT, Var } from "gt-react-native";
 import { useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
@@ -82,7 +81,6 @@ function QuestionText(props: {
 }) {
   const styles = useMarkdownPreviewStyles();
   const markdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
-  const navigation = useNavigation();
   const openPullRequest = useOpenPullRequest();
   const openLink = (href: string) => {
     const link = resolveMarkdownLinkPresentation(href);

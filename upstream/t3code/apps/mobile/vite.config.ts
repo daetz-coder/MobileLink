@@ -4,14 +4,12 @@ import { defineConfig, normalizePath } from "vite-plus";
 import "vite-plus/test/config";
 
 const reactTests = [
+  "src/features/threads/ProjectThreadSection.test.tsx",
   "src/features/threads/LinkedThreadSheet.test.tsx",
-  "src/features/threads/useSubmitAfterNativeImages.test.tsx",
   "src/features/threads/new-task-flow-provider.test.tsx",
   "src/features/threads/NewTaskRouteScreen.test.tsx",
   "src/features/layout/workspace/workspace-tabs-state.test.ts",
   "src/state/use-thread-pr.demand.test.tsx",
-  "src/features/threads/git/GitBranchesSheet.occupancy.test.tsx",
-  "src/features/threads/git/GitBranchesSheet.pagination.test.tsx",
   "src/features/files/source-file-document.test.ts",
   "src/lib/useMediaVideoPlayback.test.tsx",
   "src/lib/filePreview.test.ts",
@@ -37,7 +35,6 @@ const reactTests = [
   "src/features/layout/useCollapsedSplitColumn.test.tsx",
   "src/native/useRetryingImageSource.test.tsx",
   "src/state/queries.debounce.test.tsx",
-  "src/state/use-selected-thread-git-state.test.tsx",
   "src/state/use-vcs-action-state.test.tsx",
   "src/features/threads/use-thread-list-now.test.tsx",
   "src/features/threads/use-composer-command-menu.select.test.tsx",
@@ -49,7 +46,6 @@ const reactTests = [
   "src/features/layout/workspace/useSearchScrollRestoration.test.tsx",
   "src/features/connection/useRetryEnvironment.test.tsx",
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
-  "src/features/connection/LinkedEnvironmentsSection.test.tsx",
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/features/voice-input/useVoiceInputController.test.tsx",

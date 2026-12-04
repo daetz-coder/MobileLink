@@ -87,7 +87,7 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<BadgeStatus, StatusLabel>> = {
   },
 };
 
-export function threadStatusBadge(status: ThreadListV2Status, thread: EnvironmentThreadShell) {
+export function threadStatusBadge(status: ThreadListV2Status, thread: EnvironmentThreadShell, unread: boolean) {
   let kind: BadgeStatus = status;
   if (status === "ready") {
     switch (thread.runtime?.status) {
@@ -103,6 +103,10 @@ export function threadStatusBadge(status: ThreadListV2Status, thread: Environmen
         kind = "failed";
         break;
     }
+  }
+  if (!unread && (kind === "completed" || kind === "stopped" ||
+      ((kind === "failed" || kind === "limited") && thread.latestRun?.status === "failed"))) {
+    return undefined;
   }
   return STATUS_LABEL_BY_STATUS[kind];
 }

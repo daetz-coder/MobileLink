@@ -12,8 +12,15 @@ test('Harness shares the project and renders real prompts without runtime contex
   }
   const bridge = harnessConversations({
     list: async () => [
-      { sessionId: 'session-1', cwd, updatedAt: time, projections: { values: { title: 'Harness chat' } } },
-      { sessionId: 'child', cwd, updatedAt: time, origin: 'subagent' },
+      { sessionId: 'session-1', cwd, updatedAt: time, projections: { values: {
+        title: 'Harness chat', subagentCatalog: [
+          { id: 'child', name: 'Reviewer', createdAt: time + 12 },
+          { id: 'active-child', name: 'Tester', createdAt: time + 13 },
+        ],
+      } } },
+      { sessionId: 'child', cwd, updatedAt: time + 14, origin: 'subagent', parentSessionId: 'session-1',
+        projections: { values: { mobilePushLifecycle: { lastTurnEnd: { reason: 'completed' } } } } },
+      { sessionId: 'active-child', cwd, updatedAt: time + 14, origin: 'subagent', parentSessionId: 'session-1', running: true },
     ],
     create: () => assert.fail('replaying a known session must not create another'),
     events: async request => {
@@ -38,6 +45,7 @@ test('Harness shares the project and renders real prompts without runtime contex
   const shell = await bridge.merge({ threads: [codex], projects: [{ id: codex.projectId }] })
   assert.deepEqual(shell.threads.map(t => t.providerInstanceId), ['codex', 'dsh'])
   assert.equal(shell.threads[1].projectId, codex.projectId)
+  assert.equal(shell.threads[1].activeSubagentCount, 1)
   assert.equal(shell.projects.length, 1)
   assert.equal(await bridge.create(cwd, '1'), 'dsh:session-1')
   await assert.rejects(() => bridge.create('/elsewhere', '1'), /different project/)
@@ -47,6 +55,9 @@ test('Harness shares the project and renders real prompts without runtime contex
   ])
   assert.equal(snapshot.projection.messages[0].id, 'prompt-id')
   assert.equal(snapshot.projection.runs[0].providerInstanceId, 'dsh')
+  assert.deepEqual(snapshot.projection.subagents.map(({ title, status }) => [title, status]), [
+    ['Reviewer', 'completed'], ['Tester', 'running'],
+  ])
   assert.equal(snapshot.historyCursor, '15:11')
   assert.equal((await bridge.detail('dsh:session-1', { cursor: snapshot.historyCursor })).historyCursor, null)
 })
@@ -178,4 +189,26 @@ test('Harness tools retain one command card and expose structured file changes',
   ])
   assert.equal(projection.turnItems[0].output, 'okay')
   assert.equal(projection.turnItems[1].diffStr, '+new')
+})
+
+test('a paired Harness stays visible across an offline start and later outage', async () => {
+  const { harnessConversations } = await import('./harness-conversations.mjs')
+  let online = false
+  const bridge = harnessConversations({ modelCatalog: async () => {
+    if (!online) throw Error('offline')
+    return { default: { provider: 'test', model: 'demo' }, groups: [
+      { id: 'test', name: 'Test', models: [{ id: 'demo', name: 'Demo' }] },
+    ] }
+  } })
+  const offline = await bridge.providerInfo()
+  assert.equal(offline.instanceId, 'dsh')
+  assert.equal(offline.status, 'error')
+  online = true
+  const ready = await bridge.providerInfo(true)
+  assert.equal(ready.status, 'ready')
+  assert.equal(ready.models.length, 1)
+  online = false
+  const stale = await bridge.providerInfo(true)
+  assert.equal(stale.status, 'error')
+  assert.deepEqual(stale.models, ready.models)
 })

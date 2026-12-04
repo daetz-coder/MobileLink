@@ -10,11 +10,21 @@ import {
   markdownForNativeParsing,
   markdownWithInlineFileLinks,
   markdownWithTableBreaks,
+  mobileMarkdownBlocks,
   markdownWithTextDirection,
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -30,6 +40,8 @@ import { MermaidCodeBlock } from "./MermaidCodeBlock";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { AppText } from "../components/ui/AppText";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Menu } from "../components/ui/Menu";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
@@ -233,6 +245,114 @@ function codeBlockElement(
 }
 
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+  const blocks = useMemo(() => mobileMarkdownBlocks(props.markdown), [props.markdown]);
+  if (!blocks) return <EnrichedMarkdownBody {...props} />;
+  return (
+    <View
+      style={{
+        minWidth: 0,
+        flexShrink: 1,
+        marginTop: props.marginTop,
+        marginBottom: props.marginBottom,
+      }}
+    >
+      {blocks.map((block, index) => {
+        const content = {
+          ...props,
+          markdown: block.markdown,
+          marginTop: undefined,
+          marginBottom: undefined,
+        };
+        return block.rows ? (
+          <MobileMarkdownTable key={index} content={content} rows={block.rows} />
+        ) : (
+          <EnrichedMarkdownBody key={index} {...content} />
+        );
+      })}
+    </View>
+  );
+}
+
+function MobileMarkdownTable({
+  content,
+  rows,
+}: {
+  readonly content: SelectableMarkdownTextProps;
+  readonly rows: string[][];
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const [expanded, setExpanded] = useState(false);
+  const wide = Math.max(...rows.map((row) => row.length)) > 2;
+  return (
+    <View className="my-2 min-w-0">
+      <View className="mb-1 flex-row flex-wrap items-center justify-between gap-x-3">
+        <AppText textRole="footnote" className="text-foreground-muted">
+          {wide ? gt("Swipe to see more") : gt("Table")}
+        </AppText>
+        <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setExpanded(true)}>
+          <AppText textRole="footnote" className="py-1 text-primary-text">
+            {gt("View full table")}
+          </AppText>
+        </Pressable>
+      </View>
+      {wide ? (
+        <EnrichedMarkdownBody {...content} />
+      ) : (
+        <View className="overflow-hidden rounded-xl border border-border-subtle">
+          {rows.map((row, index) => (
+            <View
+              key={index}
+              className={
+                index === 0 ? "flex-row bg-grouped-card" : "flex-row border-t border-border-subtle"
+              }
+            >
+              {rows[0]?.map((_, column) => (
+                <View
+                  key={column}
+                  className={
+                    column === 0
+                      ? "min-w-0 flex-1 px-2 py-2"
+                      : "min-w-0 flex-[2] border-l border-border-subtle px-2 py-2"
+                  }
+                >
+                  <EnrichedMarkdownBody {...content} markdown={row[column] ?? ""} />
+                </View>
+              ))}
+            </View>
+          ))}
+        </View>
+      )}
+      {expanded && (
+        <Modal
+          animationType="slide"
+          presentationStyle="fullScreen"
+          onRequestClose={() => setExpanded(false)}
+        >
+          <View
+            className="flex-1 bg-screen"
+            style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
+          >
+            <View className="flex-row items-center justify-between px-4 py-3">
+              <AppText textRole="headline">{gt("Table")}</AppText>
+              <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setExpanded(false)}>
+                <AppText className="text-primary-text">{gt("Done")}</AppText>
+              </Pressable>
+            </View>
+            <ScrollView nestedScrollEnabled contentContainerClassName="px-4 pb-6">
+              <AppText textRole="footnote" className="pb-2 text-foreground-muted">
+                {gt("Swipe to see more")}
+              </AppText>
+              <EnrichedMarkdownBody {...content} />
+            </ScrollView>
+          </View>
+        </Modal>
+      )}
+    </View>
+  );
+}
+
+function EnrichedMarkdownBody(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();

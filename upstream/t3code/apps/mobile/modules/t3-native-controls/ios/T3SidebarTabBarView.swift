@@ -2,7 +2,7 @@ import ExpoModulesCore
 import UIKit
 
 private final class WorkspaceTabBar: UITabBar {
-  var onContentLayout: ((CGRect) -> Void)?
+  var onContentLayout: ((CGRect, [CGRect]) -> Void)?
 
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -17,7 +17,7 @@ private final class WorkspaceTabBar: UITabBar {
       return abs(size.width - $0.bounds.width) < 1 && abs(size.height - $0.bounds.height) < 1
     }
     let row = buttons.reduce(CGRect.null) { $0.union(convert($1.bounds, from: $1)) }
-    if !row.isNull { onContentLayout?(row) }
+    if !row.isNull { onContentLayout?(row, buttons.map { convert($0.bounds, from: $0) }.sorted { $0.midX < $1.midX }) }
   }
 
   override func safeAreaInsetsDidChange() {
@@ -36,6 +36,20 @@ private final class WorkspaceTabBar: UITabBar {
 final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   let onSelectionChange = EventDispatcher()
   let onCompose = EventDispatcher()
+  let onMarkAllRead = EventDispatcher()
+  let badge = UIButton(type: .custom)
+  private let tether = CAShapeLayer()
+  private var badgeOrigin: CGPoint = .zero
+  private var detached = false
+  var unreadChats = 0 {
+    didSet {
+      badge.isHidden = unreadChats <= 0 || !tabs.contains("threads")
+      badge.setTitle(unreadChats > 99 ? "99+" : String(unreadChats), for: .normal)
+      badge.accessibilityValue = String(unreadChats)
+      if badge.isHidden { resetBadge() }
+      tabBar.setNeedsLayout()
+    }
+  }
   private let tabBar = WorkspaceTabBar()
   private let composeButton = UIButton(type: .system)
   private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
@@ -83,11 +97,25 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     ])
     // UIKit's floating row changes with window geometry. Follow its laid-out items
     // instead of estimating their position from a second set of safe-area updates.
-    tabBar.onContentLayout = { [weak self] frame in self?.layoutCompose(alongside: frame) }
+    tabBar.onContentLayout = { [weak self] frame, buttons in
+      self?.layoutCompose(alongside: frame)
+      self?.layoutBadge(in: buttons, row: frame)
+    }
     composeButton.accessibilityLabel = "New chat"
     composeButton.addAction(UIAction { [weak self] _ in self?.onCompose() }, for: .touchUpInside)
     composeButton.isHidden = true
     addSubview(composeButton)
+    badge.isHidden = true
+    badge.accessibilityIdentifier = "chats-unread-badge"
+    badge.backgroundColor = UIColor(red: 0.80, green: 0.21, blue: 0.29, alpha: 1)
+    badge.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+    badge.layer.cornerRadius = 8
+    badge.addAction(UIAction { [weak self] _ in self?.onMarkAllRead() }, for: .touchUpInside)
+    badge.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragBadge(_:))))
+    tether.strokeColor = badge.backgroundColor?.cgColor
+    tether.lineCap = .round
+    layer.addSublayer(tether)
+    addSubview(badge)
     configureCompose()
     prepareItems()
     updateItems()
@@ -137,6 +165,55 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     updateSelection()
   }
 
+  private func layoutBadge(in buttons: [CGRect], row: CGRect) {
+    guard let index = tabs.firstIndex(of: "threads") else {
+      badge.isHidden = true
+      return
+    }
+    let rtl = tabBar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+    let slot = rtl ? tabs.count - 1 - index : index
+    let width = row.width / CGFloat(tabs.count)
+    let slotFrame = CGRect(x: row.minX + CGFloat(slot) * width, y: row.minY, width: width, height: row.height)
+    let frame = convert(buttons.count == tabs.count ? buttons[slot] : slotFrame, from: tabBar)
+    badgeOrigin = CGPoint(x: frame.midX + 12, y: frame.midY - 12)
+    badge.bounds.size = CGSize(width: max(16, badge.intrinsicContentSize.width + 6), height: 16)
+    badge.center = badgeOrigin
+    badge.isHidden = unreadChats == 0
+  }
+
+  private func resetBadge() {
+    tether.path = nil
+    detached = false
+    badge.transform = .identity
+  }
+
+  @objc private func dragBadge(_ pan: UIPanGestureRecognizer) {
+    let delta = pan.translation(in: self)
+    let distance = hypot(delta.x, delta.y)
+    switch pan.state {
+    case .began, .changed:
+      badge.transform = CGAffineTransform(translationX: delta.x, y: delta.y)
+      if distance >= 56 && !detached { UISelectionFeedbackGenerator().selectionChanged() }
+      detached = distance >= 56
+      let path = UIBezierPath()
+      path.move(to: badgeOrigin)
+      path.addLine(to: CGPoint(x: badgeOrigin.x + delta.x, y: badgeOrigin.y + delta.y))
+      tether.lineWidth = max(2, 8 - distance / 9)
+      tether.path = detached ? nil : path.cgPath
+    case .ended where distance >= 56:
+      resetBadge()
+      if unreadChats > 0 { onMarkAllRead() }
+    case .cancelled, .ended, .failed:
+      tether.path = nil
+      detached = false
+      UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.22,
+                     delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0) {
+        self.badge.transform = .identity
+      }
+    default: break
+    }
+  }
+
   private func layoutCompose(alongside frame: CGRect) {
     guard showsCompose, frame.height > 0 else { return }
     let row = convert(frame, from: tabBar)
@@ -145,6 +222,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   }
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    if !badge.isHidden && badge.frame.insetBy(dx: -4, dy: -4).contains(point) { return badge }
     if showsCompose, let target = composeButton.hitTest(convert(point, to: composeButton), with: event) {
       return target
     }

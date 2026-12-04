@@ -1,4 +1,5 @@
-import { useProjectThreadSections, ProjectThreadSection } from "../threads/ProjectThreadSection";
+import { ProjectChatArrangement } from "../threads/ProjectChatArrangement";
+import { useProjectChatOrder, useProjectThreadSections, ProjectThreadSection } from "../threads/ProjectThreadSection";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -6,7 +7,6 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -98,9 +98,9 @@ import {
 } from "./homeThreadList";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
-import { useFabScroll } from "./FabScrollContext";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
+import { MarkAllChatsRead } from "./MarkAllChatsRead";
 import { HostPressureBanner } from "./HostPressureBanner";
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
@@ -126,7 +126,7 @@ interface HomeScreenProps {
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
-  readonly onStartNewTask: () => void;
+  readonly onCloseArrangement?: (() => void) | undefined;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
@@ -217,7 +217,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const emptyTopInset = useWorkspaceListEmptyTopInset();
-  const { fabClearance } = useAndroidControlSizing();
   const screenMetrics = useNativeLayoutMetrics();
   const contentSideInsets = usesNativeWorkspaceColumns
     ? (columnMetrics ?? screenMetrics)?.safeArea
@@ -265,7 +264,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleScrollBeginDrag = () => {
     openSwipeableRef.current?.close();
   };
-  const onFabScroll = useFabScroll();
   const listRef = useRef<LegendListRef>(null);
   const searchMode = workspace?.state.tabs.threads.searchMode;
   const restoredOffset = workspace?.state.tabs.threads.scrollOffset;
@@ -289,7 +287,6 @@ export function HomeScreen(props: HomeScreenProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    onFabScroll?.(event);
     if (workspace)
       workspace.recordScrollOffset(
         "threads",
@@ -405,6 +402,8 @@ export function HomeScreen(props: HomeScreenProps) {
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const { order, recentThreadKeys, reorder, setSort, folderSort, loaded: chatOrderLoaded } =
+    useProjectChatOrder(props.threads, props.visible, now);
   const {
     layout: threadListV2Layout,
     items: flatItems,
@@ -423,6 +422,7 @@ export function HomeScreen(props: HomeScreenProps) {
     activeReorderEnvironmentIds,
     queuedThreadKeys,
     settledLimit: settledVisibleCount,
+    recentThreadKeys,
     now,
     pendingOrder,
     shelfPreferencesLoaded,
@@ -432,11 +432,13 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded: true,
     selectedThreadKey,
   });
-  const { items: threadListV2Items, toggle } = useProjectThreadSections(
+  const { items: threadListV2Items, toggle, groups } = useProjectThreadSections(
     flatItems,
     props.projects,
     Boolean(props.searchQuery.trim()),
+    order,
   );
+  const canArrange = chatOrderLoaded && !props.searchQuery.trim() && groups.length > 0;
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
@@ -584,7 +586,8 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
         pinningSupported={
               pinningEnvironmentIds.has(thread.environmentId) ||
-              (thread.modelSelection.instanceId === "dsh" && thread.id.startsWith("dsh:"))
+              (thread.modelSelection.instanceId === "dsh" && thread.id.startsWith("dsh:")) ||
+              (thread.modelSelection.instanceId === "claudeAgent" && thread.id.startsWith("claude:"))
             }
         autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
         reorderSupported={
@@ -695,9 +698,13 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {Platform.OS !== "ios" && Platform.OS !== "android" && !hasSearchQuery && props.selectedEnvironmentId === null && props.selectedProjectKey === null ? (
+        <MarkAllChatsRead threads={props.threads} />
+      ) : null}
       <HostPressureBanner />
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
+          threads={props.threads}
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
           projects={pickableProjectGroups(
@@ -765,7 +772,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
+  if (Platform.OS === "android" && threadListV2Items.length === 0 && !props.onCloseArrangement) {
     return (
       <ScreenContent surface="screen">
         <View
@@ -783,6 +790,15 @@ export function HomeScreen(props: HomeScreenProps) {
 
   return (
     <View className={containerClassName}>
+      {props.onCloseArrangement && props.visible ? (
+        <ProjectChatArrangement
+          groups={canArrange ? groups : []}
+          folderSort={folderSort}
+          onReorder={reorder}
+          onSort={setSort}
+          onClose={props.onCloseArrangement}
+        />
+      ) : null}
       <ScreenContent surface="screen">
         <View className={cn("flex-1", Platform.OS !== "android" && contentBackground)}>
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
@@ -847,9 +863,7 @@ export function HomeScreen(props: HomeScreenProps) {
                   paddingBottom:
                     Platform.OS === "ios"
                       ? iosBottomClearance
-                      : (workspace?.bottomClearance ??
-                        Math.max(insets.bottom, 16) +
-                          (Platform.OS === "android" ? fabClearance : 88)),
+                      : (workspace?.bottomClearance ?? Math.max(insets.bottom, 16)),
                 }}
               />
             </GestureDetector>

@@ -6,6 +6,7 @@ import { BackHandler, Keyboard } from "react-native";
 import { AppBar } from "../../../components/ui/AppBar";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
+import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import {
@@ -22,6 +23,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const listFocused =
     homeFocused && (workspace === null || workspace.state.selectedTab === "threads");
   const connectionState = useWorkspaceConnectionState();
+  const { startNewTask } = useAdaptiveWorkspaceLayout();
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
   const [searchOpen, setSearchOpen] = useState(false);
@@ -61,6 +63,11 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   return (
     <AppBar
       title="MobileLink"
+      actions={
+        connectionState.hasConnections && !searching
+          ? [{ icon: "plus", accessibilityLabel: gt("New chat"), onPress: startNewTask }]
+          : undefined
+      }
       titleContent={
         <WorkspaceBrandTitle
           accessibilityLabel={props.accessibilityLabel}
@@ -82,7 +89,15 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
               {
                 title: gt("Filter threads"),
                 icon: workspaceListFilterIcon(props.filter.customized),
-                items: props.filter.items,
+                items: [
+                    ...props.filter.items,
+                    {
+                      id: "archived-threads",
+                      title: gt("Archived threads"),
+                      icon: "archivebox",
+                      onPress: () => navigation.navigate("ArchivedThreads"),
+                    },
+                  ],
               },
             ]
           : undefined

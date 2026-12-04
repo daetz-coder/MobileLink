@@ -96,6 +96,8 @@ export class EnvironmentCacheStore extends Context.Service<
       snapshot: OrchestrationV2ShellSnapshot,
       origin?: ShellCacheOrigin,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /** Checkpoint bounded streaming windows for threads receiving background updates. */
+    readonly persistActiveThread?: (environmentId: EnvironmentId, threadId: ThreadId) => boolean;
     readonly loadThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,

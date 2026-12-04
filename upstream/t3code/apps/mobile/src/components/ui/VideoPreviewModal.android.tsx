@@ -114,7 +114,7 @@ function OpenVideoPreviewModal(props: {
   const gt = useGT();
   const { playback } = props;
   const insets = useSafeAreaInsets();
-  const mediaActions = useMediaActions(playback.actionsSource, props.onRequestClose);
+  const mediaActions = useMediaActions(playback.actionsSource);
 
   return (
     <Modal

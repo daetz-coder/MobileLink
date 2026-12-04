@@ -1,6 +1,7 @@
 import {
   AssetWorkspaceAssetNotFoundError,
   AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
   ThreadId,
@@ -11,7 +12,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
-  session: null as Pick<AuthSessionState, "authenticated" | "scopes"> | null,
+  session: null as Pick<AuthSessionState, "authenticated" | "scopes" | "permissions"> | null,
   phase: "connected" as "connected" | "offline",
   assetAtom: {},
   mint: vi.fn(),
@@ -93,6 +94,23 @@ it.each(["workspace-file", "media-file"] as const)(
     });
   },
 );
+
+it("requests signed thread media on the Mac bridge without granting general file access", () => {
+  const bridgeId = EnvironmentId.make("mobilecodex-test");
+  state.session = { authenticated: true, permissions: [AuthOrchestrationReadScope] };
+  const media = { ...resource, _tag: "media-file" } as const;
+  expect(useAssetUrlState(bridgeId, media)._tag).toBe("Success");
+  expect(useAssetUrlState(environmentId, media)).toEqual({
+    _tag: "Failure",
+    reason: "missing-file-access",
+  });
+  expect(useAssetUrlState(bridgeId, { ...resource, _tag: "workspace-file" })).toEqual({
+    _tag: "Failure",
+    reason: "missing-file-access",
+  });
+  state.session = { authenticated: false, permissions: [AuthOrchestrationReadScope] };
+  expect(useAssetUrlState(bridgeId, media)._tag).toBe("Failure");
+});
 
 it("hides host assets with a denied grant while preserving attachments", () => {
   state.session = { authenticated: true, scopes: [] };

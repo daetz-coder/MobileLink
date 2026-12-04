@@ -1,6 +1,5 @@
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -23,7 +22,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, Pressable, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -37,11 +36,11 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  appendComposerDraftAttachments,
   getComposerDraftSnapshot,
   setComposerDraftText,
   composerContextImportsAtom,
   useComposerDraft,
-  useComposerDraftResetGeneration,
 } from "../../state/use-composer-drafts";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
@@ -73,8 +72,10 @@ import {
 } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import {
   composerStripAttachments,
+  pickComposerFiles,
   type DraftComposerFileAttachment,
 } from "../../lib/composerImages";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
@@ -95,7 +96,6 @@ import {
   resolveComposerSendPresentation,
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
-import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
@@ -167,10 +167,6 @@ export interface ThreadComposerProps {
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: () => Promise<void>;
-  readonly onPickDraftFiles: () => Promise<void>;
-  readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
-  readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
@@ -260,10 +256,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
-  const pendingPastedTextAttachmentCountRef = useRef(0);
-  const pendingNativeImagePasteCountRef = useRef(0);
-  const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
-  const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
@@ -285,12 +277,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
   const wasExpandedBeforePreviewRef = useRef(false);
   const inFlightThreadIdsRef = useRef(new Set<string>());
+  const pickingFiles = useRef(false);
 
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
-  const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
   const {
     text: draftMessage,
     attachments: draftAttachments,
@@ -332,6 +324,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   const currentModelSelection = props.selectedThread.modelSelection;
   const isHarness = currentModelSelection.instanceId === "dsh";
+  const isClaudeBridge = props.selectedThread.id.startsWith("claude:");
+  const bridgeCapabilities = props.serverConfig?.environment.capabilities;
+  const canPickFiles = props.environmentId.startsWith("mobilecodex-") &&
+    bridgeCapabilities?.attachmentUploads === true && props.canOperateThread;
   const modelUnavailable =
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
@@ -471,8 +467,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isToolbarVisible = isVoiceInputPresented;
   const hasEditingAttachments =
     (queuedEdit !== null && queuedEdit.existingAttachments.length > 0) ||
-    stripAttachments.length > 0 ||
-    pendingNativeImageCount > 0;
+    stripAttachments.length > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
     {
       environmentId: props.environmentId,
@@ -487,7 +482,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt("Saving…") : null) ??
     props.sendBlockedReason ??
-    (pendingPastedTextAttachmentCount > 0 ? gt("Attaching pasted text") : null) ??
     attachmentBlockReason;
   const canSend =
     (props.canOperateThread || props.connectionState !== "connected") &&
@@ -543,9 +537,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
-    // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
-    if (nativeImageSubmit.deferSend(followUp)) return;
-    if (pendingPastedTextAttachmentCountRef.current > 0) return;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return;
@@ -558,8 +549,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
-        pendingPastedTextAttachmentCountRef.current === 0 &&
-        pendingNativeImagePasteCountRef.current === 0 &&
         draft.text === draftAtSend.text &&
         draft.attachments.length === draftAtSend.attachments.length &&
         draft.attachments.every(
@@ -585,14 +574,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       });
     }
   };
-
-  const nativeImageSubmit = useSubmitAfterNativeImages({
-    draftKey: composerDraftKey,
-    readResetGeneration,
-    blocked: isSubmissionLocked || sendBlockedReason !== null,
-    onPasteImages: isHarness ? async () => false : props.onNativePasteImages,
-    onSubmit: (followUp) => void handleSend(followUp),
-  });
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
@@ -650,7 +631,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         </Animated.View>
       ) : null}
-      {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
+      {stripAttachments.length > 0 ? (
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
@@ -659,7 +640,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           <ComposerAttachmentStrip
             environmentId={props.environmentId}
             attachments={stripAttachments}
-            pendingImageCount={pendingNativeImageCount}
             onRemove={isSubmissionLocked ? () => undefined : props.onRemoveDraftImage}
             onPressPreview={isSubmissionLocked ? undefined : onPressPreview}
             onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
@@ -680,10 +660,37 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
-  const modelControl = isHarness && !selectedProviderStatus?.models.length ? (
-    <Text className="px-2 text-xs text-foreground-muted">DSH</Text>
+  async function addFiles() {
+    if (!canPickFiles || isSubmissionLocked || pickingFiles.current) return;
+    pickingFiles.current = true;
+    await pickComposerFiles({
+      existingCount: getComposerDraftSnapshot(composerDraftKey).attachments.length,
+      maxBytes: bridgeCapabilities?.fileAttachments?.maxUploadBytes,
+    }).then((result) => {
+      appendComposerDraftAttachments(composerDraftKey, result.files);
+      if (result.error) Dialog.alert(gt("Could not add some files"), result.error);
+    }).catch(() => {
+      Dialog.alert(gt("Could not add some files"), gt("Try again."));
+    }).finally(() => {
+      pickingFiles.current = false;
+    });
+  }
+
+  const modelControl = isClaudeBridge && bridgeCapabilities?.mobileCodexWorkspace !== true ? (
+    <View accessible accessibilityLabel="Claude Code" className="min-w-0 flex-row items-center gap-1.5 px-2">
+      <ProviderIcon provider="claudeAgent" size={18} />
+      <Text numberOfLines={1} className="shrink text-xs text-foreground-muted">
+        {currentModelOption?.shortName ?? "Claude Code"}
+        {currentModelSelection.options?.find(({ id }) => id === "reasoningEffort")?.value
+          ? ` · ${currentModelSelection.options.find(({ id }) => id === "reasoningEffort")?.value}` : ""}
+      </Text>
+    </View>
+  ) : isHarness && !selectedProviderStatus?.models.length ? (
+    <View accessible accessibilityLabel="DSH" className="shrink-0 flex-row items-center gap-1.5 px-2">
+      <ProviderIcon provider="dsh" />
+      {compactEditor.isExpanded ? <Text className="text-xs text-foreground-muted">DSH</Text> : null}
+    </View>
   ) : (
-    // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
       <ComposerModelControl
         size={usesLargeControls ? "large" : "regular"}
@@ -785,7 +792,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             {selectedProviderStatus.compatibilityAdvisory.message}
           </Text>
         ) : null}
-        {modelUnavailable ? (
+        {modelUnavailable && !isClaudeBridge ? (
           <Button
             label={gt("Model unavailable. Open model settings.")}
             tone="text"
@@ -931,6 +938,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   compactEditor.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
                 }
               >
+                {canPickFiles ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt("Attach files")}
+                    disabled={isSubmissionLocked}
+                    onPress={() => void addFiles()}
+                    className="size-10 shrink-0 items-center justify-center active:opacity-60"
+                  >
+                    <SymbolView name="plus" size={21} tintColorClassName="accent-icon-muted" />
+                  </Pressable>
+                ) : null}
                 <Animated.View
                   key={compactEditor.isExpanded ? "expanded" : "compact"}
                   className="min-w-0 shrink flex-row items-center"

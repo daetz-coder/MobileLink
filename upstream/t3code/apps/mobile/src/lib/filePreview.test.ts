@@ -197,7 +197,6 @@ vi.mock("../state/presentation", () => ({
 }));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
 vi.mock("../state/use-atom-command", () => ({}));
-vi.mock("../state/v2-item-support", () => ({}));
 vi.mock("../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: {
     markdown: string;
@@ -333,6 +332,10 @@ vi.mock("../features/layout/AdaptiveWorkspaceLayout", () => ({
 }));
 vi.mock("../features/threads/thread-workflow-opening", () => ({ useWorkflowOpening: () => null }));
 vi.mock("../features/threads/useFileChipShare", () => ({ useFileChipShare: () => vi.fn() }));
+vi.mock("../features/files/ThreadFilePreviewModal", () => ({
+  ThreadFilePreviewModal: ({ target }: { target: { path: string } }) =>
+    createElement("div", { role: "dialog" }, target.path),
+}));
 vi.mock("../features/threads/ZoomableImagePressable", async () => {
   const { Pressable } = await import("react-native");
   return { ZoomableImagePressable: Pressable };
@@ -443,7 +446,8 @@ describe("ThreadInlineFilePreview playback", () => {
     "plays $role $origin $kind $playback without a workspace file lookup",
     async ({ role, origin, kind, playback }) => {
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      const environmentId = EnvironmentId.make("environment-1");
+      const pairedMac = origin === "markdown";
+      const environmentId = EnvironmentId.make(pairedMac ? "mobilecodex-test" : "environment-1");
       const threadId = ThreadId.make("thread-1");
       const messageId = MessageId.make("message-1");
       const timestamp = "2026-10-20T00:00:00.000Z";
@@ -520,6 +524,9 @@ describe("ThreadInlineFilePreview playback", () => {
         }
       }
       await act(async () => link.click());
+      const fileDialog = container.querySelector('[role="dialog"]');
+      if (pairedMac) expect(fileDialog?.textContent).toContain("target.ts");
+      else expect(fileDialog).toBeNull();
       expect(audio.query).not.toHaveBeenCalled();
       expect(audio.navigate).not.toHaveBeenCalled();
       await act(async () => {

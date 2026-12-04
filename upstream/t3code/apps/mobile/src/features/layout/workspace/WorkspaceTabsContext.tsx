@@ -1,19 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import { createContext, use, useState, type Dispatch, type ReactNode } from "react";
 
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
-import { useAtomCommand } from "../../../state/use-atom-command";
-import {
-  isSharedSlotTab,
-  sharedSlotAbsentee,
-  navigationCustomizationAvailable,
-  resolveHiddenNavigationTabs,
-  resolveSelectedNavigationTab,
-} from "./navigation-tab-order";
+import { NAVIGATION_TAB_ORDER, resolveSelectedNavigationTab } from "./navigation-tab-order";
 import {
   initialWorkspaceTabsState,
-  resolveWorkspaceTabOrder,
   workspaceTabsReducer,
   type WorkspaceSearchTab,
   type WorkspaceTab,
@@ -37,22 +28,9 @@ export function useWorkspaceTabs() {
   return use(WorkspaceTabsContext);
 }
 
-type MobilePreferencesResult = Atom.Type<typeof mobilePreferencesAtom>;
-
-/** Moves the selection off a tab the user has hidden or that no longer exists. */
-function resolveWorkspaceTabsSelection(
-  state: WorkspaceTabsState,
-  preferences: MobilePreferencesResult,
-): WorkspaceTabsState {
-  const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
-  const hidden = [
-    ...(navigationCustomizationAvailable()
-      ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
-      : []),
-    sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
-  ];
-  const selected = resolveSelectedNavigationTab(order, hidden, state.selectedTab);
+/** Retired selections return to the first visible tab. */
+function resolveWorkspaceTabsSelection(state: WorkspaceTabsState): WorkspaceTabsState {
+  const selected = resolveSelectedNavigationTab(NAVIGATION_TAB_ORDER, state.selectedTab);
   return selected && selected !== state.selectedTab
     ? workspaceTabsReducer(state, { type: "select", tab: selected })
     : state;
@@ -74,7 +52,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
   return {
     stored,
     resolved: Atom.make((get) =>
-      resolveWorkspaceTabsSelection(get(stored), get(mobilePreferencesAtom)),
+      resolveWorkspaceTabsSelection(get(stored)),
     ),
     getScrollOffset: (tab: WorkspaceSearchTab) => scrollOffsets[tab],
     recordScrollOffset: (tab: WorkspaceSearchTab, offset: number) => {
@@ -91,11 +69,8 @@ export function WorkspaceTabsProvider(props: {
   const registry = use(RegistryContext);
   const [model] = useState(() => createWorkspaceTabsModel(props.initialTab));
   const state = useAtomValue(model.resolved);
-  const savePreferences = useAtomCommand(saveMobilePreferences);
   const dispatch = (action: WorkspaceTabsAction) => {
     registry.set(model.stored, workspaceTabsReducer(registry.get(model.resolved), action));
-    if (action.type === "select" && isSharedSlotTab(action.tab))
-      void savePreferences({ sharedSlotTab: action.tab });
   };
   const context = {
     state,

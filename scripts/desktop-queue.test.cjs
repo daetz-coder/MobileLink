@@ -13,6 +13,69 @@ const {
   installDesktopQueueRoutes,
 } = require("./desktop-queue.cjs");
 const { Hono } = require("hono");
+const { test } = require("node:test");
+
+test("remove before steering, retain a stale item, and restore it after a rejected steer", async (t) => {
+  const calls = [];
+  let fault;
+  const item = {
+    id: randomUUID(), clientUserMessageId: randomUUID(),
+    input: [{ type: "text", text: "A queued message" }],
+  };
+  const root = await mkdtemp(join(tmpdir(), "mobilecodex-promote-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queue = createDesktopQueue({
+    statePath: join(root, "legacy.json"),
+    submissionsPath: join(root, "receipts"),
+    client: {
+      async request(method, params) {
+        if (method === "thread/queue/list") return { data: [item], nextCursor: null };
+        calls.push([method, params]);
+        if (method === "thread/turns/list") return { data: [{ id: "active-turn", status: "inProgress" }] };
+        if (method === "thread/queue/delete" && fault === "delete") throw Error("Connection lost");
+        if (method === "turn/steer" && fault === "reject") throw Object.assign(Error("Turn changed"), { rpcError: true });
+        if (method === "turn/steer" && fault === "reply") throw Error("Response lost");
+        return { deleted: true };
+      },
+    },
+  });
+  const threadId = randomUUID();
+  const [message] = await queue.list(threadId);
+  const { dispatch, queueRunId } = await import("./t3-desktop.mjs");
+  const queuedRunId = queueRunId(message);
+  const send = (targetRunId) => dispatch(null, queue, {
+    type: "queued-message.promote-to-steer", threadId, queuedRunId, targetRunId,
+  });
+  await assert.rejects(send("stale-turn"), /running turn has changed/);
+  assert.deepEqual(calls.splice(0).map(([method]) => method), ["thread/turns/list"]);
+  fault = "reject";
+  await assert.rejects(send("active-turn"), /Turn changed/);
+  assert.deepEqual(calls.splice(0).slice(1), [
+    ["thread/queue/delete", { threadId, queuedSubmissionId: item.id }],
+    ["turn/steer", { threadId, expectedTurnId: "active-turn", clientUserMessageId: item.clientUserMessageId, input: item.input }],
+    ["thread/queue/add", { threadId, clientUserMessageId: item.clientUserMessageId, input: item.input }],
+  ]);
+  fault = undefined;
+  await send("active-turn");
+  assert.deepEqual(calls.splice(0).slice(1), [
+    ["thread/queue/delete", { threadId, queuedSubmissionId: item.id }],
+    ["turn/steer", { threadId, expectedTurnId: "active-turn", clientUserMessageId: item.clientUserMessageId, input: item.input }],
+  ]);
+  await dispatch(null, queue, { type: "queued-run.start", threadId, runId: queuedRunId });
+  assert.deepEqual(calls.splice(0), [["thread/queue/start", { threadId, queuedSubmissionId: item.id }]]);
+
+  fault = "reply";
+  await assert.rejects(send("active-turn"), /Delivery could not be confirmed/);
+  assert.deepEqual(calls.splice(0).map(([method]) => method), ["thread/turns/list", "thread/queue/delete", "turn/steer"]);
+  await assert.rejects(send("active-turn"), /Delivery could not be confirmed/);
+  assert.deepEqual(calls.splice(0).map(([method]) => method), ["thread/turns/list"]);
+
+  fault = "delete";
+  const newThread = randomUUID();
+  await assert.rejects(queue.change(newThread, item.id, message.revision, undefined, { kind: "steer", targetRunId: "active-turn" }), /Delivery could not be confirmed/);
+  assert.deepEqual(calls.map(([method]) => method), ["thread/turns/list", "thread/queue/delete"]);
+});
+
 const binary =
   "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -271,12 +334,22 @@ async function waitFor(fn) {
     assert.equal(ambiguousAdds, 1);
     assert.equal((await queue.list(a)).length, 0);
     assert(!events.some((e) => e.method === "turn/completed"));
-    await queue.add(a, randomUUID(), [
-      { type: "text", text: "Queued third turn" },
-    ]);
+    const { dispatch } = await import("./t3-desktop.mjs");
+    await dispatch({ call: request }, queue, {
+      type: "message.dispatch",
+      threadId: a,
+      messageId: randomUUID(),
+      text: "Queued third turn",
+      dispatchMode: { type: "queue_after_active" },
+    });
     await queue.add(a, randomUUID(), [
       { type: "text", text: "Queued fourth turn" },
     ]);
+    assert.equal(modelRequests.length, 2);
+    assert.deepEqual(
+      (await queue.list(a)).map((item) => item.text),
+      ["Queued third turn", "Queued fourth turn"],
+    );
     held.forEach((x) => x.finish());
     await waitFor(
       () => events.filter((e) => e.method === "turn/completed").length === 4,

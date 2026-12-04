@@ -2,7 +2,6 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import type { MediaActionsSource } from "../lib/mediaActionsSource";
-import { useNavigation } from "@react-navigation/native";
 import { msg, useGT } from "gt-react-native";
 import { m } from "../i18n/messages";
 import {
@@ -45,10 +44,8 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 
 export function useMediaActions(
   source: MediaActionsSource | undefined,
-  onOpenFile?: () => void,
   options?: { readonly getSaveImageSignal: () => AbortSignal },
 ) {
-  const navigation = useNavigation();
   const gt = useGT();
   const hostEnvironmentId =
     source &&
@@ -154,7 +151,6 @@ export function useMediaActions(
 
   const reference = source?.reference;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
-  const threadId = source && "threadId" in source ? source.threadId : undefined;
   const actions: { id: MediaActionId; title: string; run: () => void; disabled?: boolean }[] =
     source
       ? [

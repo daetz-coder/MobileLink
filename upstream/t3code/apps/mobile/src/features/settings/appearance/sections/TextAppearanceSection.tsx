@@ -82,7 +82,7 @@ export function TextAppearanceSection() {
   } = useAppearancePreferences();
 
   return (
-    <SettingsSection title={gt("Text", { $context: "settings section for text size" })}>
+    <SettingsSection title={gt("Reading")}>
       <TextAppearancePreview fontSize={appearance.baseFontSize} />
       <AppearancePreviewSeparator />
       <FontSizeSliderRow

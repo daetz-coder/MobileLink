@@ -179,6 +179,7 @@ import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./mar
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
+import { ThreadFilePreviewModal, type ThreadFileTarget } from "../files/ThreadFilePreviewModal";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
@@ -324,6 +325,7 @@ import { useOpenThreadLink } from "./useOpenThreadLink";
 import {
   MarkdownImageAvailableWidthContext,
   ThreadMarkdownImage,
+  ThreadImageFailureGroup,
   ThreadMarkdownImageUnavailable,
   ThreadMarkdownImageView,
 } from "./ThreadMarkdownImage";
@@ -332,6 +334,7 @@ import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
@@ -373,6 +376,7 @@ export interface ThreadFeedProps {
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
+  readonly deliveryDeferred?: boolean;
   readonly onEditPendingMessage: ((message: QueuedThreadMessage) => void) | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -499,6 +503,7 @@ function MessageImage(props: {
 }) {
   const imageStyle = useResolveClassNames(props.className);
   const [loadedSize, setSize] = useState<{ width: number; height: number } | null>(null);
+  const [zoomedOnce, setZoomedOnce] = useState(false);
   // Until it loads, assume a handed-off image is a photo larger than the bubble's caps.
   const size =
     loadedSize ??
@@ -517,6 +522,7 @@ function MessageImage(props: {
       accessibilityRole="imagebutton"
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
+      onPinchStart={() => setZoomedOnce(true)}
       style={[
         imageStyle,
         { overflow: "hidden" },
@@ -532,6 +538,7 @@ function MessageImage(props: {
     >
       <ExpoImage
         source={props.source}
+        allowDownscaling={!zoomedOnce}
         cachePolicy="memory-disk"
         style={{ width: "100%", height: "100%" }}
         contentFit={contentFit}
@@ -1157,7 +1164,7 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
-  readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
+  readonly onLinkPress: (href: string) => void;
   readonly fileContextMenu: (href: string) => MarkdownFileContextMenu | undefined;
   readonly onFileContextMenuAction: (
     href: string,
@@ -1283,7 +1290,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
     ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
-    onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
     onFileContextMenuAction: (href, actionId) =>
       props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply),
     linkCustomization: (href) =>
@@ -1655,7 +1661,6 @@ function ThreadAutomationMessageRow(props: {
   readonly renderImage: MarkdownImageRenderer;
 }) {
   const gt = useGT();
-  const navigation = useNavigation();
   const tasks = useEnvironmentQuery(
     props.scheduledTaskId
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
@@ -1893,6 +1898,7 @@ function renderFeedEntry(
     | "onCiteAssistantText"
     | "skills"
     | "dispatchingMessageId"
+    | "deliveryDeferred"
     | "onEditPendingMessage"
     | "threadId"
     | "workspaceRoot"
@@ -2060,24 +2066,26 @@ function renderFeedEntry(
   if (entry.type === "viewed-images") {
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
     return (
-      <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
-        {entry.images.map(({ path, pending }) => (
-          <View key={path} style={{ width: thumbnailWidth }}>
-            {pending ? (
-              // The running Read may not have written the file yet, so hold its frame unrequested.
-              <ThreadMarkdownImageView
-                uri={null}
-                sourceKey={path}
-                unavailable={false}
-                alt={null}
-                onPressPreview={props.onPressPreview}
-              />
-            ) : (
-              props.renderViewedImage({ href: path, alt: null, title: null })
-            )}
-          </View>
-        ))}
-      </View>
+      <ThreadImageFailureGroup environmentId={props.environmentId}>
+        <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
+          {entry.images.map(({ path, pending }) => (
+            <View key={path} style={{ width: thumbnailWidth }}>
+              {pending ? (
+                // The running Read may not have written the file yet, so hold its frame unrequested.
+                <ThreadMarkdownImageView
+                  uri={null}
+                  sourceKey={path}
+                  unavailable={false}
+                  alt={null}
+                  onPressPreview={props.onPressPreview}
+                />
+              ) : (
+                props.renderViewedImage({ href: path, alt: null, title: null })
+              )}
+            </View>
+          ))}
+        </View>
+      </ThreadImageFailureGroup>
     );
   }
 
@@ -2540,11 +2548,11 @@ function renderFeedEntry(
                 </Text>
               ) : null}
               <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-                {entry.pendingMessage &&
-                !entry.acknowledged &&
-                entry.id !== props.pendingFoldMessageId
-                  ? m(msg("Pending", { $context: "message not yet sent" }))
-                  : timestampLabel}
+                {!entry.pendingMessage ? timestampLabel :
+                  entry.acknowledged ? m(msg("Received by Mac")) :
+                  props.deliveryDeferred ? m(msg("Waiting for connection")) :
+                  entry.pendingMessage.messageId === props.dispatchingMessageId ? m(msg("Sending…")) :
+                  m(msg("Waiting to send"))}
               </Text>
               {String(props.environmentId).startsWith("mobilecodex-") &&
               isUser &&
@@ -2650,6 +2658,11 @@ function renderFeedEntry(
         />
         {showAssistantMeta ? (
           <View className="mt-1 flex-row items-center gap-1">
+            {props.threadId.startsWith("claude:") ? (
+              <View accessible accessibilityLabel="Claude Code" className="mr-1">
+                <ProviderIcon provider="claudeAgent" size={14} />
+              </View>
+            ) : null}
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={renderedText}
@@ -2707,10 +2720,10 @@ type UserMessageContentProps = {
 };
 
 function UserMessageContent(props: UserMessageContentProps) {
+  const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
   const [selected, setSelected] = useState<{ contextId: string; label: string } | null>(null);
-  const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
   const { selectedThread } = useThreadSelection();
   const liveText = useLiveThreadLinkLabels(
@@ -3067,18 +3080,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const deviceType = useDeviceType();
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
   const openPullRequest = useOpenPullRequest();
-  const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
 
   // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, appearance } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerMaterialVisibleRef = useRef(false);
   const { width: windowWidth, fontScale } = useWindowDimensions();
-  const { appearance } = useAppearancePreferences();
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
     fontScale,
@@ -3133,13 +3144,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly scope: string;
     readonly file: FilePreviewSource | null;
     readonly video: VideoPreviewSource | null;
+    readonly textFile: ThreadFileTarget | null;
   } | null>(null);
   if (preview !== null && preview.scope !== markdownLinkScope) setPreview(null);
   const expandedFile = preview?.scope === markdownLinkScope ? preview.file : null;
   const expandedVideo = preview?.scope === markdownLinkScope ? preview.video : null;
+  const expandedTextFile = preview?.scope === markdownLinkScope ? preview.textFile : null;
   const openPreview = (
     scope: string,
-    media: { file: FilePreviewSource } | { video: VideoPreviewSource },
+    media: { file: FilePreviewSource } | { video: VideoPreviewSource } | { textFile: ThreadFileTarget },
   ) =>
     setPreview((current) => {
       const live = current?.scope === scope ? current : null;
@@ -3147,12 +3160,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         scope,
         file: "file" in media ? media.file : (live?.file ?? null),
         video: "video" in media ? media.video : (live?.video ?? null),
+        textFile: "textFile" in media ? media.textFile : (live?.textFile ?? null),
       };
     });
   const closeFilePreview = () =>
     setPreview((current) => (current === null ? null : { ...current, file: null }));
   const closeVideoPreview = () =>
     setPreview((current) => (current === null ? null : { ...current, video: null }));
+  const closeTextFilePreview = () =>
+    setPreview((current) => (current === null ? null : { ...current, textFile: null }));
   const fileShareSourceIdentifier = useId();
   const shareFileChip = useFileChipShare(
     props.environmentId,
@@ -3319,12 +3335,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const onMarkdownLinkPress = (
     href: string,
     imageEmbed = false,
-    reply?: MarkdownLinkReply,
     withGallery?: (source: FilePreviewSource) => FilePreviewSource,
   ) => {
     markdownLinkRequest.current?.abort();
-    const request = new AbortController();
-    markdownLinkRequest.current = request;
     if (parseThreadLinkHref(href)) {
       const target = resolveLinkedThread(href);
       if (target) openThreadLink(target);
@@ -3338,22 +3351,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
     if (media && media.kind !== "file") {
       void Haptics.selectionAsync();
-      const scope = markdownLinkScope;
-      const openMediaPreview = () => {
-        if (request.signal.aborted) return;
-        openPreview(
-          scope,
-          media.kind === "video"
-            ? { video: media.source }
-            : { file: withGallery ? withGallery(media.source) : media.source },
-        );
-      };
-      openMediaPreview();
+      openPreview(
+        markdownLinkScope,
+        media.kind === "video"
+          ? { video: media.source }
+          : { file: withGallery ? withGallery(media.source) : media.source },
+      );
       return;
     }
 
     const presentation = resolveMarkdownLinkPresentation(href);
-    if (presentation.kind === "file") return;
+    if (presentation.kind === "file") {
+      if (props.workspaceRoot && props.environmentId.startsWith("mobilecodex-")) {
+        openPreview(markdownLinkScope, {
+          textFile: {
+            path: resolveFileLinkPath(props.workspaceRoot, presentation.path) ?? presentation.path,
+            ...(presentation.line !== undefined ? { line: presentation.line } : {}),
+          },
+        });
+      }
+      return;
+    }
     if (presentation.href) {
       if (/^https?:\/\//i.test(presentation.href) && isPdfFile({ name: presentation.href })) {
         openPreview(markdownLinkScope, {
@@ -3380,9 +3398,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         },
         standalone,
       ),
-    onLinkPress: (href, reply) => onMarkdownLinkPress(href, false, reply),
+    onLinkPress: (href) => onMarkdownLinkPress(href),
     linkCustomization: enrichedThreadLinkCustomization,
-    onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
+    onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, withGallery),
     resolveImageSource,
     fileContextMenu: (href) => {
       const skill = enrichedSkillReference(href, props.skills);
@@ -3458,7 +3476,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           return;
         }
         case "open-file":
-          onMarkdownLinkPress(href, false, reply);
+          onMarkdownLinkPress(href);
           return;
         case "save":
           shareFileChip(target);
@@ -4084,6 +4102,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,
+            deliveryDeferred: props.deliveryDeferred,
             pendingFoldMessageId,
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,
@@ -4309,6 +4328,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           />
         ) : null}
         <FilePreviewModal source={expandedFile} onRequestClose={closeFilePreview} />
+        {expandedTextFile && props.workspaceRoot ? (
+          <ThreadFilePreviewModal
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            cwd={props.workspaceRoot}
+            target={expandedTextFile}
+            onClose={closeTextFilePreview}
+            onOpen={(textFile) => openPreview(markdownLinkScope, { textFile })}
+          />
+        ) : null}
       </View>
     </PresentationSource>
   );
@@ -4360,5 +4389,7 @@ function MessageImageGalleryScope(props: {
           ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
         ]
       : [];
-  return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
+  return <FilePreviewGallery value={images}>{images.length > 0
+    ? <ThreadImageFailureGroup environmentId={environmentId}>{props.children}</ThreadImageFailureGroup>
+    : props.children}</FilePreviewGallery>;
 }

@@ -1,4 +1,3 @@
-import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
@@ -875,7 +874,8 @@ export function useThreadComposerState(input: {
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
     const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
+      running: activeThreadBusy && (beforeDispatch === undefined || canSteerActiveTurn),
+      canSteer: canSteerActiveTurn,
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
     });
@@ -1031,12 +1031,6 @@ export function useThreadComposerState(input: {
     setComposerDraftText(threadKey, value);
   };
 
-  const { onPickDraftMedia, onPickDraftFiles, onNativePasteImages, onNativePasteText } =
-    useComposerAttachmentActions({
-      draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
-      serverConfig: selectedEnvironmentRuntime?.serverConfig,
-    });
-
   const onRemoveDraftImage = (imageId: string) => {
     if (!selectedThreadShell) {
       return;
@@ -1089,10 +1083,6 @@ export function useThreadComposerState(input: {
     activeThreadBusy,
     interruptibleRunId,
     onChangeDraftMessage,
-    onPickDraftMedia,
-    onPickDraftFiles,
-    onNativePasteImages,
-    onNativePasteText,
     onRemoveDraftImage,
     onSendMessage,
     onSendCommand,

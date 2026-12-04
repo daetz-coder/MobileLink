@@ -13,23 +13,8 @@ import {
   type WorkspaceConnectionStatusPresentation,
 } from "./workspace-connection-status";
 
-import { useAtomValue } from "@effect/atom-react";
 import { useWorkspaceEnvironments } from "../../state/workspace";
-import { environmentSession } from "../../state/session";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { mobileCodexRouteLabel } from "../connection/mobilecodex-routes";
-
-function ActiveRouteLabel({ environmentId }: { environmentId: EnvironmentId }) {
-  const messages = useMessages();
-  const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const label =
-    prepared._tag === "Some" ? mobileCodexRouteLabel(prepared.value.httpBaseUrl, messages) : null;
-  return label ? (
-    <Text numberOfLines={1} className="text-xs text-foreground-muted">
-      {label}
-    </Text>
-  ) : null;
-}
+import { ActiveRouteLabel } from "../connection/ActiveRouteLabel";
 
 const STATUS_SHOW_DELAY_MS = 800;
 const FADE_IN_MS = 250;

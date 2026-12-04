@@ -1,11 +1,9 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import appleAppSiteAssociation from "./test-fixtures/apple-app-site-association.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({ ...process.env }),
 }));
 
 afterEach(() => {
@@ -24,20 +22,29 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
   );
 });
 
+it("passes the release build number to Android", async () => {
+  vi.stubEnv("MOBILELINK_ANDROID_VERSION_CODE", "60500123");
+  expect((await loadConfig("production")).android?.versionCode).toBe(60500123);
+});
+
+it.each(["2", "3.5", "2100000001"])("rejects the invalid Android build number %j", async (value) => {
+  vi.stubEnv("MOBILELINK_ANDROID_VERSION_CODE", value);
+  await expect(loadConfig("production")).rejects.toThrow("MOBILELINK_ANDROID_VERSION_CODE");
+});
+
 it.each([
-  [undefined, "com.t3tools.t3code"],
-  ["development", "com.t3tools.t3code.dev"],
-  ["preview", "com.t3tools.t3code.preview"],
-  ["production", "com.t3tools.t3code"],
+  [undefined, "io.github.daetzcoder.mobilelink"],
+  ["development", "io.github.daetzcoder.mobilelink.dev"],
+  ["preview", "io.github.daetzcoder.mobilelink.preview"],
+  ["production", "io.github.daetzcoder.mobilelink"],
 ])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
-  expect(config.android?.package).toBe(identifier.replace("com.t3tools.t3code", "io.github.daetzcoder.mobilelink"));
-  // Copied thread links open this app only while app.t3.codes lists it.
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toEqual([`applinks:${host}`]);
-  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
-  );
+  expect(config.android?.package).toBe(identifier);
+  expect(config.ios?.associatedDomains).toBeUndefined();
+  expect(config.ios?.appleTeamId).toBeUndefined();
+  expect(config.updates).toBeUndefined();
+  expect(config.runtimeVersion).toBeUndefined();
+  expect(config.extra?.eas).toBeUndefined();
   expect(config.android?.intentFilters).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { markdownWithTableBreaks } from "./markdownDocument";
+import { markdownWithTableBreaks, mobileMarkdownBlocks } from "./markdownDocument";
 
 const table = "| Company | Fit |\n|---|---|\n| Acme | A |";
 
@@ -46,4 +46,20 @@ describe("tables right under a line of text", () => {
       expect(markdownWithTableBreaks(markdown)).toBe(markdown);
     }
   });
+});
+
+it("preserves Markdown around a mobile table and keeps linked cells intact", () => {
+  const document =
+    "Before\n\n| File | Meaning |\n| --- | --- |\n| [Readme](README.md) | A \\| B |\n\nAfter";
+  const blocks = mobileMarkdownBlocks(document);
+  expect(blocks?.map((block) => block.markdown.trim())).toEqual([
+    "Before",
+    document.split("\n\n")[1],
+    "After",
+  ]);
+  expect(blocks?.[1]?.rows).toEqual([
+    ["File", "Meaning"],
+    ["[Readme](README.md)", "A \\| B"],
+  ]);
+  expect(mobileMarkdownBlocks("```markdown\n" + table + "\n```")).toBeNull();
 });

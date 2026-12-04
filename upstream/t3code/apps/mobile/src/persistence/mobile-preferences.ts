@@ -72,6 +72,43 @@ const ThreadListFilters = Schema.Struct({
 });
 export type ThreadListFilters = typeof ThreadListFilters.Type;
 
+const RecentChatOrder = Schema.Struct({
+  keys: Schema.Array(Schema.String),
+  waiting: Schema.Array(Schema.String),
+});
+
+const ProjectChatSort = Schema.Literals(["newest", "oldest", "manual"]);
+export type ProjectChatSort = typeof ProjectChatSort.Type;
+
+const ProjectChatOrder = Schema.Struct({
+  folderSort: Schema.optional(ProjectChatSort),
+  sortByProject: Schema.optional(Schema.Record(Schema.String, ProjectChatSort)),
+  folders: Schema.Array(Schema.String),
+  threads: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  timestamps: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      createdAt: Schema.String,
+      startedAt: Schema.optional(Schema.String),
+      completedAt: Schema.optional(Schema.String),
+      activity: Schema.optional(
+        Schema.Struct({
+          runId: Schema.String,
+          phase: Schema.Literals(["started", "ended"]),
+          at: Schema.String,
+        }),
+      ),
+    }),
+  ),
+  recent: Schema.optional(
+    Schema.Struct({
+      folders: Schema.Struct({ ...RecentChatOrder.fields, day: Schema.optional(Schema.String) }),
+      threads: Schema.Record(Schema.String, RecentChatOrder),
+    }),
+  ),
+});
+export type ProjectChatOrder = typeof ProjectChatOrder.Type;
+
 const PullRequestListPreferences = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
   controls: Schema.Record(Schema.String, PullRequestListControls),
@@ -182,6 +219,11 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly threadListFilters?: ThreadListFilters;
+  readonly androidBackgroundSync?: boolean;
+  readonly projectChatOrder?: ProjectChatOrder;
+  readonly recentResultsSeenThrough?: number;
+  readonly threadResultsReviewedThrough?: Readonly<Record<string, number>>;
+  readonly localThreadResultsSeenThrough?: Readonly<Record<string, number>>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
@@ -270,6 +312,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
     threadListFilters?: ThreadListFilters;
+    androidBackgroundSync?: boolean;
+    projectChatOrder?: ProjectChatOrder;
+    recentResultsSeenThrough?: number;
+    threadResultsReviewedThrough?: Readonly<Record<string, number>>;
+    localThreadResultsSeenThrough?: Readonly<Record<string, number>>;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
@@ -433,6 +480,23 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;
+  }
+  if (typeof parsed.androidBackgroundSync === "boolean") preferences.androidBackgroundSync = parsed.androidBackgroundSync;
+  if (Schema.is(ProjectChatOrder)(parsed.projectChatOrder)) {
+    preferences.projectChatOrder = parsed.projectChatOrder;
+  }
+  if (
+    typeof parsed.recentResultsSeenThrough === "number" &&
+    Number.isFinite(parsed.recentResultsSeenThrough) &&
+    parsed.recentResultsSeenThrough > 0
+  ) {
+    preferences.recentResultsSeenThrough = parsed.recentResultsSeenThrough;
+  }
+  if (Schema.is(Schema.Record(Schema.String, Schema.Finite))(parsed.threadResultsReviewedThrough)) {
+    preferences.threadResultsReviewedThrough = parsed.threadResultsReviewedThrough;
+  }
+  if (Schema.is(Schema.Record(Schema.String, Schema.Finite))(parsed.localThreadResultsSeenThrough)) {
+    preferences.localThreadResultsSeenThrough = parsed.localThreadResultsSeenThrough;
   }
   if (isPullRequestListPreferences(parsed.pullRequestListFilters)) {
     preferences.pullRequestListFilters = parsed.pullRequestListFilters;

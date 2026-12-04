@@ -10,16 +10,33 @@ export function mobileRequests() {
   const pending = new Map();
   return {
     observe(event) {
-      if (event.method === "serverRequest/resolved") pending.delete(String(event.params.requestId));
-      if (event.id != null && kinds.has(event.method)) {
-        pending.set(String(event.id), { event, createdAt: new Date().toISOString() });
+      if (event.method === "serverRequest/resolved") {
+        const id = String(event.params?.requestId);
+        const threadId = pending.get(id)?.event.params.threadId;
+        pending.delete(id);
+        return threadId;
       }
+      if (event.id == null || !kinds.has(event.method) || !event.params?.threadId) return;
+      const id = String(event.id);
+      if (pending.has(id)) return;
+      pending.set(id, { event, createdAt: new Date().toISOString() });
+      return event.params.threadId;
     },
-    project(snapshot) {
+    summaries() {
+      return [...pending].map(([id, { event, createdAt }]) => ({
+        threadId: event.params.threadId,
+        request: { id, kind: kinds.get(event.method), createdAt },
+      }));
+    },
+    has(threadId, requestId) {
+      return pending.get(requestId)?.event.params.threadId === threadId;
+    },
+    project(snapshot, projected = new Set()) {
       const p = snapshot.projection;
       for (const [requestId, { event, createdAt }] of pending) {
         const params = event.params;
-        if (params.threadId !== p.thread.id) continue;
+        if (params.threadId !== p.thread.id || projected.has(requestId)) continue;
+        projected.add(requestId);
         const kind = kinds.get(event.method);
         const base = {
           id: "request:" + requestId,

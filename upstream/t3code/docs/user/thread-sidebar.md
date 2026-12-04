@@ -45,7 +45,7 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web/deskto
 | ----------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Settle**  | Task is done for now | Moves to **Settled**; stays searchable; any new message reactivates it. Closes idle terminals (and stops actions with `stopOnSettle: true`).   |
 | **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                  |
-| **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
+| **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive** on web and desktop. On mobile, open the chat list menu and choose **Archived threads**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 

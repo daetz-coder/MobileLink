@@ -1,3 +1,4 @@
+import { displayEnvironmentLabel } from "@t3tools/client-runtime/state/presentation";
 import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
@@ -24,7 +25,7 @@ export function projectEnvironmentPresentation(
   return {
     ...presentation,
     environmentId,
-    label: presentation.entry.target.label,
+    label: displayEnvironmentLabel(environmentId, presentation.entry.target.label, presentation.serverConfig?.environment?.label),
     displayUrl: connectionCatalogDisplayUrl(presentation.entry),
     relayManaged: hasRelayRoute(presentation.entry),
   };

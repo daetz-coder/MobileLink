@@ -1,7 +1,7 @@
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { useEnvironmentPresentation } from "../state/presentation";
 import { useEnvironmentQuery } from "../state/query";
-import { resolveMobileMarkdownMediaSource } from "../lib/markdownMediaSource";
+import { canRequestThreadMedia, resolveMobileMarkdownMediaSource } from "../lib/markdownMediaSource";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { MarkdownImageSourceResolver } from "./SelectableMarkdownText.types";
@@ -46,9 +46,9 @@ export function useMarkdownImageSource(props: {
       if (media?.access === "direct") return { uri: normalizeNativeMarkdownUrl(media.uri) };
       if (
         captured ||
-        !fileAccess.canReadFiles ||
         media === null ||
         media.access === "unavailable" ||
+        (!fileAccess.canReadFiles && !canRequestThreadMedia(environmentId, media.resource, session.data)) ||
         httpBaseUrl === null ||
         connectionPhase === "offline" ||
         connectionPhase === "error" ||
@@ -65,6 +65,7 @@ export function useMarkdownImageSource(props: {
     [
       captured,
       fileAccess.canReadFiles,
+      session.data,
       connectionPhase,
       createUrl,
       environmentId,

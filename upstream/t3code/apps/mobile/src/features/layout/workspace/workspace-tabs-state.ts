@@ -1,15 +1,4 @@
-import {
-  NAVIGATION_TAB_ORDER,
-  navigationCustomizationAvailable,
-  resolveNavigationTabOrder,
-  type NavigationTab,
-} from "./navigation-tab-order";
-
-export function resolveWorkspaceTabOrder(saved: readonly unknown[] | undefined) {
-  return navigationCustomizationAvailable()
-    ? resolveNavigationTabOrder(saved)
-    : NAVIGATION_TAB_ORDER;
-}
+import type { NavigationTab } from "./navigation-tab-order";
 
 export type WorkspaceTab = NavigationTab;
 /** Lists with their own search: the searchable tabs and the Settings list. */

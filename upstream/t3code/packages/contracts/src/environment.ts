@@ -89,6 +89,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   harnessChats: Schema.optionalKey(Schema.Boolean),
+  claudeChats: Schema.optionalKey(Schema.Boolean),
+  antigravityChats: Schema.optionalKey(Schema.Boolean),
+  mobileCodexWorkspace: Schema.optionalKey(Schema.Boolean),
+  mobileCodexAdmin: Schema.optionalKey(Schema.Boolean),
   /** A DPoP session from a pairing link renews at /oauth/token; pair with a bearer where absent. */
   accessTokenRenewal: Schema.optionalKey(Schema.Boolean),
   attachmentUploads: Schema.optionalKey(Schema.Boolean),

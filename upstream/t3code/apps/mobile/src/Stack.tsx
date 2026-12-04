@@ -45,16 +45,13 @@ import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteSc
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import { ExistingThreadSettingsRouteScreen } from "./features/threads/ThreadSettingsSheet";
 import { HarnessScreen } from "./features/harness/HarnessScreen";
-import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
+import { NewTaskProjectRouteScreen } from "./features/threads/NewTaskRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
-import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
-import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
-import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import { SettingsMacAdminRouteScreen } from "./features/settings/SettingsMacAdminRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
-import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import {
@@ -62,7 +59,7 @@ import {
   SettingsOpenSourceLicensesRouteScreen,
 } from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
-import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
+import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
@@ -86,10 +83,10 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
-  SettingsEnvironmentDetail: msg("Environment"),
-  SettingsAbout: msg("About"),
+  SettingsMacAdmin: msg("Mac administration"),
   SettingsEnvironmentNew: msg("Add Environment"),
-  SettingsArchive: msg("Archive", { $context: "noun, settings page of archived threads" }),
+  ArchivedThreads: msg("Archived threads"),
+  SettingsUsage: msg("Usage"),
   SettingsAppearance: msg("Appearance"),
   SettingsProjectGrouping: msg("General"),
   SettingsOrganization: msg("General"),
@@ -97,12 +94,9 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
-  SettingsClientStorage: msg("Client Storage"),
-  SettingsDiagnostics: msg("Diagnostics"),
   SettingsOpenSourceLicenses: msg("Open source licenses"),
   SettingsOpenSourceLicense: msg("License notice"),
   NewTaskProject: msg("Choose project"),
-  SettingsLegal: msg("Legal"),
   Connections: msg("Environments"),
   ConnectionsNew: msg("Add Environment"),
 };
@@ -119,7 +113,7 @@ const THREAD_SETTINGS_ROUTE = sheetRoute({
 const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({
     screen: SettingsRouteScreen,
-    linking: "settings",
+    linking: { path: "settings", alias: ["settings/about"] },
     options: {
       ...pageRoute({ itemStyle: "standard", root: true }),
       ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
@@ -127,18 +121,12 @@ const SETTINGS_SCREENS = {
   }),
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
-    linking: "settings/environments",
+    linking: "settings/environments/:environmentId?",
     options: settingsPage(),
   }),
-  SettingsEnvironmentDetail: createNativeStackScreen({
-    screen: SettingsEnvironmentDetailRouteScreen,
-    linking: "settings/environments/:environmentId",
-    options: settingsPage(),
-  }),
-  // Old links to New threads and Agent behavior open Threads, which absorbed them.
-  SettingsAbout: createNativeStackScreen({
-    screen: SettingsAboutRouteScreen,
-    linking: "settings/about",
+  SettingsMacAdmin: createNativeStackScreen({
+    screen: SettingsMacAdminRouteScreen,
+    linking: "settings/mac-administration/:environmentId?/:threadId?",
     options: settingsPage(),
   }),
   SettingsEnvironmentNew: createNativeStackScreen({
@@ -146,9 +134,9 @@ const SETTINGS_SCREENS = {
     linking: "settings/environment-new",
     options: settingsPage(),
   }),
-  SettingsArchive: createNativeStackScreen({
-    screen: ArchivedThreadsRouteScreen,
-    linking: "settings/archive",
+  SettingsUsage: createNativeStackScreen({
+    screen: UsageRouteScreen,
+    linking: "settings/usage",
     options: settingsPage(),
   }),
   SettingsAppearance: createNativeStackScreen({
@@ -188,16 +176,6 @@ const SETTINGS_SCREENS = {
   SettingsFollowUp: createNativeStackScreen({
     screen: SettingsFollowUpRouteScreen,
     linking: "settings/follow-ups",
-    options: settingsPage(),
-  }),
-  SettingsClientStorage: createNativeStackScreen({
-    screen: SettingsClientStorageRouteScreen,
-    linking: "settings/client-storage",
-    options: settingsPage(),
-  }),
-  SettingsDiagnostics: createNativeStackScreen({
-    screen: SettingsDiagnosticsRouteScreen,
-    linking: "settings/diagnostics",
     options: settingsPage(),
   }),
   // These params snapshot the tap time, local filters, and freshly aggregated pools.
@@ -335,13 +313,18 @@ const RootStackConfig = createWorkspaceStackNavigator({
       linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
+    ArchivedThreads: createNativeStackScreen({
+      screen: ArchivedThreadsRouteScreen,
+      linking: { path: "archived-threads", alias: ["settings/archive"] },
+      options: pageRoute(),
+    }),
     Harness: createNativeStackScreen({
       screen: HarnessScreen,
       linking: "harness/:environmentId",
       options: pageRoute(),
     }),
     NewTaskProject: createNativeStackScreen({
-      screen: NewTaskRouteScreen,
+      screen: NewTaskProjectRouteScreen,
       linking: { path: "new", alias: ["new/project"] },
       options: pageRoute(),
     }),
@@ -361,7 +344,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadQueue: createNativeStackScreen({
       screen: ThreadQueueSheet,
-      options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
+      options: sheetRoute({ detent: 0.4, maxDetent: 0.95, androidMaxDetent: 0.95 }),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,
@@ -381,11 +364,6 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
     }),
     ...SETTINGS_SCREENS,
-    SettingsLegal: createNativeStackScreen({
-      screen: SettingsLegalRouteScreen,
-      linking: "settings/legal",
-      options: modalRoute({ header: "solid" }),
-    }),
     Connections: createNativeStackScreen({
       screen: ConnectionsRouteScreen,
       linking: "connections",

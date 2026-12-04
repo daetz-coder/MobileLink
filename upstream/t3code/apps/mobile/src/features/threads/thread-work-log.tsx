@@ -68,7 +68,6 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { T3Wordmark } from "../../components/T3Wordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
@@ -100,7 +99,7 @@ import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
-import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
+import { ThreadImageFailureGroup, ThreadMarkdownImage } from "./ThreadMarkdownImage";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -137,11 +136,6 @@ function WorkLogIcon(props: {
   readonly highlighted?: boolean;
 }) {
   const colorClassName = props.highlighted ? "accent-foreground" : props.colorClassName;
-  if (props.icon === "t3-code") {
-    return (
-      <T3Wordmark height={10} {...(colorClassName ? { colorClassName } : { color: props.color })} />
-    );
-  }
   if (props.icon === "computer") {
     return (
       <BrowserAppIcon
@@ -159,7 +153,7 @@ function WorkLogIcon(props: {
             ? { ios: "globe", android: "public" }
             : props.icon === "device"
               ? { ios: "iphone", android: "smartphone" }
-              : props.icon
+              : props.icon === "t3-code" ? "link" : props.icon
       }
       size={14}
       weight="medium"
@@ -1294,16 +1288,18 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               resource,
             }))}
           >
-            {outputImages.map((resource) => (
-              <View key={resource.index} className="pb-1.5">
-                <ThreadMarkdownImage
-                  environmentId={props.environmentId}
-                  resource={resource}
-                  alt={null}
-                  onPressPreview={props.onPressPreview}
-                />
-              </View>
-            ))}
+            <ThreadImageFailureGroup environmentId={props.environmentId}>
+              {outputImages.map((resource) => (
+                <View key={resource.index} className="pb-1.5">
+                  <ThreadMarkdownImage
+                    environmentId={props.environmentId}
+                    resource={resource}
+                    alt={null}
+                    onPressPreview={props.onPressPreview}
+                  />
+                </View>
+              ))}
+            </ThreadImageFailureGroup>
           </FilePreviewGallery>
           <ScrollView
             nestedScrollEnabled

@@ -386,7 +386,6 @@ function AppSymbolView(props: AppSymbolViewProps) {
   const transformed = StyleSheet.flatten(props.style)?.transform !== undefined;
   const icon = (
     <AndroidIcon
-      accessibilityLabel={props.accessibilityLabel}
       color={props.tintColor}
       size={props.size}
       strokeWidth={2}
@@ -394,6 +393,18 @@ function AppSymbolView(props: AppSymbolViewProps) {
       testID={props.testID}
     />
   );
+  if (props.accessibilityLabel) {
+    return (
+      <View
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel={props.accessibilityLabel}
+        style={transformed ? props.style : undefined}
+      >
+        <View importantForAccessibility="no-hide-descendants">{icon}</View>
+      </View>
+    );
+  }
   return transformed ? <View style={props.style}>{icon}</View> : icon;
 }
 

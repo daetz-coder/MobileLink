@@ -1,8 +1,9 @@
 import Constants from "expo-constants";
-import { Image } from "expo-image";
 import { msg, T, useMessages } from "gt-react-native";
 import { View } from "react-native";
+import { Path, Svg } from "react-native-svg";
 
+import { mobilelinkMarkPaths } from "./mobilelinkMark.generated";
 import { AppText as Text } from "./ui/AppText";
 
 const appVariant = Constants.expoConfig?.extra?.appVariant;
@@ -21,15 +22,10 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
 
   return (
     <View className="flex-row items-center gap-3">
-      <Image
-        source={require("../../assets/mobilelink/mark.svg")}
-        accessibilityIgnoresInvertColors
-        style={{
-          width: iconSize,
-          height: iconSize,
-          borderRadius: compact ? 10 : 14,
-        }}
-      />
+      <Svg width={iconSize} height={iconSize} viewBox="0 0 64 64" accessible={false}>
+        <Path {...mobilelinkMarkPaths.tile} />
+        <Path {...mobilelinkMarkPaths.devices} fill="none" strokeLinejoin="round" />
+      </Svg>
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
           <Text className="text-lg font-t3-bold tracking-[-0.4px] text-foreground">MobileLink</Text>

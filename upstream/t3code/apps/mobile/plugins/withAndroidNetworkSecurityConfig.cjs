@@ -13,8 +13,8 @@ const networkSecurityConfig = (development) => `<?xml version="1.0" encoding="ut
     </trust-anchors>
   </base-config>
   <domain-config cleartextTrafficPermitted="true">
-    <domain>127.0.0.1</domain>
-    <domain>::1</domain>
+    <domain includeSubdomains="false">127.0.0.1</domain>
+    <domain includeSubdomains="false">::1</domain>
   </domain-config>
 </network-security-config>
 `;

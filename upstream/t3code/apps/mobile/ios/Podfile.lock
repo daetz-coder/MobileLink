@@ -3,8 +3,6 @@ PODS:
     - ReactNativeDependencies
   - DoubleConversion (1.1.6):
     - ReactNativeDependencies
-  - EASClient (58.0.2):
-    - ExpoModulesCore
   - EXConstants (58.0.16):
     - ExpoModulesCore
   - EXJSONUtils (58.0.1)
@@ -231,36 +229,6 @@ PODS:
   - ExpoWidgets (58.0.29):
     - ExpoModulesCore
     - ExpoUI
-  - EXStructuredHeaders (58.0.1)
-  - EXUpdates (58.0.22):
-    - EASClient
-    - EXManifests
-    - ExpoModulesCore
-    - EXStructuredHeaders
-    - EXUpdatesInterface
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - ReachabilitySwift
-    - React-bridging
-    - React-Core
-    - React-Core-prebuilt
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - Yoga
   - EXUpdatesInterface (58.0.1):
     - ExpoModulesCore
   - fast_float (8.0.0):
@@ -377,7 +345,6 @@ PODS:
     - FBLazyVector (= 0.88.1)
     - RCTRequired (= 0.88.1)
     - React-Core (= 0.88.1)
-  - ReachabilitySwift (5.2.4)
   - React (0.88.1):
     - React-Core (= 0.88.1)
     - React-Core/DevSupport (= 0.88.1)
@@ -2643,7 +2610,6 @@ PODS:
 DEPENDENCIES:
   - boost (from `build/rndeps-facades/boost`)
   - DoubleConversion (from `build/rndeps-facades/DoubleConversion`)
-  - "EASClient (from `../../../node_modules/.pnpm/expo-eas-client@58.0.2/node_modules/expo-eas-client/ios`)"
   - "EXConstants (from `../../../node_modules/.pnpm/expo-constants@58.0.16_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-col_5bfe97f7845cedd86bcbb11e920d498e/node_modules/expo-constants/ios`)"
   - "EXJSONUtils (from `../../../node_modules/.pnpm/expo-json-utils@58.0.1/node_modules/expo-json-utils/ios`)"
   - "EXManifests (from `../../../node_modules/.pnpm/expo-manifests@58.0.1_expo@58.0.26/node_modules/expo-manifests/ios`)"
@@ -2689,8 +2655,6 @@ DEPENDENCIES:
   - "ExpoVideo (from `../../../node_modules/.pnpm/expo-video@58.0.14_patch_hash=d0bd281ebef17c69ab0bb15248c0ade62ef524b9b87ad1cc29bc62085_58696a5537d196ee72005d1c49508361/node_modules/expo-video/ios`)"
   - "ExpoWebBrowser (from `../../../node_modules/.pnpm/expo-web-browser@58.1.0_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-co_c980acdb6405e3e482455e1f27926a88/node_modules/expo-web-browser/ios`)"
   - "ExpoWidgets (from `../../../node_modules/.pnpm/expo-widgets@58.0.29_patch_hash=0a40438807232976d995357bfe457613d93157e824738fe7d4b4d50_0f1e30e842c222f5862299410014d8d7/node_modules/expo-widgets/ios`)"
-  - "EXStructuredHeaders (from `../../../node_modules/.pnpm/expo-structured-headers@58.0.1/node_modules/expo-structured-headers/ios`)"
-  - "EXUpdates (from `../../../node_modules/.pnpm/expo-updates@58.0.22_expo-dev-client@58.0.21_expo@58.0.26_react-native@0.88.1_@babel+co_779e053abaf14ceee3ede537bb718265/node_modules/expo-updates/ios`)"
   - "EXUpdatesInterface (from `../../../node_modules/.pnpm/expo-updates-interface@58.0.1_expo@58.0.26/node_modules/expo-updates-interface/ios`)"
   - fast_float (from `build/rndeps-facades/fast_float`)
   - FBLazyVector (from `build/rncore-facades/FBLazyVector`)
@@ -2803,7 +2767,6 @@ DEPENDENCIES:
 SPEC REPOS:
   trunk:
     - GoogleUtilities
-    - ReachabilitySwift
     - RecaptchaInterop
 
 EXTERNAL SOURCES:
@@ -2811,8 +2774,6 @@ EXTERNAL SOURCES:
     :path: build/rndeps-facades/boost
   DoubleConversion:
     :path: build/rndeps-facades/DoubleConversion
-  EASClient:
-    :path: "../../../node_modules/.pnpm/expo-eas-client@58.0.2/node_modules/expo-eas-client/ios"
   EXConstants:
     :path: "../../../node_modules/.pnpm/expo-constants@58.0.16_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-col_5bfe97f7845cedd86bcbb11e920d498e/node_modules/expo-constants/ios"
   EXJSONUtils:
@@ -2903,10 +2864,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/expo-web-browser@58.1.0_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-co_c980acdb6405e3e482455e1f27926a88/node_modules/expo-web-browser/ios"
   ExpoWidgets:
     :path: "../../../node_modules/.pnpm/expo-widgets@58.0.29_patch_hash=0a40438807232976d995357bfe457613d93157e824738fe7d4b4d50_0f1e30e842c222f5862299410014d8d7/node_modules/expo-widgets/ios"
-  EXStructuredHeaders:
-    :path: "../../../node_modules/.pnpm/expo-structured-headers@58.0.1/node_modules/expo-structured-headers/ios"
-  EXUpdates:
-    :path: "../../../node_modules/.pnpm/expo-updates@58.0.22_expo-dev-client@58.0.21_expo@58.0.26_react-native@0.88.1_@babel+co_779e053abaf14ceee3ede537bb718265/node_modules/expo-updates/ios"
   EXUpdatesInterface:
     :path: "../../../node_modules/.pnpm/expo-updates-interface@58.0.1_expo@58.0.26/node_modules/expo-updates-interface/ios"
   fast_float:
@@ -3122,7 +3079,6 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   boost: 8502bfdc46e2804408af2e163049ece181009af4
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
-  EASClient: 672e41a9aa3481e4f4efbea7fc001573d9a7fa85
   EXConstants: aeda76f4be923fc719522ae162dd0b8c6483f9cc
   EXJSONUtils: d59bf6b18639752631a81818559b2675a46f99e2
   EXManifests: b0b83ad894166f7e080b18814c5e73aed46e366e
@@ -3168,8 +3124,6 @@ SPEC CHECKSUMS:
   ExpoVideo: c5e2fee14f8121f42077e3bf24ce7739ab3b8d9a
   ExpoWebBrowser: f70b404ac8e3a522e0757cb2b64b175e01cc47c5
   ExpoWidgets: 0d41f2512e4aa34989e6475ec064d22b0135cb60
-  EXStructuredHeaders: d38b81fb2ff838c15bf28135deb247e76293d2b9
-  EXUpdates: 43d25293037d061f3e720f4af910d219ea3a6e0d
   EXUpdatesInterface: 1c6a522d0eb0485f4de3fa55d0316288763b3f10
   fast_float: 7c925d1cebf8328d4018d061f49377e9f887e3b4
   FBLazyVector: 07cb4c5b92110c132f2bb73b908e87f35cbe0a19
@@ -3185,7 +3139,6 @@ SPEC CHECKSUMS:
   RCTSwiftUI: 15509267fa8f2c9add320d4f8bca1bf341e2744e
   RCTSwiftUIWrapper: 21b972be3583a766ff6ab26d875e0d65cf517e7f
   RCTTypeSafety: e83720d5a0fc095a2cbd0f431cf16762de30f85f
-  ReachabilitySwift: 32793e867593cfc1177f5d16491e3a197d2fccda
   React: 137135ec8ba49581ff298b915372f8d37cc9ad73
   React-bridging: 48b96b1b423710103381dd90478513fff84456c4
   React-callinvoker: 8eb02682e7fc3ddc0e25a8d96eb5733c367436e8

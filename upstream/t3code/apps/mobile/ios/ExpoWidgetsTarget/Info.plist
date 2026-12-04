@@ -8,10 +8,10 @@
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
   <key>ExpoWidgetsAppGroupIdentifier</key>
-  <string>group.com.t3tools.t3code.dev</string>
+  <string>group.io.github.daetzcoder.mobilelink.dev</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.4.0</string>
+	<string>2.4.1</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 </dict>
 </plist>

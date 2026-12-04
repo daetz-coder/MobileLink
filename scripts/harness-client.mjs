@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { request as http } from 'node:http'
 import { request as https } from 'node:https'
 import { join } from 'node:path'
+import { homedir } from 'node:os'
 import { WebSocket } from 'ws'
 
 const token = value => typeof value === 'string' && /^[\w.-]+$/.test(value)
@@ -52,6 +53,10 @@ export function harnessManagement(localOrigin) {
   if (!['127.0.0.1', '[::1]'].includes(local.hostname)) throw Error('Use the Harness loopback origin')
   const manage = (path, body) => json(local, '/api/mobile-access/lan/' + path, { body })
   return {
+    async gatewayOrigin() {
+      const { gateway } = await manage('status')
+      return origin(gateway.origin, 'https:')
+    },
     async pair(ca) {
       const { gateway, pairing } = await manage('status')
       if (pairing?.open !== false) throw Error('Close the existing Harness pairing window first')
@@ -76,7 +81,7 @@ export function harnessManagement(localOrigin) {
   }
 }
 
-export function createHarnessClient(credential) {
+export function createHarnessClient(credential, resolveGateway) {
   const { deviceId: id, deviceToken, ca } = credential
   const url = origin(credential.origin, 'https:')
   if (!deviceId(id) || !token(deviceToken) || typeof ca !== 'string' || !ca.includes('-----BEGIN CERTIFICATE-----'))
@@ -84,14 +89,14 @@ export function createHarnessClient(credential) {
   let session, renewal
   async function authorize() {
     if (session?.sessionExpiresAt > Date.now() + 30000) return session
-    renewal ??= json(url, '/mobile-access/auth/native-renew', { ca, body: { deviceToken } })
-      .then(value => {
-        if (value.deviceId !== id || !token(value.sessionToken) || !token(value.csrfToken) ||
-            !Number.isFinite(value.sessionExpiresAt) || value.sessionExpiresAt <= Date.now())
-          throw Error('Invalid Harness session credential')
-        return session = value
-      })
-      .finally(() => { renewal = null })
+    renewal ??= (async () => {
+      const gateway = resolveGateway ? await resolveGateway().catch(() => url) : url
+      const value = await json(gateway, '/mobile-access/auth/native-renew', { ca, body: { deviceToken } })
+      if (value.deviceId !== id || !token(value.sessionToken) || !token(value.csrfToken) ||
+          !Number.isFinite(value.sessionExpiresAt) || value.sessionExpiresAt <= Date.now())
+        throw Error('Invalid Harness session credential')
+      return session = { ...value, gateway }
+    })().finally(() => { renewal = null })
     return renewal
   }
   const sessionHeaders = auth => ({
@@ -101,12 +106,12 @@ export function createHarnessClient(credential) {
   async function call(method, args) {
     const auth = await authorize()
     const rpcId = randomUUID()
-    const response = await json(url, '/api/' + method, {
+    const response = await json(auth.gateway, '/api/' + method, {
       ca,
       headers: sessionHeaders(auth),
       body: { type: 'client-request', rpcId, method, payload: { args } },
     }).catch(error => {
-      if (error.status === 401 && session === auth) session = null
+      if ((!error.status || error.status === 401) && session === auth) session = null
       throw error
     })
     if (response?.rpcId !== rpcId) throw Error('Invalid Harness RPC response')
@@ -126,10 +131,10 @@ export function createHarnessClient(credential) {
     }
     void authorize().then(auth => {
       if (stopped) return
-      const target = new URL('/api/remote.mux', url)
+      const target = new URL('/api/remote.mux', auth.gateway)
       target.protocol = 'wss:'
       socket = new WebSocket(target, {
-        ca, origin: url.origin, headers: sessionHeaders(auth),
+        ca, origin: auth.gateway.origin, headers: sessionHeaders(auth),
         handshakeTimeout: 8000, maxPayload: 32 * 1024 * 1024,
       })
       socket.on('unexpected-response', (req, response) => {
@@ -137,7 +142,10 @@ export function createHarnessClient(credential) {
         req.destroy()
         close()
       })
-      socket.on('error', close)
+      socket.on('error', () => {
+        if (session === auth) session = null
+        close()
+      })
       socket.on('close', close)
       socket.on('open', () => socket.send(JSON.stringify({
         type: 'open', streamId: 'session', endpoint, payload: { args },
@@ -183,7 +191,12 @@ export function createHarnessClient(credential) {
 
 export async function loadHarnessClient(state) {
   try {
-    return createHarnessClient(JSON.parse(await readFile(harnessCredentialPath(state), 'utf8')))
+    const credential = JSON.parse(await readFile(harnessCredentialPath(state), 'utf8'))
+    return createHarnessClient(credential, async () => {
+      const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh')
+      const setup = JSON.parse(await readFile(join(dshHome, 'mobile-access', 'setup.json'), 'utf8'))
+      return harnessManagement(setup.upstreamOrigin).gatewayOrigin()
+    })
   } catch (error) {
     if (error.code === 'ENOENT') return null
     throw error

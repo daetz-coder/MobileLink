@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
@@ -5,11 +6,11 @@ import { getBrowseDirectoryPath } from "@t3tools/client-runtime/state/projects";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { useNavigation } from "@react-navigation/native";
 import { View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  type MarkdownChunk,
   splitMarkdown,
   withMarkdownDefinitions,
 } from "@t3tools/shared/markdownChunks";
@@ -40,7 +41,7 @@ import {
   type MarkdownImageRenderer,
   type NativeMarkdownTextStyle,
 } from "../../native/SelectableMarkdownText";
-import { resolveWorkspaceFilePath } from "./filePath";
+import { resolveMarkdownFileLinkPath, resolveWorkspaceFilePath } from "./filePath";
 import { SourceFileSurface } from "./SourceFileSurface";
 
 interface MarkdownPreviewStyles {
@@ -93,8 +94,9 @@ export function FileMarkdownPreview(props: {
   readonly relativePath: string;
   readonly threadId: ThreadId | null;
   readonly onRefresh?: () => Promise<void> | void;
+  readonly header?: ReactElement;
+  readonly onFileLinkPress?: (target: { readonly path: string; readonly line?: number }) => void;
 }) {
-  const navigation = useNavigation();
   const gt = useGT();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
@@ -205,7 +207,15 @@ export function FileMarkdownPreview(props: {
       captured: props.captured,
       imageEmbed,
     });
-    if (!media || media.kind === "file") return false;
+    if (!media || media.kind === "file") {
+      if (props.captured || !props.onFileLinkPress) return false;
+      const file = resolveMarkdownLinkPresentation(href);
+      if (file.kind !== "file") return false;
+      const path = resolveMarkdownFileLinkPath(props.cwd, markdownDirectory, file.path);
+      if (!path) return false;
+      props.onFileLinkPress({ path, ...(file.line !== undefined ? { line: file.line } : {}) });
+      return true;
+    }
     if (media.kind === "video") setExpandedVideo(media.source);
     else setExpandedFile(media.source);
     return true;
@@ -268,11 +278,11 @@ export function FileMarkdownPreview(props: {
         contentInsetAdjustmentBehavior="automatic"
         refreshControl={refreshControl}
         data={chunks}
+        ListHeaderComponent={props.header}
         keyExtractor={(_chunk, index) => String(index)}
         estimatedItemSize={
-          (styles.nativeTextStyle.lineHeight *
-            chunks.reduce((lines, chunk) => lines + chunk.lines, 0)) /
-          chunks.length
+          styles.nativeTextStyle.lineHeight *
+          averageChunkLines(chunks)
         }
         recycleItems={false}
         contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 18 }}
@@ -286,6 +296,11 @@ export function FileMarkdownPreview(props: {
       {modals}
     </View>
   );
+}
+
+function averageChunkLines(chunks: readonly MarkdownChunk[]): number {
+  const lines = chunks.reduce((total, chunk) => total + chunk.lines, 0);
+  return Math.max(1, lines / (chunks.length || 1));
 }
 
 function ChunkSeparator() {

@@ -31,11 +31,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
+import { threadStatusBadge } from "./threadStatusBadge";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
+  formatThreadListRunDuration,
   getThreadListV2OrderedSection,
+  lastTurnDurationMs,
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SwipeActions,
@@ -46,6 +49,7 @@ import {
   threadListV2ListItemsAreEqual,
   threadListV2RowAccessibilityLabel,
   threadListV2ShowMoreAccessibilityLabel,
+  threadListV2Title,
   threadHasUnseenCompletion,
   type ThreadListV2ListItem,
 } from "./threadListV2";
@@ -63,6 +67,39 @@ function makeThread(
 }
 
 const NOW = "2026-06-02T00:00:00.000Z";
+
+describe("formatThreadListRunDuration", () => {
+  it("switches a running timer from seconds to whole minutes at one minute", () => {
+    expect(formatThreadListRunDuration(59_999, "running")).toBe("59s");
+    expect(formatThreadListRunDuration(60_000, "running")).toBe("1m");
+    expect(formatThreadListRunDuration(135_000, "running")).toBe("2m");
+    expect(formatThreadListRunDuration(3_665_000, "running")).toBe("1h 1m");
+  });
+
+  it("keeps seconds in the completed result", () => {
+    expect(formatThreadListRunDuration(135_000, "finished")).toBe("2m 15s");
+    expect(formatThreadListRunDuration(3_665_000, "finished")).toBe("1h 1m 5s");
+    expect(formatThreadListRunDuration(null, "finished")).toBeNull();
+  });
+});
+
+describe("lastTurnDurationMs", () => {
+  const startedAt = "2026-05-28T12:00:00.000Z";
+  const completedAt = "2026-05-28T12:02:15.000Z";
+
+  it("reports the turn duration even if it finished days ago", () => {
+    expect(lastTurnDurationMs({ startedAt, completedAt })).toBe(135_000);
+    expect(lastTurnDurationMs({ startedAt, completedAt: startedAt })).toBe(0);
+  });
+
+  it("skips durations when a timestamp is missing, invalid, or out of order", () => {
+    expect(lastTurnDurationMs(null)).toBeNull();
+    expect(lastTurnDurationMs({ startedAt: null, completedAt })).toBeNull();
+    expect(lastTurnDurationMs({ startedAt, completedAt: null })).toBeNull();
+    expect(lastTurnDurationMs({ startedAt, completedAt: "invalid" })).toBeNull();
+    expect(lastTurnDurationMs({ startedAt: completedAt, completedAt: startedAt })).toBeNull();
+  });
+});
 
 describe("resolveThreadListV2SnoozeMenuSelection", () => {
   it("recomputes the environment's presets instead of using old timestamps", () => {
@@ -256,6 +293,9 @@ describe("resolveThreadListV2Status", () => {
       }),
     );
 
+    expect(threadStatusBadge("ready", failed, false)).toBeUndefined();
+    expect(threadStatusBadge("failed", failed, true)).toBeDefined();
+    expect(threadStatusBadge("working", failed, false)).toBeDefined();
     expect(resolveThreadListV2Status(failed)).toBe("failed");
     expect(resolveThreadListV2RowStatus(failed)).toBe("ready");
     expect(resolveThreadListV2RowStatus({ ...failed, lastVisitedAt: null })).toBe("failed");
@@ -322,6 +362,18 @@ describe("threadListV2ShowMoreAccessibilityLabel", () => {
   ])("announces the next page for %i hidden settled threads", (hiddenCount, expected) => {
     expect(threadListV2ShowMoreAccessibilityLabel(hiddenCount)).toBe(expected);
   });
+});
+
+it("removes pasted stop banners without shortening ordinary titles", () => {
+  expect(threadListV2Title("粗糙了，如何进一步优化12:00你已停止，已用时 17分钟 52秒")).toBe(
+    "粗糙了，如何进一步优化",
+  );
+  expect(threadListV2Title("检查出口指示\\\n\\\n12:00\\\n你已停止，已用时 17分钟")).toBe(
+    "检查出口指示",
+  );
+  expect(threadListV2Title("12:00 继续测试\n显示效果")).toBe("12:00 继续测试 显示效果");
+  const longTitle = "验证单行标题".repeat(8);
+  expect(threadListV2Title(longTitle)).toBe(longTitle);
 });
 
 describe("threadListV2RowAccessibilityLabel", () => {

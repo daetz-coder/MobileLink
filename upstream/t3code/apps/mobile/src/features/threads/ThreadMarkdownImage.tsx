@@ -5,7 +5,15 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
-import { createContext, useContext, useId, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useState,
+  useCallback,
+  useEffect,
+  type ReactNode,
+} from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
@@ -95,7 +103,6 @@ export function ThreadMarkdownImageView(props: {
   readonly sourceIdentifier?: string;
   readonly cacheKey?: string | undefined;
   readonly unavailable: boolean;
-  readonly unavailableDetail?: string | undefined;
   readonly alt: string | null;
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly format?: "svg";
@@ -119,6 +126,7 @@ export function ThreadMarkdownImageView(props: {
   const svgDocument = AsyncResult.isSuccess(svg) ? svg.value : null;
   // Keyed by source so a new source drops the previous image's decoded dimensions.
   const [decoded, setDecoded] = useState<{ sourceKey: string; size: ImageSize } | null>(null);
+  const [zoomedSourceKey, setZoomedSourceKey] = useState<string | null>(null);
   const decodedSize =
     svgDocument?.size ?? (decoded?.sourceKey === props.sourceKey ? decoded.size : null);
   // A failure belongs to one URI; any URI change, including through null, retries.
@@ -160,9 +168,7 @@ export function ThreadMarkdownImageView(props: {
           >
             {failed ? (
               <Text className="px-3 text-center text-xs text-foreground-muted">
-                {props.unavailableDetail
-                  ? gt("Image unavailable. {detail}", { detail: props.unavailableDetail })
-                  : gt("Image unavailable")}
+                {gt("Image unavailable")}
               </Text>
             ) : (
               <AppActivityIndicator />
@@ -174,6 +180,9 @@ export function ThreadMarkdownImageView(props: {
           <MediaActionsMenu media={mediaActions}>
             <ZoomableImagePressable
               key={props.sourceKey}
+              onPinchStart={
+                props.format === "svg" ? undefined : () => setZoomedSourceKey(props.sourceKey)
+              }
               accessibilityRole="imagebutton"
               accessibilityLabel={props.alt ?? gt("Markdown image")}
               accessibilityHint={
@@ -199,6 +208,7 @@ export function ThreadMarkdownImageView(props: {
                 <ThreadMarkdownImageRequest
                   uri={props.uri}
                   cacheKey={props.cacheKey}
+                  allowDownscaling={zoomedSourceKey !== props.sourceKey}
                   onLoad={(size) =>
                     // Only the first decode counts: later loads report the bitmap
                     // downsampled for the current frame (969 vs 970 wide), so keeping
@@ -228,6 +238,7 @@ export function ThreadMarkdownImageView(props: {
 function ThreadMarkdownImageRequest(props: {
   readonly uri: string;
   readonly cacheKey: string | undefined;
+  readonly allowDownscaling: boolean;
   readonly onLoad: (sourceSize: ImageSize) => void;
   readonly onError: () => void;
 }) {
@@ -237,6 +248,7 @@ function ThreadMarkdownImageRequest(props: {
     <>
       <Image
         source={{ uri: props.uri, cacheKey: props.cacheKey }}
+        allowDownscaling={props.allowDownscaling}
         contentFit="contain"
         cachePolicy="memory-disk"
         accessible={false}
@@ -273,6 +285,68 @@ function ThreadMarkdownSvg(props: { readonly ast: JsxAST | null }) {
   );
 }
 
+const ImageFailureGroup = createContext<((id: string, denied: boolean | null) => void) | null>(
+  null,
+);
+
+function ImageRecovery({
+  environmentId,
+  denied,
+}: {
+  environmentId: EnvironmentId;
+  denied: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <View className="gap-1 rounded-xl bg-grouped-card px-3 py-2">
+      <Text className="text-sm text-foreground-muted">
+        {denied ? gt("This connection cannot read host files.") : gt("Image unavailable")}
+      </Text>
+      {environmentId.startsWith("mobilecodex-") || denied ? (
+        <Text className="text-sm text-foreground-muted">
+          {environmentId.startsWith("mobilecodex-")
+            ? gt(
+                "The Mac shares supported previews from this chat. Keep the original file on the Mac in the project, then open the chat again.",
+              )
+            : gt(
+                "If file access is not granted, ask the host for a pairing link with file access and add it as a route.",
+              )}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+export function ThreadImageFailureGroup({
+  environmentId,
+  children,
+}: {
+  environmentId: EnvironmentId;
+  children: ReactNode;
+}) {
+  const [failures, setFailures] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const report = useCallback((id: string, denied: boolean | null) => {
+    setFailures((current) => {
+      if ((current.get(id) ?? null) === denied) return current;
+      const next = new Map(current);
+      if (denied === null) next.delete(id);
+      else next.set(id, denied);
+      return next;
+    });
+  }, []);
+  return (
+    <ImageFailureGroup value={report}>
+      {failures.size > 0 ? (
+        <ImageRecovery
+          environmentId={environmentId}
+          denied={[...failures.values()].includes(true)}
+        />
+      ) : null}
+      {children}
+    </ImageFailureGroup>
+  );
+}
+
 export function ThreadMarkdownImage(props: {
   readonly environmentId: EnvironmentId;
   readonly resource: Extract<
@@ -284,7 +358,6 @@ export function ThreadMarkdownImage(props: {
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
-  const gt = useGT();
   const withGallery = useFilePreviewGallery();
   const workspaceMutationId = useContext(WorkspaceMutationIdContext);
   const assetUrl = useAssetUrlState(
@@ -292,6 +365,29 @@ export function ThreadMarkdownImage(props: {
     props.resource,
     props.resource._tag === "media-file" ? workspaceMutationId : undefined,
   );
+  const report = useContext(ImageFailureGroup);
+  const id = useId();
+  const failed = assetUrl._tag === "Failure";
+  const denied = failed && assetUrl.reason === "missing-file-access";
+  useEffect(() => {
+    if (!report || !failed) return;
+    report(id, denied);
+    return () => report(id, null);
+  }, [report, id, failed, denied]);
+  if (failed) {
+    const name =
+      ("path" in props.resource ? props.resource.path.split("/").pop() : null) ?? props.alt;
+    return (
+      <View className="gap-1 py-1">
+        {!report ? <ImageRecovery environmentId={props.environmentId} denied={denied} /> : null}
+        {name ? (
+          <Text selectable className="text-xs text-foreground-muted">
+            {name}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
   const resourceKey =
     props.resource._tag === "attachment"
       ? `attachment:${props.resource.attachmentId}`
@@ -319,12 +415,7 @@ export function ThreadMarkdownImage(props: {
         environmentId: props.environmentId,
         resource: props.resource,
       })}
-      unavailable={assetUrl._tag === "Failure"}
-      unavailableDetail={
-        assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
-          ? gt("This connection cannot read host files. Pair again with a new link to view it.")
-          : undefined
-      }
+      unavailable={false}
       knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}
       format={
         (props.resource._tag === "media-file" || props.resource._tag === "draft-workspace-file") &&

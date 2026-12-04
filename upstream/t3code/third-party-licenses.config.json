@@ -2,6 +2,46 @@
   "customNotices": [
     {
       "bundles": [
+        "mobile"
+      ],
+      "name": "Pierre file tree sprite sheet (rasterized and recolored)",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://www.npmjs.com/package/@pierre/trees/v/1.0.0",
+      "noticeFile": "apps/mobile/assets/pierre-trees-LICENSE.md"
+    },
+    {
+      "bundles": [
+        "mobile"
+      ],
+      "name": "Simple Icons artwork used in file icons",
+      "license": "CC0-1.0",
+      "sourceUrl": "https://github.com/simple-icons/simple-icons",
+      "generatedNotices": [
+        {
+          "licenseId": "CC0-1.0"
+        }
+      ]
+    },
+    {
+      "bundles": [
+        "mobile"
+      ],
+      "name": "T3 Code (MobileLink upstream)",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/pingdotgg/t3code",
+      "noticeFile": "LICENSE"
+    },
+    {
+      "bundles": [
+        "mobile"
+      ],
+      "name": "Lucide and Feather icon artwork",
+      "license": "ISC AND MIT",
+      "sourceUrl": "https://github.com/lucide-icons/lucide",
+      "noticeFile": "apps/mobile/assets/context-chip-icons-LICENSE"
+    },
+    {
+      "bundles": [
         "desktop",
         "mobile"
       ],

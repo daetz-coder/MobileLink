@@ -97,6 +97,15 @@ describe("splitMarkdownDetails", () => {
     ]);
   });
 
+  it("keeps the rest of a reply outside a fold after an inline backtick span", () => {
+    const markdown =
+      "<details>\n<summary>Example</summary>\n```cli``` is inline.\n</details>\n\n```sh\necho visible\n```";
+    expect(splitMarkdownDetails(markdown)).toMatchObject([
+      { kind: "details", summary: "Example", body: "\n```cli``` is inline.\n" },
+      { kind: "markdown", markdown: "\n\n```sh\necho visible\n```" },
+    ]);
+  });
+
   it("closes a fold at a closing tag that ends a paragraph", () => {
     expect(
       splitMarkdownDetails("<details>\n<summary>Plan</summary>\n\nDone </details>\n\nNext step"),

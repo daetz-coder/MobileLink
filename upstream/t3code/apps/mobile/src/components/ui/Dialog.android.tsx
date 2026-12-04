@@ -5,6 +5,7 @@ import {
   OutlinedButton,
   Icon,
   FlowRow,
+  Row,
   Column,
   OutlinedTextField,
   Text,
@@ -182,6 +183,7 @@ function DialogPresentation(props: DialogPresentationProps) {
     return (
       <Component
         key={index}
+        contentPadding={props.request.inlineActions ? { start: 12, end: 12, top: 8, bottom: 8 } : undefined}
         onClick={() => (props.alertActions ? props.onAlertAction?.(action) : action.onPress?.())}
         colors={{
           containerColor: isDestructive
@@ -269,14 +271,19 @@ function DialogPresentation(props: DialogPresentationProps) {
             </Text>
           </AlertDialog.Text>
         ) : null}
-        {actions.length > 1 ? (
+        {actions.length > 1 && !props.request.inlineActions ? (
           <AlertDialog.DismissButton>
             <FlowRow>{actions.slice(0, -1).map(renderAction)}</FlowRow>
           </AlertDialog.DismissButton>
         ) : null}
         {actions.length > 0 ? (
           <AlertDialog.ConfirmButton>
-            {renderAction(actions[actions.length - 1]!, actions.length - 1)}
+            {props.request.inlineActions ? (
+              <Row horizontalArrangement={{ spacedBy: 8 }} verticalAlignment="center">
+                {renderAction(actions[1]!, 1)}
+                {renderAction(actions[0]!, 0)}
+              </Row>
+            ) : renderAction(actions[actions.length - 1]!, actions.length - 1)}
           </AlertDialog.ConfirmButton>
         ) : null}
       </AlertDialog>
@@ -290,7 +297,7 @@ interface DialogPresentationProps {
   readonly dismissable?: boolean;
   readonly request: Pick<
     ConfirmDialogRequest,
-    "title" | "message" | "cancelText" | "confirmText" | "destructive"
+    "title" | "message" | "cancelText" | "confirmText" | "destructive" | "inlineActions"
   >;
   readonly inputInitialValue?: string;
   readonly inputPlaceholder?: string;

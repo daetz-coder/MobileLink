@@ -1,3 +1,6 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { useSystemWorkspaceTabBar, useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
+import { MarkAllChatsRead } from "./MarkAllChatsRead";
 import { useGT } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -9,6 +12,7 @@ import type {
 } from "./home-list-filter-menu";
 
 export function ThreadListFilters(props: {
+  readonly threads: readonly EnvironmentThreadShell[];
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -18,6 +22,8 @@ export function ThreadListFilters(props: {
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
+  const systemBar = useSystemWorkspaceTabBar();
+  const sidebarTabs = useSidebarWorkspaceTabs();
   const gt = useGT();
   const selectedEnvironment = props.environments.find(
     (environment) => environment.environmentId === props.selectedEnvironmentId,
@@ -100,6 +106,7 @@ export function ThreadListFilters(props: {
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
         </Pressable>
       ) : null}
+      {systemBar || sidebarTabs === "toolbar" ? <MarkAllChatsRead threads={props.threads} /> : null}
     </ScrollView>
   );
 }

@@ -1,6 +1,8 @@
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
+import { nativeLanguageName } from "@t3tools/client-runtime/locales";
 import { msg } from "gt-react-native";
 
+import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
@@ -22,7 +24,6 @@ const SETTINGS_SEARCH_TERMS = {
     "tailscale",
   ],
   SettingsAppearance: [
-    msg("theme", { $context: "settings search keyword" }),
     msg("dark mode", { $context: "settings search keyword" }),
     msg("light mode", { $context: "settings search keyword" }),
     msg("colors", { $context: "settings search keyword" }),
@@ -60,11 +61,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg("microphone order", { $context: "settings search keyword" }),
     msg("bluetooth", { $context: "settings search keyword" }),
   ],
-  SettingsOrganization: [
+  SettingsLanguage: [
+    ...SUPPORTED_LOCALES.map(nativeLanguageName),
     msg("language", { $context: "settings search keyword" }),
     msg("locale", { $context: "settings search keyword" }),
     msg("translation", { $context: "settings search keyword" }),
     msg("english", { $context: "settings search keyword" }),
+  ],
+  SettingsOrganization: [
     msg("project grouping", { $context: "settings search keyword" }),
     msg("group projects", { $context: "settings search keyword" }),
     msg("organization", { $context: "settings search keyword" }),
@@ -79,22 +83,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg("steer", { $context: "settings search keyword" }),
     msg("while the agent is running", { $context: "settings search keyword" }),
   ],
-  SettingsArchive: [
-    msg("archive", { $context: "settings search keyword" }),
-    msg("archived", { $context: "settings search keyword" }),
-    msg("restore", { $context: "settings search keyword" }),
-    msg("unarchive", { $context: "settings search keyword" }),
-  ],
-  SettingsAbout: [
-    msg("version", { $context: "settings search keyword" }),
-    msg("diagnostics", { $context: "settings search keyword" }),
-    msg("client storage", { $context: "settings search keyword" }),
-    msg("cache", { $context: "settings search keyword" }),
-    msg("legal", { $context: "settings search keyword" }),
-    msg("privacy", { $context: "settings search keyword" }),
-    msg("terms", { $context: "settings search keyword" }),
-    msg("open source licenses", { $context: "settings search keyword" }),
-  ],
 } satisfies Partial<Record<SettingsPageTarget | "account", readonly string[]>>;
 const termsById: ReadonlyMap<string, readonly string[]> = new Map(
   Object.entries(SETTINGS_SEARCH_TERMS),
@@ -103,6 +91,7 @@ const termsById: ReadonlyMap<string, readonly string[]> = new Map(
 export interface SettingsSearchRow {
   readonly id: string;
   readonly label: string;
+  readonly children?: readonly SettingsSearchRow[];
 }
 
 export interface SettingsSearchSection<Row extends SettingsSearchRow> {
@@ -111,8 +100,8 @@ export interface SettingsSearchSection<Row extends SettingsSearchRow> {
 }
 
 /**
- * Keeps the rows whose label, section, or page contents match `query`, in list order, and drops
- * sections left empty. Matching is the command palette's, so both searches agree.
+ * Keeps rows in list order when their label, children, section, or page contents match `query`.
+ * Keeping a matching child's group preserves its device context.
  */
 export function filterSettingsSections<
   Row extends SettingsSearchRow,
@@ -129,6 +118,7 @@ export function filterSettingsSections<
             normalizedQuery,
             [
               row.label,
+              ...(row.children ?? []).map((child) => child.label),
               ...(section ? [section] : []),
               ...(termsById.get(row.id) ?? []).map((term) => resolve(term)),
             ],

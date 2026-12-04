@@ -1,10 +1,12 @@
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
-import { use } from "react";
-import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
+import { use, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  NativePrimaryColumnContext,
+  NativeWorkspaceTabActivityContext,
+} from "../../native/v5-workspace-context";
 import { useNavigation } from "@react-navigation/native";
-import { useMemo, useState } from "react";
-import { Platform } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -19,7 +21,7 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
-import { AndroidHomeFabLayout } from "./AndroidHomeFab";
+import { WorkspaceListInsets } from "../layout/workspace/WorkspaceListInsets";
 import { HomeScreen } from "./HomeScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
@@ -46,10 +48,57 @@ import { RecentChats } from "./RecentChats";
 
 export function HomeRouteScreen() {
   const tab = useWorkspaceTabs()?.state.selectedTab;
+  if (Platform.OS === "android") return <AndroidHomeTabs showRecent={tab === "recent"} />;
   return tab === "recent" ? <RecentChats /> : <ProjectChats />;
 }
 
+function AndroidHomeTabs({ showRecent }: { readonly showRecent: boolean }) {
+  const [recentReady, setRecentReady] = useState(showRecent);
+  if (showRecent && !recentReady) setRecentReady(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares the recent list after the initial screen has rendered
+  useEffect(() => {
+    if (recentReady) return;
+    const handle = requestIdleCallback(() => setRecentReady(true), { timeout: 2_000 });
+    return () => cancelIdleCallback(handle);
+  }, [recentReady]);
+
+  return (
+    <View style={styles.tabArea}>
+      <AndroidHomeTab active={!showRecent}>
+        <ProjectChats />
+      </AndroidHomeTab>
+      {recentReady ? (
+        <AndroidHomeTab active={showRecent}>
+          <RecentChats />
+        </AndroidHomeTab>
+      ) : null}
+    </View>
+  );
+}
+
+function AndroidHomeTab(props: { readonly active: boolean; readonly children: ReactNode }) {
+  const { active } = props;
+  return (
+    <NativeWorkspaceTabActivityContext value={{ active, isActive: () => active }}>
+      <View
+        // Keep the scroll view measured so returning to a tab only changes its visibility.
+        style={[StyleSheet.absoluteFill, active ? null : styles.hiddenTab]}
+        pointerEvents={active ? "auto" : "none"}
+        importantForAccessibility={active ? "auto" : "no-hide-descendants"}
+      >
+        {props.children}
+      </View>
+    </NativeWorkspaceTabActivityContext>
+  );
+}
+
+const styles = StyleSheet.create({
+  tabArea: { flex: 1 },
+  hiddenTab: { opacity: 0 },
+});
+
 function ProjectChats() {
+  const [arranging, setArranging] = useState(false);
   const gt = useGT();
   const m = useMessages();
   const nativePrimaryColumn = use(NativePrimaryColumnContext);
@@ -168,7 +217,7 @@ function ProjectChats() {
   }
 
   return (
-    <AndroidHomeFabLayout onStartNewTask={startNewTask}>
+    <WorkspaceListInsets>
       <>
         <WorkspaceListHeader
           accessibilityLabel={gt("{product}, {title}", {
@@ -184,17 +233,26 @@ function ProjectChats() {
           }}
           filter={{
             customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
-            items: buildHomeListFilterMenuItems(
-              {
-                environments,
-                projects: projectFilterOptions,
-                selectedEnvironmentId,
-                selectedProjectKey,
-                onEnvironmentChange: setSelectedEnvironmentId,
-                onProjectChange: setSelectedProjectKey,
-              },
-              m,
-            ),
+            items: [
+              ...buildHomeListFilterMenuItems(
+                {
+                  environments,
+                  projects: projectFilterOptions,
+                  selectedEnvironmentId,
+                  selectedProjectKey,
+                  onEnvironmentChange: setSelectedEnvironmentId,
+                  onProjectChange: setSelectedProjectKey,
+                },
+                m,
+              ),
+              ...(Platform.OS === "android" && !searchQuery.trim() && threads.length > 0
+                ? [{
+                    id: "arrange-chats",
+                    title: gt("Arrange threads"),
+                    onPress: () => setArranging(true),
+                  }]
+                : []),
+            ],
           }}
         />
 
@@ -232,7 +290,7 @@ function ProjectChats() {
               },
             });
           }}
-          onStartNewTask={startNewTask}
+          onCloseArrangement={arranging ? () => setArranging(false) : undefined}
           pendingTasks={pendingTasks}
           projectGroupingMode={listOptions.projectGroupingMode}
           projects={projects}
@@ -246,6 +304,6 @@ function ProjectChats() {
         />
         <ThreadUndoNotice visible={visible} />
       </>
-    </AndroidHomeFabLayout>
+    </WorkspaceListInsets>
   );
 }

@@ -8,7 +8,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
-import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { Button } from "../../components/ui/Button";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { buildPairingUrl, parsePairingUrl, safePairingTarget } from "./pairing";
@@ -100,7 +100,6 @@ function PairingForm({
   );
   const connecting = isSubmitting || autoConnect.connecting;
   const pairingConnectionError = submitError ?? autoConnect.error;
-  const headerIconColor = useUniwindTheme()["--color-icon"];
 
   const connectDisabled = connecting || !hostInput.trim() || !codeInput.trim();
 
@@ -130,9 +129,7 @@ function PairingForm({
     try {
       safePairingTarget(pairingUrl);
     } catch {
-      setSubmitError(
-        gt("Enter a trusted HTTPS address. For SSH forwarding, use the loopback address."),
-      );
+      setSubmitError(gt("Check the address. Use HTTPS, or the local address for an SSH tunnel."));
       return;
     }
     setOwnAttempt(true);
@@ -140,7 +137,17 @@ function PairingForm({
     setIsSubmitting(true);
     const outcome = await onConnectPress(pairingUrl, routeFor);
     setIsSubmitting(false);
-    setSubmitError(outcome.error);
+    if (outcome.error) {
+      const title =
+        outcome.step === "address"
+          ? gt("Check the address")
+          : outcome.step === "code"
+            ? gt("Check the pairing code")
+            : outcome.step === "host"
+              ? gt("Check the Mac and connection route")
+              : gt("Connection failed");
+      setSubmitError(`${title} · ${outcome.error}`);
+    }
     void Haptics.notificationAsync(
       outcome.ok
         ? Haptics.NotificationFeedbackType.Success
@@ -157,27 +164,11 @@ function PairingForm({
     }
   };
 
+  const addLabel = routeFor ? gt("Add route") : gt("Add environment");
+  const connectLabel = routeFor ? gt("Add route") : gt("Connect");
   return (
     <SettingsScreen
-      title={
-        linked
-          ? gt("Connect to {environment}", { environment: linked.label })
-          : gt("Add environment")
-      }
-      actions={[
-        {
-          accessibilityLabel: connecting
-            ? gt("Connecting", { $context: "connection status" })
-            : gt("Add environment"),
-          loading: connecting,
-          icon: "checkmark",
-          tintColor: headerIconColor,
-          disabled: connectDisabled,
-          onPress: () => {
-            void handleSubmit();
-          },
-        },
-      ]}
+      title={linked ? gt("Connect to {environment}", { environment: linked.label }) : addLabel}
     >
       <ScrollView
         nestedScrollEnabled
@@ -268,6 +259,14 @@ function PairingForm({
                       ))}
             </Text>
           </View>
+          <Button
+            label={connectLabel}
+            fullWidth
+            tone="primary"
+            disabled={connectDisabled}
+            loading={connecting}
+            onPress={() => void handleSubmit()}
+          />
         </View>
       </ScrollView>
     </SettingsScreen>

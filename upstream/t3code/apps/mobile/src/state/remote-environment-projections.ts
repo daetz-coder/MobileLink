@@ -1,3 +1,4 @@
+import { displayEnvironmentLabel } from "@t3tools/client-runtime/state/presentation";
 import type {
   EnvironmentPresentation,
   PreparedConnection,
@@ -61,7 +62,7 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
       previousPrepared = prepared;
       previous = {
         environmentId,
-        environmentLabel: presentation.entry.target.label,
+        environmentLabel: displayEnvironmentLabel(environmentId, presentation.entry.target.label, presentation.serverConfig?.environment?.label),
         pairingUrl: displayUrl,
         displayUrl,
         httpBaseUrl,

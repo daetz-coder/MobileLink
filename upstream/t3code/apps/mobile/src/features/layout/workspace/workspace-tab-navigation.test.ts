@@ -241,13 +241,13 @@ describe("Settings links", () => {
     const screens = {
       Home: "",
       Settings: "settings",
-      SettingsAbout: "settings/about",
+      SettingsOpenSourceLicenses: "settings/open-source-licenses",
       SettingsAppearance: "settings/appearance",
     };
     const router = StackRouter({});
     const options = { routeNames: Object.keys(screens), routeParamList: {}, routeGetIdList: {} };
     const open = router.getRehydratedState(
-      { index: 2, routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAbout" }] },
+      { index: 2, routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsOpenSourceLicenses" }] },
       options,
     );
     const follow = (path: string) => {

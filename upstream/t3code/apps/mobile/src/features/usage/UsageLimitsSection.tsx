@@ -19,7 +19,7 @@ import {
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useMessages, Var } from "gt-react-native";
+import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { type ReactNode, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
 import { Pressable, View } from "react-native";
@@ -187,8 +187,11 @@ export function AccountLimits(props: {
   const providerColor = useBarColor(props.driver);
   const color = normalizeProviderAccentColor(props.accentColor) ?? providerColor;
   const m = useMessages();
+  const gt = useGT();
+  const locale = useLocale();
   if (!limits) return null;
-  const notice = limitsNotice(limits, m);
+  const balances = limits.balances ?? [];
+  const notice = balances.length ? null : limitsNotice(limits, m);
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
@@ -221,6 +224,14 @@ export function AccountLimits(props: {
           ))}
         </View>
       )}
+      {balances.map(({ currency, amount }) => (
+        <View key={currency} className="flex-row justify-between gap-2">
+          <Text className="text-sm text-foreground-muted">{gt("API balance")}</Text>
+          <Text className="text-sm font-t3-medium tabular-nums text-foreground">
+            {new Intl.NumberFormat(locale, { style: "currency", currency }).format(amount)}
+          </Text>
+        </View>
+      ))}
       {externalUsage ? (
         <Pressable
           accessibilityRole="link"

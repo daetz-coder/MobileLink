@@ -27,15 +27,16 @@ function clampZoom(zoom: Zoom, size: Size): Zoom {
 
 type ZoomableImagePressableProps = Omit<ComponentProps<typeof Pressable>, "children"> & {
   readonly children: ReactNode;
+  readonly onPinchStart?: () => void;
 };
 
 /**
  * Inline chat image that pinch-zooms in place on iOS. Key it by image source so a
  * new source starts at fit; ordinary rerenders keep the zoom and offset.
  */
-export function ZoomableImagePressable(props: ZoomableImagePressableProps) {
+export function ZoomableImagePressable({ onPinchStart, ...props }: ZoomableImagePressableProps) {
   if (Platform.OS !== "ios") return <Pressable {...props} />;
-  return <IosZoomableImagePressable {...props} />;
+  return <IosZoomableImagePressable {...props} onPinchStart={onPinchStart} />;
 }
 
 function IosZoomableImagePressable({
@@ -43,6 +44,7 @@ function IosZoomableImagePressable({
   onTouchStart,
   onPress,
   onLayout,
+  onPinchStart,
   ...pressableProps
 }: ZoomableImagePressableProps) {
   const gestured = useRef(false);
@@ -55,6 +57,10 @@ function IosZoomableImagePressable({
 
   const markGestured = useEffectEvent(() => {
     gestured.current = true;
+  });
+  const startPinch = useEffectEvent(() => {
+    gestured.current = true;
+    onPinchStart?.();
   });
   const [gesture] = useState(() => {
     // Focal points arrive in the untransformed frame; the transform is about its center.
@@ -69,7 +75,7 @@ function IosZoomableImagePressable({
           scale: event.scale,
           pointers: event.numberOfPointers,
         });
-        runOnJS(markGestured)();
+        runOnJS(startPinch)();
       })
       .onUpdate((event) => {
         const frame = size.get();

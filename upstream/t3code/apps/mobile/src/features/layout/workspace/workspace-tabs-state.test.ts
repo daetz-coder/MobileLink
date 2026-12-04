@@ -1,3 +1,4 @@
+import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { act, createElement, createContext, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -7,7 +8,6 @@ import {
   workspaceTabsReducer,
   shouldRestoreNativeSearch,
   workspaceTabForNativeSlot,
-  resolveWorkspaceTabOrder,
   workspaceSearchBottomClearance,
   workspaceDockBottomClearance,
   workspaceUsesColumns,
@@ -64,10 +64,7 @@ describe("workspace root navigation", () => {
   });
 
   it("keeps the registered defaults while customization is unavailable", () => {
-    expect(resolveWorkspaceTabOrder(undefined)).toEqual(["threads", "recent"]);
-    expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual(
-      resolveWorkspaceTabOrder(undefined),
-    );
+    expect(NAVIGATION_TAB_ORDER).toEqual(["threads", "recent"]);
   });
 
   it("retains separate queries and positions across tabs, and cancels only the current search", () => {
@@ -254,7 +251,6 @@ vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
 }));
-vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
 vi.mock("./AndroidWorkspaceNavigation", () => ({
   AndroidWorkspaceNavigation: () => null,
   FloatingWorkspaceTabs: () => null,

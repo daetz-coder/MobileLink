@@ -1,32 +1,39 @@
-import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
-import {
-  NAVIGATION_TAB_ICONS,
-  WORKSPACE_TAB_LABELS,
-  useNavigationTabOrder,
-  useHiddenNavigationTabs,
-} from "../layout/workspace/navigation-tabs";
+import { AsyncResult } from "effect/reactivity";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useVersionSettingsRows } from "./useVersionSettingsRow";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
-import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { useNavigationState } from "@react-navigation/native";
-import { use, type ComponentProps } from "react";
+import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
+import type { ServerProvider } from "@t3tools/contracts";
+import { use, useState, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { environmentPresentations } from "../../state/presentation";
+import { useConnectionsReady } from "../../state/workspace";
+import { ProviderIcon } from "../../components/ProviderIcon";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { cn } from "../../lib/cn";
+import { connectionTone } from "../connection/connectionTone";
+import { useRenameEnvironment } from "../connection/ConnectionEnvironmentRow";
+import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import { openSettings } from "./settings-navigation";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
-import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -60,7 +67,7 @@ function useSettingsListPlacement() {
 }
 
 function SettingsListContent() {
-  return <LocalSettingsRouteScreen />;
+  return <SettingsList />;
 }
 
 export function SettingsListScreen(props: {
@@ -69,14 +76,12 @@ export function SettingsListScreen(props: {
 }) {
   const gt = useGT();
   const workspace = useWorkspaceTabs();
-  const environmentMenu = useSettingsEnvironmentMenu();
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className="flex-1 bg-screen">
         <SettingsScreen
           title={gt("Settings")}
           workspaceRoot={props.sidebar}
-          menus={[environmentMenu]}
           search={
             workspace
               ? {
@@ -95,35 +100,178 @@ export function SettingsListScreen(props: {
   );
 }
 
-type SettingsListRow = ComponentProps<typeof SettingsRow> & { readonly id: string };
+type SettingsListRow = ComponentProps<typeof SettingsRow> & {
+  readonly id: string;
+  readonly children?: readonly SettingsListRow[];
+  readonly expanded?: boolean;
+};
 
 interface SettingsListSection {
   readonly title?: string;
   readonly rows: readonly SettingsListRow[];
 }
 
-function LocalSettingsRouteScreen() {
+const connectionGuides = {
+  codex: [
+    msg("On your Mac, open Codex, sign in and start a chat in a project."),
+    msg("In MobileLink, open Manage environments and pair the Mac using its connection address and pairing key."),
+    msg("Open Chats and select the same project to continue the conversation."),
+  ],
+  dsh: [
+    msg("On your Mac, open DeepSeek Harness and enable Mobile access → LAN."),
+    msg("In the MobileLink project on your Mac, run node scripts/harness-setup.mjs pair followed by the Harness local HTTP address. Restart the bridge."),
+    msg("On your phone, open New chat and select DeepSeek Harness on the paired Mac."),
+  ],
+  claudeAgent: [
+    msg("On your Mac, open a terminal in your project and run claude."),
+    msg("Sign in when prompted and send a message to create a Claude Code session."),
+    msg("In MobileLink, pair the Mac under Manage environments, then open the session in Chats."),
+  ],
+} as const;
+
+function useConnectionStatusSections(): SettingsListSection[] {
   const gt = useGT();
-  const { savedConnectionsById } = useSavedRemoteConnections();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const ready = useConnectionsReady();
+  const [expandedDevices, setExpandedDevices] = useState<Record<string, boolean>>({});
+  const { connectedEnvironments: environments, onUpdateEnvironment } = useRemoteConnections();
+  const rename = useRenameEnvironment(onUpdateEnvironment);
+  const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  const deviceRows: SettingsListRow[] = [];
+  for (const environment of environments) {
+    const { environmentId, environmentLabel, connectionState, isEnabled } = environment;
+    const connected = isEnabled && connectionState === "connected";
+    const providers = providersByEnvironment.get(environmentId);
+    const agents: SettingsListRow[] = (providers ?? []).map((provider) => {
+      const status = connected
+        ? agentStatus(provider, m)
+        : { value: gt("Device disconnected"), tone: "muted" as const };
+      const driver: string = provider.driver;
+      const guide = environmentId.startsWith("mobilecodex-") &&
+        (driver === "codex" || driver === "dsh" || driver === "claudeAgent")
+        ? connectionGuides[driver] : undefined;
+      const label = resolveProviderInstanceDisplayName(provider);
+      return {
+        id: `agent:${provider.instanceId}`,
+        icon: undefined,
+        leading: (
+          <View className="flex-row items-center">
+            <AgentStatusDot tone={status.tone} />
+            <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={20} />
+          </View>
+        ),
+        label,
+        ...(guide ? {
+          onPress: () => Dialog.confirm({
+            title: gt("Connect {provider}", { provider: label }),
+            message: guide.map((step, index) => `${index + 1}. ${m(step)}`).join("\n\n"),
+            confirmText: gt("Connection settings"),
+            cancelText: gt("Close"),
+            inlineActions: true,
+            onConfirm: () => openSettings(navigation, "SettingsEnvironments", { environmentId }),
+          }),
+        } : {}),
+        value: status.value,
+        valuePosition: "trailing",
+      };
+    });
+    if (connected && agents.length === 0) {
+      agents.push({
+        id: "agent-status",
+        icon: undefined,
+        label: providers ? gt("No Agent status reported") : gt("Checking Agent status"),
+      });
+    }
+    const expanded = expandedDevices[environmentId] === true;
+    deviceRows.push({
+      id: `device:${environmentId}`,
+      icon: "desktopcomputer",
+      label: environmentLabel,
+      value: connected
+        ? undefined
+        : isEnabled || connectionState === "unsupported"
+          ? connectionTone(connectionState, undefined, m).label
+          : m(msg("Off", { $context: "environment is switched off" })),
+      valuePosition: "trailing",
+      onPress: () => setExpandedDevices((previous) => ({ ...previous, [environmentId]: !expanded })),
+      children: environment.isRelayManaged ? agents : [...agents, {
+        id: "rename:" + environmentId,
+        icon: "pencil",
+        label: gt("Rename"),
+        onPress: () => rename(environment),
+      }],
+      expanded,
+    });
+  }
+  if (ready && environments.length === 0) {
+    deviceRows.push({
+      id: "agent-status:no-devices",
+      icon: undefined,
+      label: gt("Connect a device to see its Agents."),
+    });
+  }
+  return [
+    {
+      title: gt("Device connections"),
+      rows: [
+        ...deviceRows,
+        ready && environments.length === 0
+          ? {
+              id: "SettingsEnvironmentNew",
+              icon: "plus",
+              label: gt("Add environment"),
+              onPress: () => openSettings(navigation, "SettingsEnvironmentNew"),
+            }
+          : {
+              id: "SettingsEnvironments",
+              icon: "slider.horizontal.3",
+              label: gt("Manage environments"),
+              target: "SettingsEnvironments",
+            },
+      ],
+    },
+  ];
+}
+
+const agentStatusColors = {
+  ready: "bg-adaptive-emerald-700-300",
+  warning: "bg-warning-foreground",
+  muted: "bg-foreground-muted",
+} as const;
+
+type AgentStatusTone = keyof typeof agentStatusColors;
+
+function AgentStatusDot({ tone }: { readonly tone: AgentStatusTone }) {
   return (
-    <SettingsList
-      connections={[environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length)]}
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className={cn("absolute -left-3 size-1.5 rounded-full opacity-75", agentStatusColors[tone])}
     />
   );
 }
 
-function environmentsRow(label: string, count: number): SettingsListRow {
-  return {
-    id: "SettingsEnvironments",
-    icon: "desktopcomputer",
-    label,
-    value: `${count}`,
-    valuePosition: "trailing",
-    target: "SettingsEnvironments",
-  };
+function agentStatus(
+  provider: ServerProvider,
+  m: MessageResolver,
+): { readonly value: string; readonly tone: AgentStatusTone } {
+  if (!provider.enabled || provider.status === "disabled") {
+    return { value: m(msg("Disabled")), tone: "muted" };
+  }
+  if (!provider.installed) return { value: m(msg("Not installed")), tone: "muted" };
+  if (provider.auth.status === "unauthenticated") {
+    return { value: m(msg("Sign-in required")), tone: "warning" };
+  }
+  if (provider.availability === "unavailable" || provider.status === "error") {
+    return { value: m(msg("Unavailable", { $context: "agent status" })), tone: "muted" };
+  }
+  return provider.status === "warning"
+    ? { value: m(msg("Needs attention")), tone: "warning" }
+    : { value: m(msg("Ready")), tone: "ready" };
 }
 
-function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {
+function SettingsList() {
   const gt = useGT();
   const m = useMessages();
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
@@ -135,14 +283,10 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
-  const overflowRows = useOverflowRows();
+  const connectionSections = useConnectionStatusSections();
   const indexSections = useSettingsIndexSections();
   const sections = filterSettingsSections(
-    [
-      { rows: overflowRows },
-      { title: gt("Connections"), rows: props.connections },
-      ...indexSections,
-    ],
+    [...connectionSections, ...indexSections],
     query,
     m,
   );
@@ -167,9 +311,20 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
-              {section.rows.map(({ id, ...row }) => (
-                <SettingsRow key={id} {...row} />
-              ))}
+              {section.rows.map(({ id, children, expanded, ...row }) =>
+                children?.length ? (
+                  <View key={id}>
+                    <SettingsRow {...row} expanded={Boolean(expanded || query.trim())} />
+                    {(expanded || query.trim()) && <View className="ml-7">
+                      {children.map(({ id: childId, ...child }) => (
+                        <SettingsRow key={childId} {...child} />
+                      ))}
+                    </View>}
+                  </View>
+                ) : (
+                  <SettingsRow key={id} {...row} />
+                ),
+              )}
             </SettingsSection>
           ))
         ) : (
@@ -186,37 +341,40 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const versionRows = useVersionSettingsRows();
+  const prefs = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const syncEnabled = AsyncResult.isSuccess(prefs) && prefs.value.androidBackgroundSync === true;
   const page = (
     target: SettingsPageTarget,
     icon: SettingsListRow["icon"],
     label: string,
-    extra?: Pick<SettingsListRow, "disabled" | "value">,
-  ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
+  ): SettingsListRow => ({ id: target, icon, label, target });
   return [
     {
+      title: gt("General"),
       rows: [
+        ...(Platform.OS === "android" ? [{
+          id: "android-background-sync",
+          icon: "arrow.clockwise" as const,
+          label: gt("Background sync"),
+          accessory: <ThemedSwitch
+            accessibilityLabel={gt("Background sync")}
+            accessibilityHint={gt("Sync running Mac tasks while MobileLink is in the background.")}
+            style={{ marginVertical: -8 }}
+            value={syncEnabled}
+            disabled={!AsyncResult.isSuccess(prefs)}
+            onValueChange={(value) => { void savePreferences({ androidBackgroundSync: value }); }} />,
+        }] : []),
+        page("SettingsUsage", "chart.bar.xaxis", gt("Usage")),
+        page("SettingsMacAdmin", "terminal", gt("Mac administration")),
         page("SettingsAppearance", "paintbrush", gt("Appearance")),
         page("SettingsLanguage", "globe", gt("Language")),
-        page("SettingsArchive", "archivebox", gt("Archive")),
-        page("SettingsDiagnostics", "stethoscope", gt("Diagnostics")),
-        page("SettingsAbout", "info.circle", gt("About")),
       ],
     },
+    {
+      title: gt("About"),
+      rows: versionRows,
+    },
   ];
-}
-
-function useOverflowRows(): SettingsListRow[] {
-  const m = useMessages();
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
-  const { layout } = useAdaptiveWorkspaceLayout();
-  const tabs =
-    Platform.OS === "android" && layout.usesSplitView ? [] : overflowNavigationTabs(order, hidden);
-  const selectTab = useSelectWorkspaceTab();
-  return tabs.map((tab) => ({
-    id: tab,
-    icon: NAVIGATION_TAB_ICONS[tab],
-    label: m(WORKSPACE_TAB_LABELS[tab]),
-    onPress: () => selectTab(tab),
-  }));
 }

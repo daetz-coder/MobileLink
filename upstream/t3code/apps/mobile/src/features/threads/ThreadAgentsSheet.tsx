@@ -58,7 +58,11 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const gt = useGT();
   const messages = useMessages();
   const turn = useThreadTurnSubagents(target);
-  const subagents = turn?.subagents ?? [];
+  const subagents = useMemo(() => {
+    const priority = (status: OrchestrationV2Subagent["status"]) =>
+      status === "failed" ? 0 : ["running", "waiting", "pending"].includes(status) ? 1 : 2;
+    return [...(turn?.subagents ?? [])].sort((a, b) => priority(a.status) - priority(b.status));
+  }, [turn?.subagents]);
   const hasLiveAgent = (turn?.liveCount ?? 0) > 0;
   const workflowGroups = useMemo(
     () =>

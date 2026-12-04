@@ -271,8 +271,8 @@ export function FloatingWorkingControl(props: {
         >
           {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
           <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
-          <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {agents.label}
+          <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+            {gt("Agents · {status}", { status: agents.label })}
           </Text>
         </Pressable>
       ) : null}
@@ -293,7 +293,7 @@ export function FloatingWorkingControl(props: {
           ) : null}
           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
           <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {gt("{count, plural, other {{count} queued}}", { count: props.queuedCount })}
+            {gt("Queue · {count}", { count: props.queuedCount })}
           </Text>
         </Pressable>
       ) : null}

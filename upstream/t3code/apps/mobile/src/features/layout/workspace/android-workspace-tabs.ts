@@ -19,8 +19,11 @@ export function androidWorkspaceTabNavigationState(
   tab: AndroidWorkspaceNavigationTab,
   columns = false,
 ) {
-  const home = androidWorkspaceNavigationState(state);
-  if (tab !== "settings") return home;
+  if (tab !== "settings") {
+    return state.routes.length === 1 && state.routes[0]?.name === "Home"
+      ? state
+      : androidWorkspaceNavigationState(state);
+  }
   const page = columns
     ? rememberedSettingsPage(workspaceSelectionsIn(state.routes, {}))
     : undefined;

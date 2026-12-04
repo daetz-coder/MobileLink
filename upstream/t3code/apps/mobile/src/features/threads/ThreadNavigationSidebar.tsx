@@ -1,4 +1,5 @@
-import { useProjectThreadSections, ProjectThreadSection } from "./ProjectThreadSection";
+import { ProjectChatArrangement } from "./ProjectChatArrangement";
+import { useProjectChatOrder, useProjectThreadSections, ProjectThreadSection } from "./ProjectThreadSection";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -59,7 +60,6 @@ import {
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import {
@@ -124,7 +124,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const drawerColor = materialTheme["--color-drawer"];
 
   const insets = useSafeAreaInsets();
-  const { fabClearance, fabSize } = useAndroidControlSizing();
+  const { fabSize } = useAndroidControlSizing();
   const projects = useProjects();
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
@@ -265,6 +265,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const { order, recentThreadKeys, reorder, setSort, folderSort, loaded: chatOrderLoaded } =
+    useProjectChatOrder(threads, props.visible, now);
   const {
     layout: threadListV2Layout,
     items: flatItems,
@@ -283,6 +285,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     activeReorderEnvironmentIds,
     queuedThreadKeys,
     settledLimit: settledVisibleCount,
+    recentThreadKeys,
     now,
     pendingOrder,
     shelfPreferencesLoaded,
@@ -292,11 +295,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settledShelfExpanded: true,
     selectedThreadKey,
   });
-  const { items: threadListV2Items, toggle } = useProjectThreadSections(
+  const [arranging, setArranging] = useState(false);
+  const { items: threadListV2Items, toggle, groups } = useProjectThreadSections(
     flatItems,
     projects,
     Boolean(props.searchQuery.trim()),
+    order,
   );
+  const canArrange = chatOrderLoaded && !props.searchQuery.trim() && groups.length > 0;
   const listItems: readonly SidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
       ? [
@@ -343,9 +349,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const handleScrollBeginDrag = () => {
     openSwipeableRef.current?.close();
   };
-  const onFabScroll = useFabScroll();
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
-    onScroll: onFabScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
@@ -463,7 +467,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
             pinningSupported={
               pinningEnvironmentIds.has(thread.environmentId) ||
-              (thread.modelSelection.instanceId === "dsh" && thread.id.startsWith("dsh:"))
+              (thread.modelSelection.instanceId === "dsh" && thread.id.startsWith("dsh:")) ||
+              (thread.modelSelection.instanceId === "claudeAgent" && thread.id.startsWith("claude:"))
             }
             autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
             reorderSupported={
@@ -543,17 +548,26 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
       filter={{
         customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
-        items: buildHomeListFilterMenuItems(
-          {
-            environments,
-            projects: projectFilterOptions,
-            selectedEnvironmentId: options.selectedEnvironmentId,
-            selectedProjectKey,
-            onEnvironmentChange: setSelectedEnvironmentId,
-            onProjectChange: setSelectedProjectKey,
-          },
-          messages,
-        ),
+        items: [
+          ...buildHomeListFilterMenuItems(
+            {
+              environments,
+              projects: projectFilterOptions,
+              selectedEnvironmentId: options.selectedEnvironmentId,
+              selectedProjectKey,
+              onEnvironmentChange: setSelectedEnvironmentId,
+              onProjectChange: setSelectedProjectKey,
+            },
+            messages,
+          ),
+          ...(Platform.OS === "android" && canArrange
+            ? [{
+                    id: "arrange-chats",
+                    title: gt("Arrange threads"),
+                    onPress: () => setArranging(true),
+                  }]
+            : []),
+        ],
       }}
       sidebar={{
         width: props.width,
@@ -681,7 +695,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 contentContainerStyle={{
                   paddingBottom: floatingTabsEnabled
                     ? FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
-                    : Math.max(insets.bottom, 16) + fabClearance - insets.bottom,
+                    : Math.max(insets.bottom, 16) - insets.bottom,
                   paddingTop: 6,
                 }}
                 keyboardDismissMode="on-drag"
@@ -698,6 +712,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         )}
       </View>
       {header}
+      {arranging && props.visible ? (
+        <ProjectChatArrangement
+          groups={groups}
+          folderSort={folderSort}
+          onReorder={reorder}
+          onSort={setSort}
+          onClose={() => setArranging(false)}
+        />
+      ) : null}
       <ThreadUndoNotice visible={props.visible} />
     </View>
   );

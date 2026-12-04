@@ -19,8 +19,6 @@ interface UploadCredentials {
 const isPlatform = (value: unknown): value is MobilePlatform =>
   value === "ios" || value === "android";
 
-const readJson = (path: string): unknown => JSON.parse(NodeFS.readFileSync(path, "utf8"));
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -46,31 +44,6 @@ export function parseCredentials(value: string | undefined): UploadCredentials |
     );
   }
   return { endpoint, bucketName, accessKeyId, secretAccessKey };
-}
-
-/** One map per update `eas update --emit-metadata` published, next to the bundle `metadata.json` names. */
-export function otaSourceMapUploads(distDir: string): ReadonlyArray<SourceMapUpload> {
-  const metadata = readJson(NodePath.join(distDir, "metadata.json"));
-  const easMetadata = readJson(NodePath.join(distDir, "eas-update-metadata.json"));
-  const fileMetadata = isRecord(metadata) ? metadata.fileMetadata : undefined;
-  const updates = isRecord(easMetadata) ? easMetadata.updates : undefined;
-  if (!isRecord(fileMetadata) || !Array.isArray(updates)) {
-    throw new Error(`${distDir} is missing Expo export or EAS update metadata.`);
-  }
-  return updates.flatMap((update): Array<SourceMapUpload> => {
-    if (!isRecord(update) || !isPlatform(update.platform) || typeof update.id !== "string") {
-      return [];
-    }
-    const platformFiles = fileMetadata[update.platform];
-    const bundle = isRecord(platformFiles) ? platformFiles.bundle : undefined;
-    if (typeof bundle !== "string") return [];
-    return [
-      {
-        key: mobileSourceMapKey(update.platform, "ota", update.id),
-        path: NodePath.join(distDir, `${bundle}.map`),
-      },
-    ];
-  });
 }
 
 /** Android's Gradle plugin writes the map under the release variant; iOS to `SOURCEMAP_FILE` (eas.json). */

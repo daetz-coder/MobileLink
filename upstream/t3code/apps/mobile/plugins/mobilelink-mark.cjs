@@ -47,4 +47,11 @@ function writeAndroidVectors(res) {
     fs.writeFileSync(file, content);
   }
 }
-module.exports = { writeAndroidVectors, launchScene };
+module.exports = {
+  writeAndroidVectors,
+  launchScene,
+  markPaths: {
+    tile: { d: tilePath, fill: paper },
+    devices: { d: devicePath, stroke: ink, strokeWidth: Number(stroke) },
+  },
+};

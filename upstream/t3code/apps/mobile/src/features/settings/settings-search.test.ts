@@ -15,8 +15,10 @@ const SECTIONS = [
     title: "Interface",
     rows: [
       { id: "SettingsAppearance", label: "Appearance" },
+      { id: "SettingsLanguage", label: "Language" },
       { id: "SettingsKeyboard", label: "Keyboard" },
       { id: "SettingsVoice", label: "Voice" },
+      { id: "version", label: "Version" },
     ],
   },
   { title: "Code", rows: [{ id: "SettingsProjectOverview", label: "Projects" }] },
@@ -47,9 +49,14 @@ describe("filterSettingsSections", () => {
     },
     { query: "   ", expected: visible("") },
     { query: "appear", expected: [["Interface", ["Appearance"]]] },
+    { query: "english", expected: [["Interface", ["Language"]]] },
+    { query: "中文", expected: [["Interface", ["Language"]]] },
     { query: "KEYBOARD", expected: [["Interface", ["Keyboard"]]] },
     { query: "dark mode", expected: [["Interface", ["Appearance"]]] },
     { query: "microphone", expected: [["Interface", ["Voice"]]] },
+    { query: "version", expected: [["Interface", ["Version"]]] },
+    { query: "diagnostics", expected: [] },
+    { query: "client storage", expected: [] },
     { query: "agent credits", expected: [] },
     {
       query: "server settings",
@@ -70,5 +77,20 @@ describe("filterSettingsSections", () => {
 
   it("drops sections that start empty", () => {
     expect(filterSettingsSections([{ rows: [] }, ...SECTIONS], "").length).toBe(SECTIONS.length);
+  });
+
+  it("keeps an Agent under its device when searching by Agent name", () => {
+    const mac = {
+      id: "device:mac",
+      label: "Mac",
+      children: [{ id: "agent:codex", label: "Codex" }],
+    };
+    const pc = {
+      id: "device:pc",
+      label: "PC",
+      children: [{ id: "agent:claude", label: "Claude Code" }],
+    };
+    const devices = { title: "Device connections", rows: [mac, pc] };
+    expect(filterSettingsSections([devices], "claude")).toEqual([{ ...devices, rows: [pc] }]);
   });
 });

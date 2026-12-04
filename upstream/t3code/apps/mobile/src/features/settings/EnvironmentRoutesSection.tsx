@@ -1,4 +1,4 @@
-import { T, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -14,12 +14,7 @@ import {
   isLearned,
   pendingRouteOrder,
 } from "@t3tools/client-runtime/connection";
-import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
-import {
-  AUTH_SCOPE_OPTIONS,
-  sessionPermissionsUnavailableMessage,
-} from "@t3tools/shared/authScopeOptions";
-import { AsyncResult } from "effect/reactivity";
+import { type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -35,6 +30,7 @@ import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { connectionTone } from "../connection/connectionTone";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { EnvironmentConnectionCheck } from "./EnvironmentConnectionCheck";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -68,9 +64,6 @@ export function EnvironmentRoutesSection({
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
   const refusedRouteIds =
     useAtomValue(environmentPresentations.presentationAtom(environmentId))?.refusedRouteIds ?? [];
-  const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
-  const session = AsyncResult.getOrElse(sessionResult, () => null);
-  const [permissionsOpen, setPermissionsOpen] = useState(false);
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "route reorder");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "route removal");
   const [editing, setEditing] = useState(false);
@@ -141,58 +134,15 @@ export function EnvironmentRoutesSection({
     <SettingsSection
       title={gt("Routes")}
       trailing={
-        routes.length > 1 ? (
+        routes.length > 1 && (
           <Button
             label={editing ? gt("Done") : gt("Edit")}
             tone="text"
             onPress={() => setEditing((value) => !value)}
           />
-        ) : undefined
+        )
       }
     >
-      <SettingsActionRow
-        icon="checkmark.circle"
-        label={gt("Your permissions")}
-        onPress={() => setPermissionsOpen((open) => !open)}
-      />
-      {permissionsOpen ? (
-        <View className="gap-2 px-4 py-3">
-          {activeRouteId !== null &&
-          sessionResult._tag !== "Failure" &&
-          !sessionResult.waiting &&
-          session?.authenticated ? (
-            <>
-              <Text className="text-sm text-foreground-muted">
-                <T>
-                  Applies to the route marked In use. Other routes may have different permissions
-                  and have not been checked.
-                </T>
-              </Text>
-              {AUTH_SCOPE_OPTIONS.map(({ scope, title }) => (
-                <Text key={scope} className="text-sm text-foreground">
-                  {sessionGrantsScope(session, scope)
-                    ? gt("{scope}: Allowed", { scope: messages(title) })
-                    : gt("{scope}: Not granted", { scope: messages(title) })}
-                </Text>
-              ))}
-            </>
-          ) : (
-            <Text className="text-sm text-foreground-muted">
-              {sessionPermissionsUnavailableMessage(
-                {
-                  connected: activeRouteId !== null,
-                  failed: sessionResult._tag === "Failure",
-                  rejected:
-                    sessionResult._tag !== "Failure" &&
-                    !sessionResult.waiting &&
-                    session?.authenticated === false,
-                },
-                messages,
-              )}
-            </Text>
-          )}
-        </View>
-      ) : null}
       {routes.map((route, index) => {
         const id = connectionRouteId(route.target);
         const lifted = drag === null ? 0 : (heights.get(drag.id) ?? 0);
@@ -233,6 +183,7 @@ export function EnvironmentRoutesSection({
         );
       })}
       <SettingsActionRow icon="plus" label={gt("Add route")} onPress={onAddRoute} />
+      {environmentId.startsWith("mobilecodex-") ? <EnvironmentConnectionCheck environmentId={environmentId} /> : null}
     </SettingsSection>
   );
 }
@@ -256,6 +207,7 @@ function RouteRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const { route, lifted, offset } = props;
+  const [showAddress, setShowAddress] = useState(false);
   const address = connectionRouteAddress(route);
   const label =
     mobileCodexRouteLabel(address ?? "", messages) ?? connectionRouteLabelText(route, messages);
@@ -297,11 +249,15 @@ function RouteRow(props: {
       ) : props.editing ? (
         <View style={{ width: REMOVE_SIZE }} />
       ) : null}
-      <View
+      <Pressable
         accessible
+        accessibilityRole={address ? "button" : undefined}
+        accessibilityState={address ? { expanded: showAddress } : undefined}
+        disabled={!address || props.editing}
+        onPress={() => setShowAddress((open) => !open)}
         accessibilityLabel={[
           label,
-          address,
+          showAddress ? address : null,
           isLearned(route) ? gt("Found automatically") : null,
           props.inUse ? gt("In use") : null,
           props.refused ? gt("Sign-in refused") : null,
@@ -312,7 +268,7 @@ function RouteRow(props: {
           .join(", ")}
         className={cn(
           "min-w-0 flex-1 flex-row items-center gap-4 py-4 android:py-3",
-          address !== null ? "android:min-h-18" : "android:min-h-14",
+          "android:min-h-14",
           !props.editing && "pr-4",
         )}
       >
@@ -339,8 +295,8 @@ function RouteRow(props: {
               />
             ) : null}
           </View>
-          {address !== null ? (
-            <Text numberOfLines={1} className="text-sm text-foreground-muted">
+          {address !== null && showAddress ? (
+            <Text selectable className="text-sm text-foreground-muted">
               {isLearned(route) ? gt("{address} · found automatically", { address }) : address}
             </Text>
           ) : null}
@@ -348,7 +304,14 @@ function RouteRow(props: {
             <Text className="text-sm text-foreground-muted">{refusedHint}</Text>
           ) : null}
         </View>
-      </View>
+        {address && !props.editing ? (
+          <SymbolView
+            name={showAddress ? "chevron.up" : "chevron.down"}
+            size={14}
+            tintColorClassName="accent-icon-muted"
+          />
+        ) : null}
+      </Pressable>
       {props.editing ? (
         <SettingsDragHandle
           title={label}

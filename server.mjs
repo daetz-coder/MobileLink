@@ -15,6 +15,7 @@ import { installThreadUploads } from './scripts/thread-uploads.mjs'
 import { loadHarnessClient } from './scripts/harness-client.mjs'
 import { harnessConversations } from './scripts/harness-conversations.mjs'
 import { loadClaudeConversations } from './scripts/claude-conversations.mjs'
+import { loadAntigravityConversations } from './scripts/antigravity-conversations.mjs'
 import { discoverHarness } from './scripts/harness.mjs'
 import queue from './scripts/desktop-queue.cjs'
 
@@ -101,7 +102,10 @@ try {
 const claude = await loadClaudeConversations(state).catch(() => {
   console.error('Unable to load the local Claude Code bridge')
 })
-const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,harness,claude,signedAssets,uploads,state})
+const antigravity = await loadAntigravityConversations(state).catch(() => {
+  console.error('Unable to load the local Antigravity bridge')
+})
+const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,harness,claude,antigravity,signedAssets,uploads,state})
 app.use('*',serveStatic({root:'./dist'}))
 const server = serve({fetch:app.fetch,hostname:'127.0.0.1',port})
 const sockets = new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024},maxPayload:1024*1024})

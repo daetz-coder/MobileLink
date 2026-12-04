@@ -17,7 +17,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -62,7 +62,7 @@ function ArchivedThreadsHeader(props: {
         onChangeText: props.onSearchQueryChange,
         placeholder: gt("Search archived threads"),
         compactPlaceholder: gt("Search", { $context: "search field placeholder" }),
-        mode: "inline",
+        mode: "collapsible",
         compactToolbar: width < 700,
       }}
       menus={[
@@ -237,6 +237,15 @@ function ArchivedThreadRow(props: {
           </View>
         ) : null}
       </View>
+      {canOperateThread && (
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={gt("Unarchive {title}", { title: props.thread.title })}
+          onPress={props.onUnarchive}
+          className="min-h-11 justify-center px-2 active:opacity-70"
+        >
+          <Text className="text-xs font-t3-medium text-primary-text">{gt("Restore")}</Text>
+        </Pressable>
+      )}
     </View>
   );
   const containerStyle = {

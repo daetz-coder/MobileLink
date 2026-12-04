@@ -9,10 +9,25 @@ export function QueuedMessageIcon({
   readonly selected?: boolean;
   readonly count?: number;
 }) {
+  return <ThreadRowCount icon="tray.and.arrow.up" count={count} selected={selected} />;
+}
+
+export function ActiveSubagentCount({ count, selected = false }: {
+  readonly count: number;
+  readonly selected?: boolean;
+}) {
+  return count > 0 ? <ThreadRowCount icon="person.2" count={count} selected={selected} /> : null;
+}
+
+function ThreadRowCount({ icon, count, selected }: {
+  readonly icon: "tray.and.arrow.up" | "person.2";
+  readonly count: number;
+  readonly selected: boolean;
+}) {
   return (
-    <View className="flex-row items-center gap-0.5">
+    <View className="shrink-0 flex-row items-center gap-0.5">
       <SymbolView
-        name="tray.and.arrow.up"
+        name={icon}
         size={12}
         tintColorClassName={
           selected ? "accent-user-bubble-foreground-muted" : "accent-foreground-muted"

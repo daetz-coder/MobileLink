@@ -117,9 +117,18 @@ const providerLogos = [
   },
   {
     driverKind: "claudeAgent",
-    tintsIcon: false,
-    accent: "#D97757",
-    svg: providerSvg("0 0 256 257", [{ d: bundledPath("0 0 256 257"), fill: "#D97757" }]),
+    tintsIcon: true,
+    svg: providerSvg("0 0 256 257", [{ d: bundledPath("0 0 256 257"), fill: "#ffffff" }]),
+  },
+  {
+    driverKind: "antigravity",
+    tintsIcon: true,
+    svg: providerSvg("0 0 24 24", [{
+      d: mobileProviderIcon
+        .slice(mobileProviderIcon.indexOf('=== "antigravity"'))
+        .match(/\bd="([^"]+)"/)?.[1],
+      fill: "#ffffff",
+    }]),
   },
   ...packageClients.map(({ driverKind, icon }) => {
     const tintsIcon = icon.fill.light !== icon.fill.dark;
@@ -164,7 +173,5 @@ const providerSource = `\nexport const PROVIDER_CHIP_ICONS: Readonly<\n  Record<
       ({ driverKind, tintsIcon, accent }) =>
         `  ${driverKind}: {\n    source: require("../../assets/context-chip-icons/provider-${driverKind}.png"),\n    tintsIcon: ${tintsIcon},\n${accent ? `    accent: "${accent}",\n` : ""}  },`,
     )
-    .join(
-      "\n",
-    )}\n  antigravity: {\n    source: require("../../assets/antigravity.png"),\n    tintsIcon: false,\n    accent: "#5b87bf",\n  },\n};\n`;
+    .join("\n")}\n};\n`;
 NodeFS.writeFileSync(generatedModulePath, generatedSource + providerSource);

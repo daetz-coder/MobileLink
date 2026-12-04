@@ -1,6 +1,5 @@
 import { T } from "gt-react-native";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -11,16 +10,11 @@ type EnvironmentRowProps = ComponentProps<typeof ConnectionEnvironmentRow>;
 
 export function LocalEnvironmentList({
   environments,
-  expandedId,
-  onToggle,
+  renderRoutes,
   ...rowActions
-}: Pick<
-  EnvironmentRowProps,
-  "onReconnect" | "onRemove" | "onSetEnabled" | "onUpdate" | "opensDetails"
-> & {
+}: Pick<EnvironmentRowProps, "onReconnect" | "onRemove" | "onSetEnabled" | "onUpdate"> & {
   readonly environments: ReadonlyArray<EnvironmentRowProps["environment"]>;
-  readonly expandedId: EnvironmentId | null;
-  readonly onToggle: (environmentId: EnvironmentId) => void;
+  readonly renderRoutes?: (environment: EnvironmentRowProps["environment"]) => ReactNode;
 }) {
   if (environments.length === 0) {
     return (
@@ -48,15 +42,15 @@ export function LocalEnvironmentList({
   }
 
   return (
-    <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+    <View collapsable={false} className="gap-4">
       {environments.map((environment) => (
-        <View key={environment.environmentId} collapsable={false}>
-          <ConnectionEnvironmentRow
-            environment={environment}
-            expanded={expandedId === environment.environmentId}
-            onToggle={() => onToggle(environment.environmentId)}
-            {...rowActions}
-          />
+        <View
+          key={environment.environmentId}
+          collapsable={false}
+          className="overflow-hidden rounded-[24px] bg-grouped-card"
+        >
+          <ConnectionEnvironmentRow environment={environment} {...rowActions} />
+          {renderRoutes?.(environment)}
         </View>
       ))}
     </View>

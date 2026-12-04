@@ -1,16 +1,18 @@
 import { useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SettingsScreen } from "./components/SettingsScreen";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
-import { splitEnvironmentSections } from "../connection/environmentSections";
+import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 
-export function SettingsEnvironmentsRouteScreen() {
+export function SettingsEnvironmentsRouteScreen({
+  route,
+}: StaticScreenProps<{ environmentId?: EnvironmentId } | undefined>) {
   const gt = useGT();
   const {
     connectedEnvironments,
@@ -21,15 +23,13 @@ export function SettingsEnvironmentsRouteScreen() {
   } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const environmentSections = splitEnvironmentSections({
-    connectedEnvironments,
-    cloudEnvironments: null,
-  });
-  const localEnvironments = environmentSections.localEnvironments;
+  const focusId = route.params?.environmentId;
+  const environments = focusId
+    ? [...connectedEnvironments].sort(
+        (a, b) => Number(b.environmentId === focusId) - Number(a.environmentId === focusId),
+      )
+    : connectedEnvironments;
   const headerIconColor = useUniwindTheme()["--color-icon"];
-  const openEnvironment = (environmentId: EnvironmentId) => {
-    navigation.navigate("SettingsEnvironmentDetail", { environmentId });
-  };
   return (
     <SettingsScreen
       title={gt("Environments")}
@@ -53,10 +53,18 @@ export function SettingsEnvironmentsRouteScreen() {
         }}
       >
         <LocalEnvironmentList
-          environments={localEnvironments}
-          expandedId={null}
-          onToggle={openEnvironment}
-          opensDetails
+          environments={environments}
+          renderRoutes={(environment) => (
+            <EnvironmentRoutesSection
+              environmentId={environment.environmentId}
+              connected={environment.connectionState === "connected"}
+              onAddRoute={() =>
+                navigation.navigate("SettingsEnvironmentNew", {
+                  routeFor: environment.environmentId,
+                })
+              }
+            />
+          )}
           onReconnect={onReconnectEnvironment}
           onRemove={onRemoveEnvironmentPress}
           onSetEnabled={onSetEnvironmentEnabled}
