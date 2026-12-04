@@ -25,7 +25,7 @@ function fakeLaunch(scripted) {
   return { launch, calls }
 }
 
-function fakeAcpLaunch(server) {
+function fakeAcpLaunch(server, { exitCode = 0 } = {}) {
   const calls = []
   const launch = (binary, args, options) => {
     calls.push({ binary, args, cwd: options.cwd })
@@ -41,7 +41,7 @@ function fakeAcpLaunch(server) {
     const kill = child.kill
     child.kill = () => {
       kill()
-      child.emit('close', 0)
+      if (exitCode !== null) child.emit('close', exitCode)
     }
     child.stdin.on('data', (chunk) => {
       buffer += chunk.toString()
@@ -226,6 +226,55 @@ test('antigravity supervised turns ask the phone before guarded tools', async ()
     assert.equal(settled.projection.thread.pendingRuntimeRequest, null)
     assert.equal(settled.projection.thread.status, 'completed')
     assert.ok(calls[0].args.includes('acp'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('an ACP turn that finished stays completed when the CLI exits by signal', async () => {
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-acp-signal-'))
+  try {
+    const state = join(root, 'state')
+    const workspace = join(root, 'repo')
+    const fakeBin = join(root, 'agy')
+    mkdirSync(state, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n')
+    chmodSync(fakeBin, 0o755)
+
+    const { launch } = fakeAcpLaunch((child, message) => {
+      if (message.id === 1) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }) + '\n')
+      } else if (message.id === 2) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sessionId: 'acp-conv-signal' } }) + '\n')
+      } else if (message.id === 3) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 3, result: {} }) + '\n')
+      } else if (message.id === 4) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: {
+          sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' },
+        } } }) + '\n')
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 4, result: { stopReason: 'end_turn' } }) + '\n')
+      }
+    }, { exitCode: null })
+
+    const bridge = await loadAntigravityConversations(state, {
+      home: join(root, 'agy-home'),
+      configuredBinary: fakeBin,
+      launch,
+    })
+    const req = '44444444-4444-4444-8444-444444444444'
+    const threadId = await bridge.create(workspace, req, {})
+    await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'auto-accept-edits' })
+    await bridge.prompt(threadId, req, 'say done')
+
+    let detail
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      detail = await bridge.detail(threadId)
+      if (detail.projection.thread.status !== 'running') break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(detail.projection.thread.status, 'completed')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

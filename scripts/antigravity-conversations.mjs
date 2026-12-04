@@ -1031,7 +1031,8 @@ export async function loadAntigravityConversations(state, {
       running.permissions?.resolveAll('decline')
     }
 
-    const status = running.stopping ? 'interrupted' : !failed && code === 0 && !result?.is_error ? 'completed' : 'failed'
+    const succeeded = !failed && (result ? !result.is_error : code === 0)
+    const status = running.stopping ? 'interrupted' : succeeded ? 'completed' : 'failed'
     const error = status === 'failed'
       ? (typeof result?.result === 'string' && result.result.slice(0, 500)) ||
         stderrTail.trim().slice(0, 500) ||
