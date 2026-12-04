@@ -81,3 +81,25 @@ test("subscribeThread streams a snapshot and releases its detail watcher", async
     rpc.close();
   }
 });
+
+test("the public token endpoint rejects oversized bodies before reading them", async () => {
+  const { Hono } = require("hono");
+  const { installAuthRoutes } = await import("./native-host/auth.mjs");
+  const app = new Hono();
+  installAuthRoutes(app, {
+    key: "k".repeat(40),
+    matches: () => false,
+    nativeToken: "native-token",
+    environment: { environmentId: "test-environment" },
+  });
+  const oversized = await app.request("/oauth/token", {
+    method: "POST",
+    body: "x".repeat(9000),
+  });
+  assert.equal(oversized.status, 413);
+  const invalid = await app.request("/oauth/token", {
+    method: "POST",
+    body: "grant_type=nope",
+  });
+  assert.equal(invalid.status, 403);
+});

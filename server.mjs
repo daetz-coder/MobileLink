@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { getCookie, setCookie } from 'hono/cookie'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
@@ -48,6 +49,7 @@ app.use('*', async (c,next) => {
   await next()
 })
 const pairAttempts = []
+app.use('/api/pair', bodyLimit({ maxSize: 4096, onError: c => c.json({error:'请求过大'},413) }))
 app.post('/api/pair', async c => {
   const now = Date.now()
   while (pairAttempts.length && pairAttempts[0] < now - 60_000) pairAttempts.shift()

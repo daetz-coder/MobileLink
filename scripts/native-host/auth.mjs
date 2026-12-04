@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { bodyLimit } from "hono/body-limit";
 
 export const scopes = ["orchestration:read", "orchestration:operate", "diagnostics:read"];
 export const auth = {
@@ -13,6 +14,10 @@ export function installAuthRoutes(app, { key, matches, nativeToken, environment 
   const tickets = new Map();
   const tokenAttempts = [];
   app.get("/.well-known/t3/environment", (c) => c.json(environment));
+  app.use("/oauth/token", bodyLimit({
+    maxSize: 8192,
+    onError: (c) => c.json({ error: "invalid_request" }, 413),
+  }));
   app.post("/oauth/token", async (c) => {
     c.header("Cache-Control", "no-store");
     const now = Date.now();
