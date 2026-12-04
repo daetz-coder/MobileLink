@@ -411,21 +411,27 @@ export async function loadClaudeConversations(state, {
       const job = running?.job ?? current.data?.last
       let history = []
       if (current.path) {
-        const info = await stat(current.path)
-        const version = info.mtimeMs + ':' + info.size + ':' + info.ino
-        let entry = histories.get(current.path)
-        if (entry?.version !== version) {
-          const next = { version, read: null }
-          next.read = readTurns(current.path, id).catch((error) => {
-            if (histories.get(current.path) === next) histories.delete(current.path)
-            throw error
-          })
-          entry = next
-          histories.delete(current.path)
-          histories.set(current.path, entry)
-          if (histories.size > 8) histories.delete(histories.keys().next().value)
+        const info = await stat(current.path).catch((error) => {
+          if (error.code === 'ENOENT') return null
+          throw error
+        })
+        if (info) {
+          const version = info.mtimeMs + ':' + info.size + ':' + info.ino
+          let entry = histories.get(current.path)
+          if (entry?.version !== version) {
+            const next = { version, read: null }
+            next.read = readTurns(current.path, id).catch((error) => {
+              if (histories.get(current.path) === next) histories.delete(current.path)
+              throw error
+            })
+            entry = next
+            histories.delete(current.path)
+            histories.set(current.path, entry)
+            if (histories.size > 8) histories.delete(histories.keys().next().value)
+          }
+          try { history = await entry.read }
+          catch (error) { if (error.code !== 'ENOENT') throw error }
         }
-        history = await entry.read
       }
       const turns = [...history]
       if (job) {

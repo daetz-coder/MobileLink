@@ -199,3 +199,27 @@ test('Claude Code history, queued edits, resume and archive survive the mobile b
     options: [{ id: 'reasoningEffort', value: 'high' }],
   });
 });
+
+test('Claude detail tolerates a transcript deleted during the index cache window', async (t) => {
+  const { loadClaudeConversations } = await import('./claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-deleted-'));
+  t.after(() => rm(root, { recursive: true }));
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  await mkdir(logDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const log = join(logDirectory, sessionId + '.jsonl');
+  const timestamp = new Date().toISOString();
+  await writeFile(log, [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp, message: { role: 'user', content: 'hello' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp, message: { content: 'hi', stop_reason: 'end_turn' } },
+  ].map((value) => JSON.stringify(value)).join('\n') + '\n');
+  const bridge = await loadClaudeConversations(join(root, 'state'), {
+    home, configuredBinary: process.execPath,
+  });
+  assert.equal((await bridge.catalog()).threads[0].id, threadId);
+  await rm(log);
+  const detail = await bridge.detail(threadId);
+  assert.equal(detail.projection.thread.id, threadId);
+});
