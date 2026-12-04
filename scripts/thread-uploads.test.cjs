@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { mkdtemp, rm } = require("node:fs/promises");
+const { mkdtemp, rm, utimes } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -49,4 +49,28 @@ test("only a signed upload with the declared bytes can be sent and survive queue
   ]), /no longer available/);
   await uploads.remove(valid.attachmentId);
   assert.equal(await uploads.resolve(valid.attachmentId), null);
+});
+
+test("abandoned uploads expire while sent attachments are retained", async (t) => {
+  const { installThreadUploads } = await import("./thread-uploads.mjs");
+  const state = await mkdtemp(join(tmpdir(), "mobilelink-upload-sweep-"));
+  t.after(() => rm(state, { force: true, recursive: true }));
+  const app = new Hono();
+  const uploads = installThreadUploads(app, state, "test");
+  const body = Buffer.from("sample-image");
+  const input = { type: "image", name: "capture.png", mimeType: "image/png", sizeBytes: body.length };
+  const post = (url) => app.request(url, {
+    method: "POST", body, headers: { "content-type": "image/png" },
+  });
+  const sent = uploads.create(input);
+  const abandoned = uploads.create(input);
+  assert.equal((await post(sent.relativeUrl)).status, 204);
+  assert.equal((await post(abandoned.relativeUrl)).status, 204);
+  await uploads.inputs([{ ...input, id: sent.attachmentId }]);
+
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60_000);
+  await utimes(join(state, "attachments", abandoned.attachmentId), old, old);
+  await uploads.sweep();
+  assert.equal(await uploads.resolve(abandoned.attachmentId), null);
+  assert.ok(await uploads.resolve(sent.attachmentId));
 });

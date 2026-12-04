@@ -1,6 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -63,6 +63,25 @@ export function installThreadUploads(app, state, key) {
     }
   }
 
+  const abandonedTtl = 24 * 60 * 60_000;
+  async function sweep() {
+    let entries;
+    try { entries = await readdir(root, { withFileTypes: true }); } catch { return; }
+    const now = Date.now();
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !attachmentId.test(entry.name) || writes.has(entry.name)) continue;
+      const directory = folder(entry.name);
+      try {
+        if (await stat(join(directory, ".sent")).then(() => true, () => false)) continue;
+        const info = await stat(directory);
+        if (now - info.mtimeMs > abandonedTtl) await rm(directory, { force: true, recursive: true });
+      } catch {}
+    }
+  }
+  const sweepTimer = setInterval(() => { void sweep(); }, 60 * 60_000);
+  sweepTimer.unref?.();
+  void sweep();
+
   app.post("/api/attachments/upload/:token", async (c) => {
     const token = c.req.param("token");
     if (token.length > 2500) return c.notFound();
@@ -111,6 +130,7 @@ export function installThreadUploads(app, state, key) {
     create,
     resolve,
     remove,
+    sweep,
     async inputs(attachments) {
       const files = [];
       const images = [];
