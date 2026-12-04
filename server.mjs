@@ -48,13 +48,21 @@ app.use('*', async (c,next) => {
   if(!signedUpload && !['GET','HEAD'].includes(c.req.method) && c.req.header('Origin') !== origin && !(c.req.header('Origin') == null && (nativeAuth(c.req.header('Authorization')) || ['/oauth/token','/api/pair'].includes(c.req.path)))) return c.text('Origin rejected',403)
   await next()
 })
-const pairAttempts = []
+const pairAttempts = new Map()
 app.use('/api/pair', bodyLimit({ maxSize: 4096, onError: c => c.json({error:'请求过大'},413) }))
 app.post('/api/pair', async c => {
   const now = Date.now()
-  while (pairAttempts.length && pairAttempts[0] < now - 60_000) pairAttempts.shift()
-  if (pairAttempts.length >= 20) return c.json({error:'尝试过于频繁，请稍后再试'},429)
-  pairAttempts.push(now)
+  const address = (c.req.header('x-forwarded-for') || '').split(',')[0].trim() ||
+    c.env?.incoming?.socket?.remoteAddress || 'local'
+  const attempts = (pairAttempts.get(address) || []).filter(time => time > now - 60_000)
+  if (attempts.length >= 20) {
+    pairAttempts.set(address, attempts)
+    return c.json({error:'尝试过于频繁，请稍后再试'},429)
+  }
+  attempts.push(now)
+  pairAttempts.delete(address)
+  pairAttempts.set(address, attempts)
+  if (pairAttempts.size > 512) pairAttempts.delete(pairAttempts.keys().next().value)
   const raw = await c.req.text()
   if (raw.length > 4096) return c.json({error:'请求过大'},413)
   let body

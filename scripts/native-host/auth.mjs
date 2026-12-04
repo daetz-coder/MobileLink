@@ -12,8 +12,9 @@ export const tokenType = "urn:ietf:params:oauth:token-type:access_token";
 
 export function installAuthRoutes(app, { key, matches, nativeToken, environment }) {
   const tickets = new Map();
-  const tokenAttempts = [];
-  app.get("/.well-known/t3/environment", (c) => c.json(environment));
+  const tokenAttempts = new Map();
+  const publicEnvironment = { ...environment, label: "Mac" };
+  app.get("/.well-known/t3/environment", (c) => c.json(publicEnvironment));
   app.use("/oauth/token", bodyLimit({
     maxSize: 8192,
     onError: (c) => c.json({ error: "invalid_request" }, 413),
@@ -21,9 +22,17 @@ export function installAuthRoutes(app, { key, matches, nativeToken, environment 
   app.post("/oauth/token", async (c) => {
     c.header("Cache-Control", "no-store");
     const now = Date.now();
-    while (tokenAttempts.length && tokenAttempts[0] < now - 60_000) tokenAttempts.shift();
-    if (tokenAttempts.length >= 30) return c.json({ error: "too_many_requests" }, 429);
-    tokenAttempts.push(now);
+    const address = (c.req.header("x-forwarded-for") || "").split(",")[0].trim() ||
+      c.env?.incoming?.socket?.remoteAddress || "local";
+    const attempts = (tokenAttempts.get(address) ?? []).filter((time) => time > now - 60_000);
+    if (attempts.length >= 30) {
+      tokenAttempts.set(address, attempts);
+      return c.json({ error: "too_many_requests" }, 429);
+    }
+    attempts.push(now);
+    tokenAttempts.delete(address);
+    tokenAttempts.set(address, attempts);
+    if (tokenAttempts.size > 512) tokenAttempts.delete(tokenAttempts.keys().next().value);
     const rawBody = await c.req.text();
     if (rawBody.length > 8192) return c.json({ error: "invalid_request" }, 413);
     const body = new URLSearchParams(rawBody);

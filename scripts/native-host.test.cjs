@@ -103,3 +103,24 @@ test("the public token endpoint rejects oversized bodies before reading them", a
   });
   assert.equal(invalid.status, 403);
 });
+
+test("token rate limits are per client and the public descriptor hides the hostname", async () => {
+  const { Hono } = require("hono");
+  const { installAuthRoutes } = await import("./native-host/auth.mjs");
+  const app = new Hono();
+  installAuthRoutes(app, {
+    key: "k".repeat(40),
+    matches: () => false,
+    nativeToken: "native-token",
+    environment: { environmentId: "env-test", label: "secret-hostname", platform: { os: "darwin" } },
+  });
+  const descriptor = await (await app.request("/.well-known/t3/environment")).json();
+  assert.equal(descriptor.label, "Mac");
+  assert.equal(descriptor.environmentId, "env-test");
+  const attempt = (address) => app.request("/oauth/token", {
+    method: "POST", headers: { "x-forwarded-for": address }, body: "grant_type=nope",
+  });
+  for (let index = 0; index < 30; index += 1) await attempt("198.51.100.10");
+  assert.equal((await attempt("198.51.100.10")).status, 429);
+  assert.equal((await attempt("203.0.113.20")).status, 403);
+});
