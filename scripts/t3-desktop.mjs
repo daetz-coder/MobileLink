@@ -153,6 +153,7 @@ export function threadShell(t, archived = false, defaultModel = "default") {
 // Terminal turn times are immutable until the desktop reports new activity.
 const recentTurnTimes = new Map();
 const activeTimedThreads = new Set();
+const activeTimedSince = new Map();
 
 async function applyActiveSubagentCounts(client, threads) {
   const listed = new Map(threads
@@ -248,7 +249,17 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
           itemsView: "notLoaded",
         })
         .catch(() => null);
-      const turn = page?.data[0];
+      if (!page) {
+        const since = activeTimedSince.get(row.id);
+        if (since == null) activeTimedSince.set(row.id, Date.now());
+        else if (Date.now() - since > 10 * 60_000) {
+          activeTimedThreads.delete(row.id);
+          activeTimedSince.delete(row.id);
+        }
+        return;
+      }
+      activeTimedSince.delete(row.id);
+      const turn = page.data[0];
       if (!turn) return;
       const active = turn.status === "inProgress";
       const terminal = ["completed", "interrupted", "failed", "cancelled", "rolled_back"].includes(turn.status);
@@ -261,7 +272,10 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       const cacheable = !active && row.status === "idle";
       Object.assign(row, timing);
       if (active && row.status === "running") row.activeRunId = turn.id;
-      if (!active && row.status !== "running") activeTimedThreads.delete(row.id);
+      if (!active && row.status !== "running") {
+        activeTimedThreads.delete(row.id);
+        activeTimedSince.delete(row.id);
+      }
       if (cacheable) {
         recentTurnTimes.set(row.id, { updatedAt: row.updatedAt, timing });
         if (recentTurnTimes.size > 1024) recentTurnTimes.delete(recentTurnTimes.keys().next().value);

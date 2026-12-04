@@ -235,7 +235,11 @@ function createDesktopQueue({
     if (legacyCache?.version !== version) {
       legacyCache = {
         version,
-        queue: readFile(statePath, "utf8").then((raw) => JSON.parse(raw)["queued-follow-ups"]),
+        queue: readFile(statePath, "utf8").then((raw) => {
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+            ? parsed["queued-follow-ups"] : undefined;
+        }),
       };
     }
     const cache = legacyCache;

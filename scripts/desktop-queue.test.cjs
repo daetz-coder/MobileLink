@@ -407,3 +407,16 @@ test(
   }
   },
 );
+
+test("a null legacy queue state is treated as empty", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "mc-legacy-null-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const statePath = join(directory, "state.json");
+  await writeFile(statePath, "null");
+  const queue = createDesktopQueue({
+    statePath,
+    submissionsPath: join(directory, "submissions"),
+    client: { request: async () => ({ data: [], nextCursor: null }) },
+  });
+  assert.deepEqual(await queue.list("thread-1"), []);
+});
