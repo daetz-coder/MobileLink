@@ -350,3 +350,41 @@ test('a failed resume reports the turn instead of silently starting a new conver
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a thread interrupted by a crash still shows its last prompt', async () => {
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-crash-'))
+  try {
+    const state = join(root, 'state')
+    const workspace = join(root, 'repo')
+    const sessions = join(state, 'antigravity')
+    mkdirSync(sessions, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    const fakeBin = join(root, 'agy')
+    writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n')
+    chmodSync(fakeBin, 0o755)
+    const id = '77777777-7777-4777-8777-777777777777'
+    const at = new Date().toISOString()
+    writeFileSync(join(sessions, id + '.json'), JSON.stringify({
+      cwd: workspace,
+      createdAt: at,
+      updatedAt: at,
+      queue: [],
+      turns: [],
+      held: true,
+      last: { id: '88888888-8888-4888-8888-888888888888', text: 'lost prompt', at, status: 'running' },
+    }))
+
+    const bridge = await loadAntigravityConversations(state, {
+      home: join(root, 'agy-home'),
+      configuredBinary: fakeBin,
+      launch: () => {},
+    })
+    const detail = await bridge.detail('antigravity:' + id)
+    assert.equal(detail.projection.thread.status, 'interrupted')
+    assert.equal(detail.projection.turnItems.some((item) =>
+      item.type === 'user_message' && item.text === 'lost prompt'), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

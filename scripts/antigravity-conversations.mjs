@@ -1201,6 +1201,15 @@ export async function loadAntigravityConversations(state, {
           live.items.push({ type: 'agentMessage', id: id + ':stream', text: running.partial, streaming: true })
         }
         turns.push(live)
+      } else if (job) {
+        const fallback = turnFor(id, job.id, job.text ?? '', job.at ?? timestamp())
+        if (!turns.some(turn => turn.id === fallback.id)) {
+          turns.push({
+            ...fallback,
+            status: job.status === 'running' ? 'interrupted' : job.status,
+            completedAt: job.endedAt ? seconds(job.endedAt) : fallback.completedAt,
+          })
+        }
       }
       return paginateDetail({ id, row: current, turns, running, job, modelSlug: defaultModel.slug,
         bounded, cursor, label: 'Antigravity', applySummary })
