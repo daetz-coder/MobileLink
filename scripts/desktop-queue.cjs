@@ -2,7 +2,7 @@
 
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { readFile, stat } = require("node:fs/promises");
+const { mkdir, readFile, stat, unlink, writeFile } = require("node:fs/promises");
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 const { createInterface } = require("node:readline");
@@ -47,7 +47,8 @@ function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
     child.once("error", close);
     child.stdin.once("error", close);
     child.once("exit", () => close(new Error("Codex queue connection closed.")));
-    createInterface({ input: child.stdout }).on("line", (line) => {
+    const reader = createInterface({ input: child.stdout });
+    reader.on("line", (line) => {
       let message;
       try {
         message = JSON.parse(line);
@@ -60,7 +61,10 @@ function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
       clearTimeout(request.timer);
       if (message.error) request.reject(Object.assign(new Error(message.error.message), { rpcError: true }));
       else request.resolve(message.result);
-      if (!pending.size) idleTimer = setTimeout(() => close(new Error("Idle queue connection.")), 20_000);
+      if (!pending.size) {
+        idleTimer = setTimeout(() => close(new Error("Idle queue connection.")), 20_000);
+        idleTimer.unref();
+      }
     });
 
     function request(method, params) {
@@ -80,7 +84,8 @@ function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
     }).then(() => {
       child.stdin.write('{"method":"initialized"}\n');
     });
-    return { child, ready, request, close };
+    ready.catch(() => {});
+    return { child, ready, request, close: (error) => { reader.close(); close(error); } };
   }
 
   return {
@@ -128,14 +133,69 @@ function createDesktopQueue({
 
   const submissions = createQueueSubmissions({ directory: submissionsPath, client, nativeItems });
 
+  async function promote(threadId, item, targetRunId) {
+    const { data: [active] } = await client.request("thread/turns/list", { threadId, limit: 1 });
+    if (active?.id !== targetRunId || active.status !== "inProgress") {
+      throw new QueueConflict("The running turn has changed. Refresh the queue and try again.");
+    }
+    const directory = submissionsPath + "-promotions";
+    const key = createHash("sha256").update(threadId + ":" + item.id).digest("hex");
+    const path = join(directory, key + ".json");
+    const uncertain = () => new QueueConflict("Delivery could not be confirmed. Check the Mac conversation and queue before resending. A copy is saved on the Mac at " + path);
+    const clear = () => unlink(path).catch(() => {});
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    try {
+      await writeFile(path, JSON.stringify({ threadId, targetRunId, item }), { flag: "wx", mode: 0o600, flush: true });
+    } catch (error) {
+      if (error.code === "EEXIST") throw uncertain();
+      throw error;
+    }
+    // Codex can drain the native queue as soon as the current turn ends.
+    const removed = await client.request("thread/queue/delete", { threadId, queuedSubmissionId: item.id })
+      .catch(async (error) => {
+        if (!error.rpcError) throw uncertain();
+        await clear();
+        throw error;
+      });
+    if (!removed.deleted) {
+      await clear();
+      throw new QueueConflict(queueChanged);
+    }
+    const message = {
+      threadId,
+      clientUserMessageId: item.clientUserMessageId || item.id,
+      input: item.input,
+      ...(item.responsesapiClientMetadata ? { responsesapiClientMetadata: item.responsesapiClientMetadata } : {}),
+    };
+    try {
+      await client.request("turn/steer", { ...message, expectedTurnId: targetRunId });
+    } catch (error) {
+      if (!error.rpcError) throw uncertain();
+      // A rejected steer can be restored. An ambiguous result must never be sent again automatically.
+      await client.request("thread/queue/add", message).catch(() => { throw uncertain(); });
+      await clear();
+      throw error;
+    }
+    await clear();
+  }
+
+  let settingsDatabaseIno;
   async function legacyQueue() {
     // Current Desktop persists paused legacy follow-ups in its settings database.
     // Read the same key without modifying the desktop's cached state.
     const sqlitePath = statePath.replace(/\.json$/, ".sqlite");
     if (sqlitePath !== statePath) {
       try {
-        if (settingsDatabase || await stat(sqlitePath).catch(() => null)) {
-          settingsDatabase ??= new DatabaseSync(sqlitePath, { readOnly: true });
+        const info = await stat(sqlitePath).catch(() => null);
+        if (info) {
+          if (settingsDatabase && settingsDatabaseIno !== info.ino) {
+            try { settingsDatabase.close(); } catch {}
+            settingsDatabase = undefined;
+          }
+          if (!settingsDatabase) {
+            settingsDatabase = new DatabaseSync(sqlitePath, { readOnly: true });
+            settingsDatabaseIno = info.ino;
+          }
           const stored = settingsDatabase.prepare(
             "SELECT value FROM settings WHERE scope = 'global' AND key = 'queued-follow-ups'",
           ).get();
@@ -202,13 +262,17 @@ function createDesktopQueue({
       }
       return counts;
     },
-    async change(threadId, id, revision, text) {
+    async change(threadId, id, revision, text, send) {
       const previous = mutations.get(threadId);
       const mutation = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
         const item = (await nativeItems(threadId)).find((entry) => entry.id === id);
         if (!item || getQueueMessage(item).revision !== revision) throw new QueueConflict(queueChanged);
         const params = { threadId, queuedSubmissionId: id };
-        if (text === undefined) {
+        if (send?.kind === "start") {
+          await client.request("thread/queue/start", params);
+        } else if (send?.kind === "steer") {
+          await promote(threadId, item, send.targetRunId);
+        } else if (text === undefined) {
           const result = await client.request("thread/queue/delete", params);
           if (!result.deleted) throw new QueueConflict(queueChanged);
         } else {

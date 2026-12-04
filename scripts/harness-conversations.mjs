@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { harnessInteractions } from './harness-interactions.mjs'
 import { nextSequence, projectTurns, queueRunId, threadShell } from './t3-desktop.mjs'
+import { withAttachmentPaths } from './thread-uploads.mjs'
 
 const prefix = 'dsh:'
 const workspaceMutations = new Map([
@@ -11,6 +12,17 @@ const workspaceMutations = new Map([
 export const isHarnessThread = id => typeof id === 'string' && id.startsWith(prefix)
 const threadId = id => prefix + id
 const sessionId = id => id.slice(prefix.length)
+
+export function mergeShellCatalogs(snapshot, supplement) {
+  if (!supplement) return snapshot
+  const projects = new Map(snapshot.projects.map(row => [row.id, row]))
+  for (const row of supplement.projects) {
+    if (!projects.has(row.id)) projects.set(row.id, row)
+  }
+  const threads = [...snapshot.threads, ...supplement.threads]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  return { ...snapshot, threads, projects: [...projects.values()] }
+}
 
 const runId = (id, turn) => id + ':turn:' + turn
 const modelSlug = (provider, model) => encodeURIComponent(provider) + '/' + model
@@ -113,7 +125,8 @@ function queuedPrompts(values) {
       text,
       clientUserMessageId: message.source.rpcId,
       revision: createHash('sha256').update(JSON.stringify([target, message.content])).digest('hex'),
-      hasAttachments: message.content.some(part => part.type !== 'text'),
+      editable: message.content.every(part => part.type === 'text'),
+      canSteer: target === 'next-turn',
     }]
   }))
 }
@@ -181,9 +194,10 @@ function toolItem(id, event, turn, calls) {
   }
 }
 
-function historyTurns(id, records, running, live) {
+function historyTurns(id, records, running, live, children, olderPage) {
   const turns = new Map()
   const calls = new Map()
+  const childResults = new Map()
   let currentTurn = records.find(({ event }) => Number.isSafeInteger(event.data?.turn))?.event.data.turn
   for (const { event } of records) {
     const { data, time, seq, type, surfaceOp } = event
@@ -199,6 +213,15 @@ function historyTurns(id, records, running, live) {
     if (type === 'turn/end') {
       turn.completedAt = time / 1000
       turn.status = terminalStatus(data.reason?.kind)
+    }
+    if (type === 'agent/inbox/spliced' || type === 'user/message') {
+      const messages = type === 'user/message' ? [data.message ?? data] : data.inserted ?? []
+      for (const message of messages) {
+        if (message.source?.kind === 'subagent-settled' && Array.isArray(message.content)) {
+          const result = textContent(message.content)
+          if (result) childResults.set(message.source.senderSessionId, result.slice(0, 16000))
+        }
+      }
     }
     if (['tool/call', 'tool/result', 'tool/ptc-dispatch-start', 'tool/ptc-dispatch'].includes(type)) {
       toolItem(id, event, turn, calls)
@@ -237,7 +260,32 @@ function historyTurns(id, records, running, live) {
     })
   }
   if ((running || live) && last && last.completedAt == null) last.status = 'inProgress'
-  return [...turns.values()]
+  const history = [...turns.values()]
+  const lastEventAt = records.at(-1)?.event.time ?? 0
+  for (const child of children) {
+    if (olderPage && child.createdAt > lastEventAt) continue
+    const turn = history.findLast((entry) => entry.startedAt * 1000 <= child.createdAt)
+    if (!turn) continue
+    const runState = child.row?.projections?.values?.mobilePushLifecycle
+    const reason = runState?.lastTurnEnd?.reason
+    const settled = !child.row?.running && reason
+    const completedAtMs = settled ? child.row.updatedAt : undefined
+    const item = {
+      id: id + ':subagent:' + child.id,
+      type: 'providerSubagent',
+      title: child.label || child.name,
+      output: childResults.get(child.id),
+      status: settled ? terminalStatus(reason) : child.row?.running ? 'inProgress' : 'idle',
+      at: new Date(completedAtMs ?? child.createdAt).toISOString(),
+      startedAtMs: child.createdAt,
+      completedAtMs,
+    }
+    const nextTime = records.find((record) => record.event.time >= child.createdAt)?.event.seq
+    const index = turn.items.findIndex((entry) => entry.seq >= nextTime)
+    if (index < 0) turn.items.push(item)
+    else turn.items.splice(index, 0, item)
+  }
+  return history
 }
 
 function followSession(client, id, notify, invalidate) {
@@ -267,7 +315,7 @@ function followSession(client, id, notify, invalidate) {
           else if (frame.chunk?.type === 'text-delta') live.text += frame.chunk.text
           else return
         } else if (item.type === 'event') {
-          if (!['user/message', 'assistant/message', 'turn/start', 'turn/end', 'agent/inbox/spliced',
+          if (!['user/message', 'assistant/message', 'turn/start', 'turn/end', 'agent/inbox/spliced', 'subagent/catalog',
             'tool/call', 'tool/result', 'tool/ptc-dispatch-start', 'tool/ptc-dispatch'].includes(item.event.type)) return
           if (item.event.type === 'assistant/message') live = null
           invalidate()
@@ -328,7 +376,7 @@ export function harnessConversations(client) {
   const terminalTurns = new Map()
   const navigation = client.followWorkspace ? workspaceNavigation(client) : null
   const interactions = client.followInteractions ? harnessInteractions(client) : null
-  let modelCatalog, modelCatalogRead, catalogUpdatedAt = 0
+  let modelCatalog, modelCatalogRead, catalogUpdatedAt = 0, catalogAvailable = false
 
   async function shellTurn(row, timingNeeded) {
     const snapshotTurn = lastTurn([], row)
@@ -354,14 +402,16 @@ export function harnessConversations(client) {
     if (rows && Date.now() - refreshedAt < 1000) return rows
     pending ??= client.list().then(items => {
       refreshedAt = Date.now()
-      return rows = items.filter(row => row.origin !== 'subagent' &&
-        row.formatStatus !== 'migration-required' && row.cwd &&
+      return rows = items.filter(row => row.formatStatus !== 'migration-required' && row.cwd &&
         typeof row.sessionId === 'string' && Number.isFinite(row.updatedAt))
     }).finally(() => { pending = null })
     return pending
   }
 
   return {
+    async workspaceForThread(id) {
+      return (await list()).find(row => row.sessionId === sessionId(id) && row.origin !== 'subagent')?.cwd
+    },
     follow(id, notify) {
       const history = followSession(client, id, notify, () => { refreshedAt = 0 })
       const unwatch = interactions?.watch(id, notify)
@@ -372,19 +422,23 @@ export function harnessConversations(client) {
       }
     },
     async providerInfo(refresh = false) {
-      if (refresh || Date.now() - catalogUpdatedAt > 60_000) {
+      if (refresh || Date.now() - catalogUpdatedAt >= (catalogAvailable ? 60_000 : 5_000)) {
         modelCatalogRead ??= client.modelCatalog().then(catalog => {
           catalogUpdatedAt = Date.now()
           modelCatalog = catalog
-        }).catch(() => { catalogUpdatedAt = Date.now() - 55_000 })
+          catalogAvailable = true
+        }).catch(() => {
+          catalogUpdatedAt = Date.now()
+          catalogAvailable = false
+        })
           .finally(() => { modelCatalogRead = null })
         await modelCatalogRead
       }
-      if (!modelCatalog) return null
-      const { default: selected, groups } = modelCatalog
+      const groups = modelCatalog?.groups ?? []
+      const selected = modelCatalog?.default
       return {
         instanceId: 'dsh', driver: 'dsh', displayName: 'DeepSeek Harness',
-        enabled: true, installed: true, version: null, status: 'ready',
+        enabled: true, installed: true, version: null, status: catalogAvailable ? 'ready' : 'error',
         auth: { status: 'unknown' }, checkedAt: new Date(catalogUpdatedAt).toISOString(),
         subProviders: groups.map(group => ({ name: group.name })),
         models: groups.flatMap(group => group.models.map(model => ({
@@ -392,7 +446,7 @@ export function harnessConversations(client) {
           name: model.name,
           subProvider: group.name,
           isCustom: false,
-          isDefault: selected.provider === group.id && selected.model === model.id,
+          isDefault: selected?.provider === group.id && selected?.model === model.id,
           capabilities: model.reasoning ? { optionDescriptors: [{
             id: 'reasoning', label: 'Reasoning', role: 'reasoning', type: 'select',
             options: model.reasoning.efforts.map(effort => ({
@@ -412,8 +466,15 @@ export function harnessConversations(client) {
         ])
         const archivedIds = new Set(workspace?.archived)
         const pinned = new Map(workspace?.pinned?.map((id, index) => [id, index]))
+        const activeChildren = new Map()
+        for (const row of listed) {
+          if (!row.running || row.origin !== 'subagent' || !row.parentSessionId) continue
+          const children = activeChildren.get(row.parentSessionId) ?? new Set()
+          children.add(row.sessionId)
+          activeChildren.set(row.parentSessionId, children)
+        }
         const sessions = listed
-          .filter(row => archivedIds.has(row.sessionId) === archived)
+          .filter(row => row.origin !== 'subagent' && archivedIds.has(row.sessionId) === archived)
           .map(row => ({ row, queued: queuedPrompts(row.projections?.values) }))
           .filter(({ row, queued }) =>
             archived || pinned.has(row.sessionId) || !row.blank || row.running || queued.length > 0)
@@ -433,6 +494,8 @@ export function harnessConversations(client) {
             }
             thread.pendingRuntimeRequest = interactions?.summary(thread.id) ?? null
             thread.queuedMessageCount = queued.length
+            if (!archived && activeChildren.has(row.sessionId))
+              thread.activeSubagentCount = activeChildren.get(row.sessionId).size
             if (!row.running && queued.length) {
               thread.latestRunId = queueRunId(queued[0])
               thread.status = 'queued'
@@ -447,8 +510,8 @@ export function harnessConversations(client) {
         return projected
       }
       const [snapshot, projected] = await Promise.all([snapshotPromise, projectSessions()])
-      const projects = new Map(snapshot.projects.map(row => [row.id, row]))
-      const threads = [...snapshot.threads]
+      const projects = new Map()
+      const threads = []
       for (const { thread, cwd } of projected) {
         threads.push(thread)
         if (!projects.has(thread.projectId)) projects.set(thread.projectId, {
@@ -461,8 +524,7 @@ export function harnessConversations(client) {
           updatedAt: thread.updatedAt,
         })
       }
-      threads.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      return { ...snapshot, threads, projects: [...projects.values()] }
+      return mergeShellCatalogs(snapshot, { threads, projects: [...projects.values()] })
     },
     async detail(id, { cursor, bounded, live } = {}) {
       const address = { kind: 'session', sessionId: sessionId(id) }
@@ -474,12 +536,21 @@ export function harnessConversations(client) {
           turnWindow: { minMessages: 8, minTurns: 3 },
         }),
       ])
-      const row = sessions.find(entry => entry.sessionId === address.sessionId)
+      const row = sessions.find(entry => entry.sessionId === address.sessionId && entry.origin !== 'subagent')
       if (!row) throw Error('Harness session unavailable')
       if (!Array.isArray(page.records) || !Number.isSafeInteger(page.cursor))
         throw Error('Invalid Harness history page')
       const projectedThread = sessionThread(row)
-      const turns = historyTurns(id, page.records, !cursor && row.running, live)
+      const byChildId = new Map(sessions.filter(
+        (session) => session.origin === 'subagent' && session.parentSessionId === row.sessionId,
+      ).map((child) => [child.sessionId, child]))
+      const children = (row.projections?.values?.subagentCatalog ?? []).filter(
+        (child) => typeof child.id === 'string' && Number.isFinite(child.createdAt),
+      ).map((child) => ({
+        ...child,
+        row: byChildId.get(child.id),
+      }))
+      const turns = historyTurns(id, page.records, !cursor && row.running, live, children, Boolean(cursor))
       if (turns.length && !page.hasMore && !cursor) projectedThread.createdAt = turns[0].startedAt
       const queued = cursor ? [] : queuedPrompts(row.projections?.values)
       const projection = projectTurns(projectedThread, turns, queued, 'default')
@@ -515,7 +586,7 @@ export function harnessConversations(client) {
       refreshedAt = 0
       return threadId(result.sessionId)
     },
-    async dispatch(command) {
+    async dispatch(command, attachments) {
       const { threadId: id } = command
       if (command.type === 'thread.visit') return
       if (command.type === 'runtime-request.respond' && interactions) return interactions.respond(command)
@@ -563,7 +634,7 @@ export function harnessConversations(client) {
         if (!queued) throw Error('The Harness queue item changed or has already started')
         let action
         if (command.type === 'queued-run.edit') {
-          if (queued.hasAttachments || command.attachments?.length || !command.text?.trim())
+          if (!queued.editable || command.attachments?.length || !command.text?.trim())
             throw Error('A text-only Harness queue item is required')
           action = { kind: 'edit', content: [{ type: 'text', text: command.text }] }
         } else if (command.type === 'queued-run.cancel') action = { kind: 'remove' }
@@ -574,11 +645,12 @@ export function harnessConversations(client) {
         return
       }
       if (command.type !== 'message.dispatch') throw Error('This operation is not available for Harness chats')
-      if (command.attachments?.length || command.context?.records?.length || command.freshContext ||
-          command.deliveryIntent === 'restart' || !command.text?.trim())
-        throw Error('This Harness chat supports text messages only')
-      const steer = command.dispatchMode.type === 'steer_active' || command.deliveryIntent === 'steer'
-      await this.prompt(id, command.messageId, command.text, steer ? 'steer' : 'queue')
+      const text = withAttachmentPaths(command.text, [...(attachments?.files ?? []), ...(attachments?.images ?? [])])
+      if ((command.attachments?.length && !attachments) || command.context?.records?.length || command.freshContext ||
+          command.deliveryIntent === 'restart' || !text?.trim())
+        throw Error('This Harness connection cannot send this message')
+      const steer = command.dispatchMode?.type === 'steer_active' || command.deliveryIntent === 'steer'
+      await this.prompt(id, command.messageId, text, steer ? 'steer' : 'queue')
       refreshedAt = 0
     },
   }
