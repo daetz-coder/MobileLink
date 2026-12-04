@@ -13,7 +13,7 @@ export function createRpcSocket(host) {
     refreshUsageAccounts, models, invalidateModels, harness, claude, antigravity,
     harnessProvider: readHarnessProvider, claudeProvider, withUsageLimits, privateEndpoints, knownWorkspace,
     signedAssets, uploads, pins, queue, withCodexModelSettings, threadSearch, catalog,
-    readCatalog, catalogWatchers, configWatchers, refreshRequestWatchers,
+    readCatalog, catalogWatchers, detailWatchers, configWatchers, refreshRequestWatchers,
     refreshHarnessProvider, detailVersions, detailHash, rememberDetail,
     compactSnapshot, shell, detail, environment, auth, takeTicket,
   } = host;
@@ -162,35 +162,46 @@ export function createRpcSocket(host) {
         follow?.connect();
         schedule();
       }, threadId ? 5000 : 20000);
-      const bridge = bridgeFor(threadId);
-      if (bridge) {
-        follow = bridge.follow(threadId, (shellChanged) => {
-          schedule();
-          if (shellChanged) for (const notify of catalogWatchers) notify();
+      let detailSubscriptions = null;
+      try {
+        const bridge = bridgeFor(threadId);
+        if (bridge) {
+          follow = bridge.follow(threadId, (shellChanged) => {
+            schedule();
+            if (shellChanged) for (const notify of catalogWatchers) notify();
+          });
+          follow.connect();
+        }
+        if (threadId) {
+          detailSubscriptions = detailWatchers.get(threadId) ?? new Set();
+          detailSubscriptions.add(schedule);
+          detailWatchers.set(threadId, detailSubscriptions);
+        }
+        streams.get(id)?.stop();
+        streams.set(id, {
+          threadId,
+          schedule,
+          stop: () => {
+            follow?.stop();
+            catalogWatchers.delete(schedule);
+            if (detailSubscriptions) {
+              detailSubscriptions.delete(schedule);
+              if (detailSubscriptions.size === 0) detailWatchers.delete(threadId);
+            }
+            clearInterval(poll);
+            clearTimeout(timer);
+          },
         });
-        follow.connect();
+        if (!threadId) catalogWatchers.add(schedule);
+      } catch (error) {
+        clearInterval(poll);
+        follow?.stop();
+        if (detailSubscriptions) {
+          detailSubscriptions.delete(schedule);
+          if (detailSubscriptions.size === 0) detailWatchers.delete(threadId);
+        }
+        throw error;
       }
-      const detailSubscriptions = threadId ? (detailWatchers.get(threadId) ?? new Set()) : null;
-      if (detailSubscriptions) {
-        detailSubscriptions.add(schedule);
-        detailWatchers.set(threadId, detailSubscriptions);
-      }
-      streams.get(id)?.stop();
-      streams.set(id, {
-        threadId,
-        schedule,
-        stop: () => {
-          follow?.stop();
-          catalogWatchers.delete(schedule);
-          if (detailSubscriptions) {
-            detailSubscriptions.delete(schedule);
-            if (detailSubscriptions.size === 0) detailWatchers.delete(threadId);
-          }
-          clearInterval(poll);
-          clearTimeout(timer);
-        },
-      });
-      if (!threadId) catalogWatchers.add(schedule);
       void refresh();
     }
     ws.on("message", async (raw) => {

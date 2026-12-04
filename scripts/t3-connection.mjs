@@ -160,6 +160,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
     pins, configWatchers, requestSources, claudeProvider,
     catalog: catalogs.catalog, readCatalog: catalogs.readCatalog, knownWorkspace: catalogs.knownWorkspace,
     catalogWatchers: catalogs.catalogWatchers, refreshCatalogWatchers: catalogs.refreshCatalogWatchers,
+    detailWatchers: catalogs.detailWatchers,
     refreshRequestWatchers: catalogs.refreshRequestWatchers, refreshHarnessProvider: catalogs.refreshHarnessProvider,
     harnessProvider: catalogs.harnessProvider,
     shell: views.shell, detail: views.detail, withDesktop: views.withDesktop, compactSnapshot: views.compactSnapshot,
