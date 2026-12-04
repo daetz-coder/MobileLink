@@ -81,7 +81,8 @@ const outputBlocks = (value) => Array.isArray(value) ? value
 function toolImage(block) {
   if (block?.type !== "image" || (block.source && block.source.type !== "base64")) return null;
   const mimeType = block.source?.media_type ?? block.mimeType;
-  if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mimeType?.toLowerCase())) return null;
+  if (typeof mimeType !== "string" ||
+      !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mimeType.toLowerCase())) return null;
   return { mimeType: mimeType.toLowerCase(), data: block.source?.data ?? block.data };
 }
 
@@ -98,9 +99,9 @@ export function toolImages(output) {
 export function desktopToolOutput(item, metadataOnly = true) {
   let output;
   if (item.type === "mcpToolCall" || item.type === "dynamicToolCall") {
-    const content = item.result?.content ?? item.contentItems?.map((block) =>
+    const content = item.result?.content ?? (Array.isArray(item.contentItems) ? item.contentItems.map((block) =>
       block.type === "inputImage" ? { type: "image", ...inlineImage(block.imageUrl) } :
-        block.type === "inputText" ? { type: "text", text: block.text } : block);
+        block.type === "inputText" ? { type: "text", text: block.text } : block) : undefined);
     const structured = item.result?.structuredContent;
     output = structured != null && Object.keys(structured).length
       ? toolImages(content).length ? { content, structuredContent: structured } : structured
