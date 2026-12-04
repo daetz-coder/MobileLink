@@ -2,7 +2,10 @@ export function connect(onEvent, onClose) {
   const ws = new WebSocket(location.origin.replace(/^http/,'ws')+'/rpc')
   const calls = new Map()
   let seq = 0
-  const send = msg => ws.send(JSON.stringify(msg))
+  const send = msg => {
+    if (ws.readyState !== WebSocket.OPEN) throw Error('与电脑的连接已断开')
+    ws.send(JSON.stringify(msg))
+  }
   function call(method,params){
     return new Promise((resolve,reject)=>{
       const id = ++seq
@@ -12,7 +15,8 @@ export function connect(onEvent, onClose) {
     })
   }
   ws.onmessage = async event=>{
-    const msg = JSON.parse(event.data)
+    let msg
+    try { msg = JSON.parse(event.data) } catch { return }
     if(msg.method==='mobile/ready'){
       try{
         await call('initialize',{clientInfo:{name:'mobilecodex',version:'0.1.0'},capabilities:{experimentalApi:true}})
