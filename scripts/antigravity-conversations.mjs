@@ -645,9 +645,11 @@ export async function loadAntigravityConversations(state, {
   let defaultModel = models.find(entry => entry.isDefault) ?? models[0]
   let modelsDiscovered = Boolean(discovered)
   let modelRefresh = null
+  let modelsRetryAt = 0
   function refreshModels(force = false) {
     if (launch !== spawn) return Promise.resolve()
     if (!force && modelsDiscovered) return Promise.resolve()
+    if (!force && Date.now() < modelsRetryAt) return Promise.resolve()
     if (modelRefresh) return modelRefresh
     modelRefresh = discoverModels(binary, launch).then((next) => {
       if (!next?.models?.length) return
@@ -655,7 +657,8 @@ export async function loadAntigravityConversations(state, {
       modelLookup = next.lookup
       defaultModel = models.find(entry => entry.isDefault) ?? models[0]
       modelsDiscovered = true
-    }).catch(() => {}).finally(() => { modelRefresh = null })
+      modelsRetryAt = 0
+    }).catch(() => { modelsRetryAt = Date.now() + 30_000 }).finally(() => { modelRefresh = null })
     return modelRefresh
   }
   function resolveCliModel(baseSlug, effort) {
@@ -1007,9 +1010,21 @@ export async function loadAntigravityConversations(state, {
             if (modelId) {
               write({ jsonrpc: '2.0', id: 3, method: 'session/set_model',
                 params: { sessionId: session, modelId } })
+            } else {
+              write({ jsonrpc: '2.0', id: 4, method: 'session/prompt',
+                params: { sessionId: session, prompt: [{ type: 'text', text: promptText }] } })
             }
-            write({ jsonrpc: '2.0', id: 4, method: 'session/prompt',
-              params: { sessionId: session, prompt: [{ type: 'text', text: promptText }] } })
+            continue
+          }
+          if (message.id === 3) {
+            if (message.error) {
+              failed = true
+              result = { is_error: true, result: message.error.message || 'Antigravity rejected the selected model.' }
+              terminateChild(child)
+            } else {
+              write({ jsonrpc: '2.0', id: 4, method: 'session/prompt',
+                params: { sessionId: remoteConversationId, prompt: [{ type: 'text', text: promptText }] } })
+            }
             continue
           }
           if (message.id === 4) {

@@ -388,3 +388,54 @@ test('a thread interrupted by a crash still shows its last prompt', async () => 
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a rejected model selection fails the turn before prompting', async () => {
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-model-'))
+  try {
+    const state = join(root, 'state')
+    const workspace = join(root, 'repo')
+    const fakeBin = join(root, 'agy')
+    mkdirSync(state, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n')
+    chmodSync(fakeBin, 0o755)
+
+    let prompted = false
+    const { launch } = fakeAcpLaunch((child, message) => {
+      if (message.id === 1) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }) + '\n')
+      } else if (message.id === 2) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: {
+          sessionId: 'acp-conv-model', models: { currentModelId: 'removed-model' },
+        } }) + '\n')
+      } else if (message.id === 3) {
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 3, error: { code: -32602, message: 'unknown model' } }) + '\n')
+      } else if (message.id === 4) {
+        prompted = true
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 4, result: { stopReason: 'end_turn' } }) + '\n')
+      }
+    })
+
+    const bridge = await loadAntigravityConversations(state, {
+      home: join(root, 'agy-home'),
+      configuredBinary: fakeBin,
+      launch,
+    })
+    const req = '99999999-9999-4999-8999-999999999999'
+    const threadId = await bridge.create(workspace, req, {})
+    await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'auto-accept-edits' })
+    await bridge.prompt(threadId, req, 'hello')
+
+    let detail
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      detail = await bridge.detail(threadId)
+      if (detail.projection.thread.status !== 'running') break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(detail.projection.thread.status, 'failed')
+    assert.equal(prompted, false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
