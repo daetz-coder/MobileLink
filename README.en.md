@@ -59,17 +59,16 @@ The three main screens below were captured on an Android device. Riley and the T
 To resume your first Codex chat, use a Mac with Node.js 24, npm, and a signed-in Codex desktop backend, plus an ARM64 Android phone. Join both devices to the same Tailscale network and enable MagicDNS and HTTPS. [Other connection options (Chinese)](docs/setup.md#手机连接同一台-mac)
 
 1. **Prepare the client and bridge.** If you have the complete package, extract `MobileLink-complete-arm64.tar.gz`, install `android/MobileLink-arm64.apk` on the phone, and open the extracted `MobileLink/` folder on the Mac. If you are using a source checkout, start from its root. [Builds and distribution](#builds-and-distribution)
-2. **Start the Mac bridge.** Run these commands on your Mac.
+2. **Start the Mac bridge.** Run this command on your Mac.
 
    ```sh
    bash scripts/install-mac.sh
-   bash scripts/serve-private.sh
    ```
 
-   The second command prints the private HTTPS address on port `8443`. Keep the Mac signed in, awake, and online.
-3. **Pair and open a chat.** In **Settings → Manage environments**, tap **+** and select **Private HTTPS**. Enter the address from the previous step and the pairing code in `~/.mobilecodex/pairing-key` on your Mac. The code grants access to desktop sessions, so enter it only for an address you control. Return to **Chats**, open your project, and check that the latest desktop message is there.
+   The bridge listens on `127.0.0.1:3773` by default. Reach it over LAN HTTPS, Tailscale, or an SSH reverse proxy; see [Connecting to the same Mac (Chinese)](docs/setup.md#手机连接同一台-mac). Keep the Mac signed in, awake, and online.
+3. **Pair and open a chat.** In **Settings → Manage environments**, tap **+**, enter the address for your chosen connection route and the pairing code in `~/.mobilecodex/pairing-key` on your Mac. The code grants access to desktop sessions, so enter it only for an address you control. Return to **Chats**, open your project, and check that the latest desktop message is there.
 
-After pairing, you can add a backup route for the same Mac, check which route is active, or change their order. [Tailscale, frp and SSH setup (Chinese)](docs/setup.md#手机连接同一台-mac)
+After pairing, you can add a backup route for the same Mac, check which route is active, or change their order. [Tailscale and SSH setup (Chinese)](docs/setup.md#手机连接同一台-mac)
 
 ## Supported agents
 
@@ -81,13 +80,13 @@ This table describes a development build with all three adapters.
 | Claude Code | Read local history, resume conversations with attachments, handle interactive approvals, stop the current turn, and edit or cancel queued text | Configure Claude Code on the Mac; phone turns default to full access and can switch to supervised, auto-accept edits, or auto in the chat settings. |
 | DeepSeek Harness | Start or resume a conversation from the same project list, edit or cancel queued text, and handle one-time approvals | Enable LAN mobile access in Harness and pair on the Mac. Attachments are passed to the agent as paths on the Mac. |
 
-The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, or Harness LAN gateway. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and browser setup (Chinese)](docs/setup.md)
+The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, or Harness LAN gateway. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and connection setup (Chinese)](docs/setup.md)
 
 ## Builds and distribution
 
 | What you need | Where to start |
 | --- | --- |
-| Mac bridge and Android client together | The development bundle `MobileLink-complete-arm64.tar.gz` includes the bridge, Web assets and source, an Android test APK, Android and iOS source, lockfiles, patches, and license notices. |
+| Mac bridge and Android client together | The development bundle `MobileLink-complete-arm64.tar.gz` includes the bridge, an Android test APK, Android and iOS source, lockfiles, patches, and license notices. |
 | Android client for an existing bridge | Install the test-signed ARM64 APK. Successful manual workflow runs provide a `MobileLink-Android-arm64-test` artifact. |
 | iPhone client | Build the iOS source in Xcode with your own Apple signing configuration. Physical iPhone installation and runtime verification are pending. |
 
@@ -106,19 +105,17 @@ The bundle is written to `output/MobileLink-complete-arm64.tar.gz`. After extrac
 | Source | Responsibility |
 | --- | --- |
 | [server.mjs](server.mjs) and [scripts/](scripts/) | Mac pairing, agent adapters, chat subscriptions, and desktop queues |
-| [web/](web/) | Browser client |
 | [upstream/t3code/apps/mobile/](upstream/t3code/apps/mobile/) | Native Android and iOS clients |
 | `scripts/distribution/` in builds that ship the complete bundle | Packaging, license inventories, and APK verification |
 
-Test the bridge and build the Web client from the repository root.
+Test the bridge from the repository root.
 
 ```sh
 npm ci
 npm test
-npm run build
 ```
 
-Run the local bridge with `npm start`. For browser access, set `PUBLIC_ORIGIN` to the origin users actually open.
+Run the local bridge with `npm start`. When the bridge sits behind a reverse proxy, set `PUBLIC_ORIGIN` to the origin users actually reach.
 
 The bridge rate-limits by socket peer by default. Set `MOBILECODEX_TRUST_LOOPBACK_PROXY=1` only when all external traffic reaches it through a local HTTP proxy that overwrites `X-Forwarded-For` or appends the actual client address.
 
@@ -146,11 +143,11 @@ Use a physical Android device connected over USB. Confirm it is authorized and o
 | --- | --- |
 | Upstream T3 Code | MIT. Retain the copyright and license notices when reusing or redistributing covered code. T3 names and marks follow the upstream trademark policy. [MIT license](upstream/t3code/LICENSE) · [Trademark policy](upstream/t3code/TRADEMARK.md) |
 | Original MobileLink code | A top-level open-source license is pending. Reuse, redistribution, and commercial use of that original code depend on permission from its rights holders. [Original code and provenance (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
-| Third-party dependencies, fonts, icons, and SDKs | Each component follows its own license, attribution requirements, or service terms. [Third-party notices (Chinese)](THIRD-PARTY-NOTICES.md) · [Web licenses](licenses/web/) · [Mobile licenses](licenses/mobile/) |
+| Third-party dependencies, fonts, icons, and SDKs | Each component follows its own license, attribution requirements, or service terms. [Third-party notices (Chinese)](THIRD-PARTY-NOTICES.md) · [Mobile licenses](licenses/mobile/) |
 
 ## Credits
 
 - Thanks to **T3 Tools and the T3 Code community** for the native client, conversation and connection runtime, WorkLog, and Markdown styling. MobileLink independently maintains its mobile changes and Mac bridge on that foundation. [Upstream baseline](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [Desktop queue integration](scripts/desktop-queue.cjs)
-- Thanks to **Codex, Claude Code, and DeepSeek Harness** for the development tools running on the Mac, and to **Tailscale and frp** for self-hosted connection options. [External integrations (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
+- Thanks to **Codex, Claude Code, and DeepSeek Harness** for the development tools running on the Mac, and to **Tailscale** for self-hosted connection support. [External integrations (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
 - **Yep Anywhere** is a related project that also helps developers continue conversations away from their desks. [Yep Anywhere](https://github.com/kzahel/yepanywhere#features)
 - Thanks to the maintainers of **markdown-it, Hono, React, React Native, Expo**, and the other dependencies that support message rendering, the bridge, and the mobile UI. [Full notices (Chinese)](THIRD-PARTY-NOTICES.md)

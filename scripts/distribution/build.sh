@@ -31,7 +31,6 @@ export APP_VARIANT=production NODE_ENV=production CI=1
 # Use seconds since 2025-01-01 UTC so local and CI releases share a version sequence.
 export MOBILELINK_ANDROID_VERSION_CODE="${MOBILELINK_ANDROID_VERSION_CODE:-$(( $(date +%s) - 1735689600 ))}"
 source_digest=$(python3 scripts/distribution/package.py --fingerprint)
-npm run build
 (cd "$mobile" && node_modules/.bin/expo prebuild --platform android --no-install)
 (cd "$mobile/android" && ./gradlew :app:assembleRelease :app:mobileLinkRuntimeInventory \
   -I "$root/scripts/distribution/android-notices.gradle" -PreactNativeArchitectures=arm64-v8a --max-workers="$max_workers" "$@")

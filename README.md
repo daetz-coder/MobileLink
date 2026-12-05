@@ -64,14 +64,13 @@
 
    ```sh
    bash scripts/install-mac.sh
-   bash scripts/serve-private.sh
    ```
 
-   第二条命令会打印这台 Mac 的私网 HTTPS 地址，端口为 `8443`。保持 Mac 登录、唤醒并在线。
+   服务默认监听 `127.0.0.1:3773`。可通过局域网 HTTPS、Tailscale 或 SSH 反向代理访问该地址，具体连接方式见 [手机连接同一台 Mac](docs/setup.md#手机连接同一台-mac)。保持 Mac 登录、唤醒并在线。
 
-3. **配对并打开原会话。** 在手机「设置 → 管理环境」点右上角 **＋**，选择「私网 HTTPS」，填写上一步打印的地址和 Mac 上 `~/.mobilecodex/pairing-key` 文件里的配对码。配对码授予桌面会话控制权限，只在自己控制的地址使用。回到「聊天」，展开熟悉的项目，看到桌面上的最近一条消息就说明已经连通。
+3. **配对并打开原会话。** 在手机「设置 → 管理环境」点右上角 **＋**，按所用的连接方式填写地址和 Mac 上 `~/.mobilecodex/pairing-key` 文件里的配对码。配对码授予桌面会话控制权限，只在自己控制的地址使用。回到「聊天」，展开熟悉的项目，看到桌面上的最近一条消息就说明已经连通。
 
-首次配对后，可在「管理环境」为同一台 Mac 添加备用线路、查看当前线路或调整优先级。[Tailscale、frp 与 SSH 配置](docs/setup.md#手机连接同一台-mac)
+首次配对后，可在「管理环境」为同一台 Mac 添加备用线路、查看当前线路或调整优先级。[Tailscale 与 SSH 配置](docs/setup.md#手机连接同一台-mac)
 
 ## 引擎支持
 
@@ -83,13 +82,13 @@
 | Claude Code | 读取本地历史、续聊并发送附件、处理交互审批、停止当前轮，编辑或撤回待处理文本 | Mac 已配置 Claude Code；手机轮次默认完全访问，可在对话设置里切换监督、自动接受编辑或自动 |
 | DeepSeek Harness | 从同一项目列表新建或继续对话、编辑或撤回待处理文本、处理单次审批 | 先在 Mac 开启局域网移动访问并配对。附件通过 Mac 上的文件路径提供给引擎 |
 
-Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 socket、Claude Code CLI 和 Harness 局域网网关。手机订阅项目与会话更新；打开消息中的文件链接时，服务只读取该会话工作区内的文件。[引擎配对与浏览器使用说明](docs/setup.md)
+Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 socket、Claude Code CLI 和 Harness 局域网网关。手机订阅项目与会话更新；打开消息中的文件链接时，服务只读取该会话工作区内的文件。[引擎配对与连接说明](docs/setup.md)
 
 ## 统一分发
 
 | 你需要什么 | 对应交付物 |
 | --- | --- |
-| 在一台新 Mac 和一部 Android 手机上使用 | `MobileLink-complete-arm64.tar.gz` 含 Mac 服务与适配器、Web 源码和生产资源、Android 测试 APK、Android / iOS 客户端源码、锁文件、补丁和许可清单 |
+| 在一台新 Mac 和一部 Android 手机上使用 | `MobileLink-complete-arm64.tar.gz` 含 Mac 服务与适配器、Android 测试 APK、Android / iOS 客户端源码、锁文件、补丁和许可清单 |
 | 已有 Mac 服务，只更新 Android | 安装 ARM64 测试签名 APK。手动构建成功后，工作流可提供独立的 `MobileLink-Android-arm64-test` Artifact |
 | 在 iPhone 上使用 | 通过 Xcode 和自己的 Apple 签名配置构建 iOS 源码；iOS 真机安装与运行仍待验证 |
 
@@ -108,19 +107,17 @@ npm run distribution
 | 代码入口 | 负责什么 |
 | --- | --- |
 | [server.mjs](server.mjs) 和 [scripts/](scripts/) | Mac 端配对、引擎适配、会话订阅和桌面队列 |
-| [web/](web/) | 浏览器客户端 |
 | [upstream/t3code/apps/mobile/](upstream/t3code/apps/mobile/) | Android 与 iOS 原生客户端 |
 | `scripts/distribution/`（提供统一打包的版本） | 组装统一包、生成许可清单、校验 APK |
 
-验证 Mac 服务与 Web 构建：
+验证 Mac 服务：
 
 ```sh
 npm ci
 npm test
-npm run build
 ```
 
-本地服务用 `npm start` 启动；浏览器访问时将 `PUBLIC_ORIGIN` 设为实际访问来源。
+本地服务用 `npm start` 启动；服务位于反向代理之后时，将 `PUBLIC_ORIGIN` 设为实际访问来源。
 
 桥接服务默认按直连地址限流。只有本机 HTTP 代理会覆盖或追加真实客户端地址到 `X-Forwarded-For`，且外部流量只能经过该代理时，才设置 `MOBILECODEX_TRUST_LOOPBACK_PROXY=1`。
 
@@ -140,7 +137,7 @@ Android 调试使用 USB 真机，先用 `adb devices -l` 确认设备在线且�
 
 - **遇到问题**可以提 Issue，写清 App 版本、手机和 macOS 版本、用的是哪个 Agent 和哪条连接线路，再附上复现步骤、预期结果和实际表现，截图和日志请先遮掉配对码、令牌和私人对话。[提交 Issue](https://github.com/daetz-coder/MobileLink/issues/new)
 - **有功能建议**可以说说你在哪个场景卡住了、现在怎么绕过去、希望在手机上怎么完成，方便评估要改哪一步。[查看已有讨论与反馈](https://github.com/daetz-coder/MobileLink/issues)
-- **提交 PR**时说明解决了什么、影响哪些客户端、怎么验证，有相关 Issue 就附上链接，界面改动可以附脱敏截图或短录屏。Mac 服务和 Web 改动可跑 `npm test`、`npm run build`，移动端改动请按上面的开发说明记录验证结果。[开发与验证](#开发与验证) · [查看 Pull Requests](https://github.com/daetz-coder/MobileLink/pulls)
+- **提交 PR**时说明解决了什么、影响哪些客户端、怎么验证，有相关 Issue 就附上链接，界面改动可以附脱敏截图或短录屏。Mac 服务改动可跑 `npm test`，移动端改动请按上面的开发说明记录验证结果。[开发与验证](#开发与验证) · [查看 Pull Requests](https://github.com/daetz-coder/MobileLink/pulls)
 
 ## 开源许可与第三方声明
 
@@ -148,11 +145,11 @@ Android 调试使用 USB 真机，先用 `adb devices -l` 确认设备在线且�
 | --- | --- |
 | T3 Code 上游代码 | 采用 MIT，复用及再分发时保留适用的版权声明和许可文本，名称和标识适用上游商标政策。[MIT 许可原文](upstream/t3code/LICENSE) · [商标政策](upstream/t3code/TRADEMARK.md) |
 | MobileLink 原创部分 | 顶层开源协议尚待权利人确定，原创部分的复用、再分发和商业使用以权利人授权为准。[原创部分与来源说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
-| 第三方依赖、字体、图标和 SDK | 按各自的许可、署名要求或服务条款使用，原文和来源随相应交付物保留。[第三方许可清单](THIRD-PARTY-NOTICES.md) · [Web 许可文件](licenses/web/) · [移动端许可文件](licenses/mobile/) |
+| 第三方依赖、字体、图标和 SDK | 按各自的许可、署名要求或服务条款使用，原文和来源随相应交付物保留。[第三方许可清单](THIRD-PARTY-NOTICES.md) · [移动端许可文件](licenses/mobile/) |
 
 ## 相关项目与致谢
 
 - 感谢 **T3 Tools 和 T3 Code 社区**提供原生客户端、会话与连接运行时、WorkLog 和 Markdown 样式，MobileLink 在这个基础上独立维护手机端和 Mac 桥接服务。[上游源码基线](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [MobileLink 桌面队列实现](scripts/desktop-queue.cjs)
-- 感谢 **Codex、Claude Code 和 DeepSeek Harness** 提供 Mac 上的开发工具，也感谢 **Tailscale 和 frp** 为自建连接提供支持。[外部集成说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
+- 感谢 **Codex、Claude Code 和 DeepSeek Harness** 提供 Mac 上的开发工具，也感谢 **Tailscale** 为自建连接提供支持。[外部集成说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
 - **Yep Anywhere** 是同类项目参考，也关注离开桌面后如何继续开发会话。[Yep Anywhere](https://github.com/kzahel/yepanywhere#features)
 - 感谢 **markdown-it、Hono、React、React Native、Expo** 和其他依赖的维护者与贡献者，为消息渲染、服务端和移动端提供了基础。[完整致谢与许可说明](THIRD-PARTY-NOTICES.md)

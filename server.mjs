@@ -6,12 +6,9 @@ import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { installPairRoute } from './scripts/native-host/auth.mjs'
 import { serve } from '@hono/node-server'
-import { serveStatic } from '@hono/node-server/serve-static'
-import { WebSocket, WebSocketServer } from 'ws'
 import { desktopClient } from './scripts/t3-desktop.mjs'
 import { installNativeHost } from './scripts/t3-connection.mjs'
 import { installSignedThreadAssets } from './scripts/thread-assets.mjs'
-import { installAndroidUpdates } from './scripts/android-updates.mjs'
 import { installThreadUploads } from './scripts/thread-uploads.mjs'
 import { loadHarnessClient } from './scripts/harness-client.mjs'
 import { harnessConversations } from './scripts/harness-conversations.mjs'
@@ -57,7 +54,6 @@ app.use('/api/*',async(c,next)=>{
   await next()
 })
 app.get('/api/session', c=>c.json({ok:true}))
-installAndroidUpdates(app, { state, signedAssets })
 app.get('/api/mobilecodex/harness', async c => {
   try {
     const entry = await discoverHarness(process.env.DSH_HOME || join(homedir(), '.dsh'))
@@ -96,75 +92,15 @@ const antigravity = await loadAntigravityConversations(state).catch(() => {
   console.error('Unable to load the local Antigravity bridge')
 })
 const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,harness,claude,antigravity,signedAssets,uploads,state})
-app.use('/assets/*',async (c,next)=>{
-  await next()
-  if(c.res.status===200) c.res.headers.set('Cache-Control','public, max-age=31536000, immutable')
-})
-app.use('*',serveStatic({root:'./dist'}))
 const server = serve({fetch:app.fetch,hostname:'127.0.0.1',port})
-const sockets = new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024},maxPayload:1024*1024})
 server.on('upgrade',(req,socket,head)=>{
   if(upgradeNative(req,socket,head))return
-  const token = /(?:^|;\s*)mc_owner=([^;]+)/.exec(req.headers.cookie || '')?.[1]
-  const origin = requestOrigin(req.headers.host, req.headers['x-forwarded-proto'])
-  const browserAuthenticated = req.headers.origin === origin && matches(token,cookie)
-  const nativeAuthenticated = (!req.headers.origin || req.headers.origin === origin) && nativeAuth(req.headers.authorization)
-  if(req.url !== '/rpc' || !(browserAuthenticated || nativeAuthenticated)){
-    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
-    return
-  }
-  sockets.handleUpgrade(req,socket,head,client=>sockets.emit('connection',client))
+  socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
 })
-const methods = new Set(['initialize','initialized','thread/list','thread/turns/list','thread/items/list','thread/read','thread/start','thread/resume','thread/unsubscribe','turn/start','turn/interrupt','turn/steer'])
-sockets.on('connection',phone=>{
-  phone.isAlive = true
-  phone.on('pong',()=>{ phone.isAlive = true })
-  const socketPath = join(process.env.CODEX_HOME || join(homedir(),'.codex'),'app-server-control','app-server-control.sock')
-  const desktop = new WebSocket('ws+unix://localhost'+socketPath+':/rpc',{handshakeTimeout:5000,maxPayload:256*1024*1024})
-  const requests = new Set()
-  desktop.on('open',()=>{ if(phone.readyState===WebSocket.OPEN) phone.send(JSON.stringify({method:'mobile/ready'})) })
-  desktop.on('message',data=>{
-    if(phone.readyState!==WebSocket.OPEN) return
-    try {
-      const msg=JSON.parse(data)
-      if(msg?.method && msg.id!=null) {
-        if(requests.size>=2048) requests.delete(requests.values().next().value)
-        requests.add(msg.id)
-      }
-      if(msg?.method==='serverRequest/resolved' && msg.params?.requestId!=null) requests.delete(msg.params.requestId)
-      phone.send(data.toString())
-    } catch {
-      desktop.terminate()
-      phone.close(1011,'Desktop protocol error')
-    }
-  })
-  phone.on('message',data=>{
-    try {
-      const msg=JSON.parse(data)
-      if(desktop.readyState!==WebSocket.OPEN) throw Error('Desktop disconnected')
-      if(msg.method ? !methods.has(msg.method) : !requests.delete(msg.id)) throw Error('Unsupported request')
-      desktop.send(JSON.stringify(msg))
-    } catch(error){phone.close(1008,error.message.slice(0,100))}
-  })
-  phone.on('close',()=>desktop.terminate())
-  phone.on('error',()=>desktop.terminate())
-  desktop.on('error',()=>phone.close(1011,'Codex unavailable'))
-  desktop.on('close',()=>phone.close(1011,'Codex disconnected'))
-})
-const rpcHeartbeat = setInterval(()=>{
-  for(const client of sockets.clients){
-    if(client.isAlive===false){ client.terminate(); continue }
-    client.isAlive = false
-    client.ping()
-  }
-},45_000)
-rpcHeartbeat.unref()
 let shuttingDown = false
 function shutdown(){
   if(shuttingDown) return
   shuttingDown = true
-  clearInterval(rpcHeartbeat)
-  for(const client of sockets.clients) client.terminate()
   upgradeNative.close?.()
   queueConnection?.close?.()
   desktopQueue.close?.()

@@ -13,8 +13,6 @@ import { installThreadFilePreview } from "./thread-file-preview.mjs";
 import { installThreadGitReview } from "./thread-git-review.mjs";
 import { threadSearchReader } from "./thread-search.mjs";
 import { codexThreadPins } from "./codex-thread-pins.mjs";
-import { installMacAdmin } from "./mac-admin.mjs";
-import { installAdminSchedules } from "./admin-schedules.mjs";
 import { installTaskPush } from "./task-push.mjs";
 import { desktopClient, dispatch } from "./t3-desktop.mjs";
 import { auth, installAuthRoutes, scopes } from "./native-host/auth.mjs";
@@ -47,7 +45,6 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
     capabilities: {
       connectionProbe: true,
       mobileCodexWorkspace: true,
-      ...(state ? { mobileCodexAdmin: true } : {}),
       vcsBranchStatus: true,
       ...(pins ? { threadPinning: true } : {}),
       ...(uploads ? { attachmentUploads: true, fileAttachments: { maxUploadBytes: 50 * 1024 * 1024 } } : {}),
@@ -92,12 +89,6 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
   installThreadFilePreview(app, workspaceForThread);
   installThreadGitReview(app, workspaceForThread);
   const closers = [];
-  if (state) {
-    const admin = installMacAdmin(app, { state, workspaceForThread, harnessConfigured: Boolean(harness) });
-    const schedules = installAdminSchedules(app, { state, workspaceForThread, hasDevice: admin.hasDevice,
-      scheduleEnabled: admin.scheduleEnabled, sendPrompt: sendScheduledPrompt });
-    closers.push(() => schedules?.close?.(), () => admin?.close?.());
-  }
   installThreadAssetResolver(app, {
     openDesktop, workspaceForThread, signedAssets, uploads,
     bridgeDetail: async (threadId, itemId) => {
@@ -107,23 +98,6 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
   });
 
   const threadSearch = threadSearchReader((id, client, cursor) => views.detail(client, id, { cursor, bounded: true, deferMedia: true }));
-  async function sendScheduledPrompt(task) {
-    const client = openDesktop();
-    try {
-      const snapshot = await views.detail(client, task.threadId, { bounded: true, deferMedia: true });
-      const thread = snapshot.projection.thread;
-      if (thread.archivedAt || thread.deletedAt) throw Error("The scheduled chat was archived or deleted.");
-      const running = Boolean(thread.activeRunId);
-      const payload = { type: "message.dispatch", threadId: task.threadId,
-        commandId: task.id, messageId: task.id, text: task.text,
-        dispatchMode: { type: running ? "queue_after_active" : "start_immediately" } };
-      if (isBridgeThread(task.threadId)) await bridgeFor(task.threadId).dispatch(payload);
-      else await dispatch(client, queue, payload);
-      catalogs.refreshRequestWatchers(task.threadId);
-    } finally {
-      client.close();
-    }
-  }
 
   let pushDesktop;
   if (state) {

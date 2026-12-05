@@ -7,8 +7,6 @@ domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 mkdir -p "$runtime" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/MobileCodex"
 npm ci --prefer-offline --no-audit
-npm run build
-rsync -a dist/ "$runtime/dist/"
 rsync -a scripts/ "$runtime/scripts/"
 cp package.json package-lock.json server.mjs "$runtime/"
 (cd "$runtime" && npm ci --prefer-offline --omit=dev --no-audit)
@@ -22,8 +20,4 @@ if launchctl print "$domain/$label" >/dev/null 2>&1; then
   launchctl kickstart -k "$domain/$label"
 else
   launchctl bootstrap "$domain" "$plist"
-fi
-tunnel=com.mobilecodex.t3-public-tunnel
-if [[ -f "$HOME/Library/LaunchAgents/$tunnel.plist" ]] && ! launchctl print "$domain/$tunnel" >/dev/null 2>&1; then
-  launchctl bootstrap "$domain" "$HOME/Library/LaunchAgents/$tunnel.plist"
 fi

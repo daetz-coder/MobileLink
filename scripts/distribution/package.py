@@ -1,4 +1,4 @@
-"""Assemble the verified APK, matching worktree, Web build and third-party notices."""
+"""Assemble the verified APK, matching worktree and third-party notices."""
 import hashlib
 import io
 import json
@@ -147,7 +147,6 @@ def main():
         with tarfile.open(target, 'w:gz', compresslevel=6) as archive:
             for name in sources:
                 archive.add(ROOT / name, PREFIX + name, recursive=False)
-            archive.add(ROOT / 'dist', PREFIX + 'dist')
             archive.add(apk, PREFIX + 'android/MobileLink-arm64.apk')
             add_bytes(archive, 'SOURCE-FILES.json', json.dumps(sources, indent=2).encode())
             add_bytes(archive, 'licenses/mobile-notices.json', json.dumps(manifest, indent=2, ensure_ascii=False).encode())
