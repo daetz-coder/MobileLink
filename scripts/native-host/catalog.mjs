@@ -8,6 +8,9 @@ import { nextSequence } from "../t3-desktop.mjs";
 export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, harness, claude, antigravity, configWatchers }) {
   const catalogWatchers = new Set();
   const detailWatchers = new Map();
+  // Engine scans are expensive; only keep the short interval while a client actually watches.
+  const refreshDelay = (active, idle) =>
+    catalogWatchers.size > 0 || detailWatchers.size > 0 ? active : idle;
   const refreshCatalogWatchers = () => {
     for (const schedule of catalogWatchers) schedule();
   };
@@ -77,7 +80,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         claudeRevision = revision;
-        refreshClaudeAfter = Date.now() + 3_000;
+        refreshClaudeAfter = Date.now() + refreshDelay(5_000, 30_000);
         claudeCatalogRead = undefined;
       });
     }
@@ -91,7 +94,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         antigravityRevision = revision;
-        refreshAntigravityAfter = Date.now() + 3_000;
+        refreshAntigravityAfter = Date.now() + refreshDelay(5_000, 30_000);
         antigravityCatalogRead = undefined;
       });
     }
@@ -103,7 +106,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         harnessCatalog = snapshot;
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
-        refreshHarnessAfter = Date.now() + 1_000;
+        refreshHarnessAfter = Date.now() + refreshDelay(2_000, 15_000);
         harnessCatalogRead = undefined;
       });
     }

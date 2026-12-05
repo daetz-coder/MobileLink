@@ -24,6 +24,7 @@ export function createRpcSocket(host) {
   });
   sockets.on("connection", (ws) => {
     const streams = new Map();
+    const vcsSchedules = new Set();
     const searches = new Map();
     const send = (m) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
@@ -72,6 +73,10 @@ export function createRpcSocket(host) {
               ))
           )
             s.schedule();
+        // Git state only changes with a finished turn (or an explicit refresh request), so
+        // refresh VCS streams from desktop events instead of polling every five seconds.
+        if (event.method === "turn/completed")
+          for (const schedule of vcsSchedules) schedule();
       }, () => {
         detachRequests(source);
         if (desktop === connection) {
@@ -168,10 +173,12 @@ export function createRpcSocket(host) {
         const delay = threadId ? Math.max(0, 120 - (performance.now() - lastStarted)) : 400;
         timer = setTimeout(refresh, delay);
       }
+      // Desktop events drive normal updates; this interval is only a reconnect and
+      // missed-event fallback, so keep it far below the old five-second cadence.
       const poll = setInterval(() => {
         follow?.connect();
         schedule();
-      }, threadId ? 5000 : 20000);
+      }, threadId ? 30_000 : 60_000);
       let detailSubscriptions = null;
       try {
         const bridge = bridgeFor(threadId);
@@ -406,10 +413,9 @@ export function createRpcSocket(host) {
                 busy = false;
               }
             };
-            const timer = setInterval(schedule, 5000);
-            timer.unref();
-            const stream = { cwd, schedule, stop() { clearInterval(timer); } };
+            const stream = { cwd, schedule, stop() { vcsSchedules.delete(schedule); } };
             streams.set(id, stream);
+            vcsSchedules.add(schedule);
             void schedule();
             return;
           }

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { harnessInteractions } from './harness-interactions.mjs'
+import { latestOrdinal } from './chat-bridge-core.mjs'
 import { nextSequence, projectTurns, queueRunId, threadShell } from './t3-desktop.mjs'
 import { withAttachmentPaths } from './thread-uploads.mjs'
 
@@ -583,7 +584,7 @@ export function harnessConversations(client) {
       const historyCursor = page.hasMore && firstSeq > 0 ? page.cursor + ':' + firstSeq : null
       const snapshot = {
         snapshotSequence: nextSequence(), projection, historyCursor, hasMoreHistory: Boolean(historyCursor),
-        latestLocalTurnOrdinal: projection.turnItems.at(-1)?.ordinal ?? null,
+        latestLocalTurnOrdinal: latestOrdinal(projection),
       }
       return cursor ? snapshot : interactions?.project(snapshot) ?? snapshot
     },

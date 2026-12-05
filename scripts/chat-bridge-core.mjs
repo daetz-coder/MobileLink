@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, basename, join } from 'node:path'
 import { nextSequence, projectTurns, queueRunId } from './t3-desktop.mjs'
 
 export const chatUuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
@@ -16,6 +16,24 @@ export function parseLine(line) {
 export function messageBlocks(message) {
   if (typeof message?.content === 'string') return [{ type: 'text', text: message.content }]
   return Array.isArray(message?.content) ? message.content : []
+}
+export function latestOrdinal(projection) {
+  return projection.turnItems.at(-1)?.ordinal ?? null
+}
+// Catalogs expose one project per workspace; bridges share the same shape.
+export function bridgeProject(projects, thread, cwd) {
+  if (projects.has(thread.projectId)) return
+  projects.set(thread.projectId, {
+    id: thread.projectId, title: basename(cwd) || '/', workspaceRoot: cwd,
+    defaultModelSelection: null, scripts: [], createdAt: thread.createdAt, updatedAt: thread.updatedAt,
+  })
+}
+export function saveBridgeRow({ store, overrides, notify, timestamp }, id, row, changes) {
+  store.save(id, {
+    cwd: row.cwd, createdAt: new Date(row.createdAt * 1000).toISOString(), queue: [],
+    ...overrides.get(id), ...changes, updatedAt: timestamp(),
+  })
+  notify(id, true)
 }
 export function textOfBlocks(parts) {
   if (!Array.isArray(parts)) return ''
@@ -231,6 +249,6 @@ export function paginateDetail({ id, row, turns, running, job, modelSlug, bounde
   }
   const historyCursor = start > 0 ? turns[start].id : null
   const snapshot = { projection, snapshotSequence: nextSequence(), historyCursor,
-    hasMoreHistory: Boolean(historyCursor), latestLocalTurnOrdinal: projection.turnItems.at(-1)?.ordinal ?? null }
+    hasMoreHistory: Boolean(historyCursor), latestLocalTurnOrdinal: latestOrdinal(projection) }
   return cursor ? snapshot : (running?.permissions?.project(snapshot) ?? snapshot)
 }

@@ -17,8 +17,47 @@ const projectId = (cwd) =>
 let sequence = Date.now();
 export const nextSequence = () => ++sequence;
 
-// Each mobile connection owns a regular client of the already-running Mac daemon.
-export function desktopClient(onEvent = () => {}, onClosed = () => {}) {
+// Request-only callers share one long-lived client of the already-running Mac daemon; callers
+// that subscribe to events keep a dedicated socket.
+let pooledDesktop;
+export function desktopClient(onEvent, onClosed) {
+  if (onEvent === undefined && onClosed === undefined) return acquireDesktop();
+  return createDesktopConnection(onEvent ?? (() => {}), onClosed ?? (() => {}));
+}
+
+export function acquireDesktop() {
+  if (!pooledDesktop || pooledDesktop.closed) {
+    const state = { closed: false, leases: 0, idle: undefined, connection: undefined };
+    state.connection = createDesktopConnection(() => {}, () => {
+      state.closed = true;
+      if (pooledDesktop === state) pooledDesktop = undefined;
+    });
+    pooledDesktop = state;
+  }
+  const state = pooledDesktop;
+  state.leases += 1;
+  let released = false;
+  return {
+    call: (method, params) => state.connection.call(method, params),
+    respond: (id, result) => state.connection.respond(id, result),
+    close: () => {
+      if (released) return;
+      released = true;
+      state.leases -= 1;
+      if (state.leases > 0) return;
+      clearTimeout(state.idle);
+      state.idle = setTimeout(() => {
+        if (state.leases > 0) return;
+        state.connection.close();
+        state.closed = true;
+        if (pooledDesktop === state) pooledDesktop = undefined;
+      }, 60_000);
+      state.idle.unref?.();
+    },
+  };
+}
+
+function createDesktopConnection(onEvent, onClosed) {
   const path = join(
     process.env.CODEX_HOME || join(homedir(), ".codex"),
     "app-server-control",

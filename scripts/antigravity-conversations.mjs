@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
@@ -12,10 +12,10 @@ import { mobileRequests } from './t3-requests.mjs'
 import { threadShell } from './t3-desktop.mjs'
 import { withAttachmentPaths } from './thread-uploads.mjs'
 import {
-  applyRunSummary, chatSeconds as seconds, chatTimestamp as timestamp, chatUuid as uuid,
+  applyRunSummary, bridgeProject, chatSeconds as seconds, chatTimestamp as timestamp, chatUuid as uuid,
   conversationTurn as turnFor, createBridgeSubscriptions, createBridgeThread, createSessionStore, dispatchBridgeCommand,
   messageBlocks as blocks, paginateDetail, parseLine as parse, queuePrompt,
-  selectBridgeModel, terminateChild, textOfBlocks as textOf,
+  saveBridgeRow, selectBridgeModel, terminateChild, textOfBlocks as textOf,
 } from './chat-bridge-core.mjs'
 
 const prefix = 'antigravity:'
@@ -885,31 +885,12 @@ export async function loadAntigravityConversations(state, {
       const thread = threadShell(row)
       applySummary(thread, row)
       threads.push(thread)
-      if (!projects.has(thread.projectId)) {
-        projects.set(thread.projectId, {
-          id: thread.projectId,
-          title: basename(row.cwd) || '/',
-          workspaceRoot: row.cwd,
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: thread.createdAt,
-          updatedAt: thread.updatedAt,
-        })
-      }
+      bridgeProject(projects, thread, row.cwd)
     }
     return { threads, projects: [...projects.values()] }
   }
   function update(id, row, changes) {
-    const now = timestamp()
-    store.save(id, {
-      cwd: row.cwd,
-      createdAt: new Date(row.createdAt * 1000).toISOString(),
-      queue: [],
-      ...overrides.get(id),
-      ...changes,
-      updatedAt: now,
-    })
-    notify(id, true)
+    saveBridgeRow({ store, overrides, notify, timestamp }, id, row, changes)
   }
 
   async function start(id) {
