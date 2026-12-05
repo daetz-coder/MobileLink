@@ -6,6 +6,13 @@ import {Usage} from './Usage'
 import {ThreadFilePreview,Turn,updateTurn} from './timeline'
 import './style.css'
 
+const shortDate=new Intl.DateTimeFormat()
+function sameCounts(a,b){
+  const ak=Object.keys(a),bk=Object.keys(b)
+  if(ak.length!==bk.length)return false
+  for(const k of ak)if(a[k]!==b[k])return false
+  return true
+}
 function makeId(){
   if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID()
   const bytes = new Uint8Array(16)
@@ -64,7 +71,7 @@ function Workspace({onUnauthenticated}){
   const [editingQueue,setEditingQueue]=useState(null)
   const [file,openFile]=useState(null)
   const rpc=useRef(null),active=useRef(null),version=useRef(0),buffer=useRef(null),archiveRef=useRef(false),listSeq=useRef(0),drafts=useRef({}),queuedKey=useRef(null)
-  const queueSeq=useRef(0)
+  const queueSeq=useRef(0),pendingDeltas=useRef([]),deltaRaf=useRef(0)
   const historyRef=useRef(null),followEnd=useRef(true),prependHeight=useRef(null)
   useLayoutEffect(()=>{
     const el=historyRef.current
@@ -90,7 +97,7 @@ function Workspace({onUnauthenticated}){
         if(response.status===401){onUnauthenticated?.();return}
         if(!response.ok)return
         const counts=await response.json()
-        if(!controller.signal.aborted)setActiveSubagents(counts)
+        if(!controller.signal.aborted)setActiveSubagents(prev=>sameCounts(prev,counts)?prev:counts)
       }catch{}finally{pending=false}
     }
     void refresh()
@@ -136,9 +143,12 @@ function Workspace({onUnauthenticated}){
       rpc.current?.call('thread/unsubscribe',{threadId:prev.id}).catch(()=>{})
     }
     const seq=++version.current
+    if(deltaRaf.current){cancelAnimationFrame(deltaRaf.current);deltaRaf.current=0}
+    pendingDeltas.current=[]
     followEnd.current=true;active.current=t;select(t);showMenu(false);hydrate(true);render([]);more(null);setQueue([]);showQueue(false);setEditingQueue(null);compose(drafts.current[t.id]||'');fail('');openFile(null)
     buffer.current=[]
     try{
+      const queuePromise=refreshQueue(t.id)
       if(!t.mobileArchived) await rpc.current.call('thread/resume',{threadId:t.id,excludeTurns:true})
       const data=await rpc.current.call('thread/turns/list',{threadId:t.id,itemsView:'full',limit:3})
       if(seq!==version.current)return
@@ -147,7 +157,7 @@ function Workspace({onUnauthenticated}){
       const done=new Set(history.filter(x=>x.status!=='inProgress').map(x=>x.id))
       for(const event of buffer.current){if(!done.has(event.params.turnId||event.params.turn?.id))history=updateTurn(history,event)}
       buffer.current=null
-      render(history);more(data.nextCursor);await refreshQueue(t.id)
+      render(history);more(data.nextCursor);await queuePromise
     }finally{if(seq===version.current){buffer.current=null;hydrate(false)}}
   }
   useEffect(()=>{
@@ -174,7 +184,21 @@ function Workspace({onUnauthenticated}){
         if(msg.method==='serverRequest/resolved'){setAsks(old=>old.filter(x=>x.id!==p.requestId));return}
         if(p.threadId!==active.current?.id || !p.threadId)return
         if(msg.method==='thread/queue/changed'){silentAct(()=>refreshQueue(p.threadId))();return}
-        if(buffer.current)buffer.current.push(msg);else render(old=>updateTurn(old,msg))
+        if(buffer.current){buffer.current.push(msg);return}
+        pendingDeltas.current.push(msg)
+        if(!deltaRaf.current){
+          deltaRaf.current=requestAnimationFrame(()=>{
+            deltaRaf.current=0
+            const batch=pendingDeltas.current
+            if(!batch.length)return
+            pendingDeltas.current=[]
+            render(old=>{
+              let next=old
+              for(const item of batch)next=updateTurn(next,item)
+              return next
+            })
+          })
+        }
       },()=>{
         dialing=false
         clearTimeout(handshake)
@@ -217,7 +241,7 @@ function Workspace({onUnauthenticated}){
     {threads.map(t=><button className={'thread '+(thread?.id===t.id?'chosen':'')} key={t.id} disabled={!online} onClick={act(()=>open({...t,mobileArchived:archived}))}>
       <span className="thread-title"><b>{t.name||t.preview||t.id}</b>
         {online&&!archived&&activeSubagents[t.id]>0&&<small className="thread-subagents">子代理 {activeSubagents[t.id]}</small>}
-      </span><small>{t.cwd?.split('/').pop()} · {new Date(t.updatedAt*1000).toLocaleDateString()}</small>
+      </span><small>{t.cwd?.split('/').pop()} · {shortDate.format(t.updatedAt*1000)}</small>
     </button>)}{cursor&&<button disabled={!online||listStatus==='loading'} onClick={act(()=>list(cursor))}>更多会话</button>}</aside>
     <main><header><button className="mobile" onClick={()=>showMenu(true)}>‹ 会话</button><strong>{thread?.name||thread?.preview||'工作区'}</strong><small role="status">{online?'已连接':'重新连接中'}</small>{thread&&!thread.mobileArchived&&<button aria-expanded={panel} onClick={act(async()=>{const next=!panel;showQueue(next);if(next)await refreshQueue(thread.id)})}>队列 {queue.length}</button>}</header>
     {error&&<div role="alert">{error} <button onClick={()=>fail('')}>关闭</button></div>}

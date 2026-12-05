@@ -353,16 +353,28 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
-  const listExtraData = {
-    activeNewTask,
-    selectedThreadKey: selectedThreadKey ?? "",
-    projectByKey,
-    projectTitleByProjectKey,
-    savedConnectionsById,
-    listEnvironments,
-    threadSearchMatchByKey,
-    workingShelfEnabled,
-  };
+  const listExtraData = useMemo(
+    () => ({
+      activeNewTask,
+      selectedThreadKey: selectedThreadKey ?? "",
+      projectByKey,
+      projectTitleByProjectKey,
+      savedConnectionsById,
+      listEnvironments,
+      threadSearchMatchByKey,
+      workingShelfEnabled,
+    }),
+    [
+      activeNewTask,
+      selectedThreadKey,
+      projectByKey,
+      projectTitleByProjectKey,
+      savedConnectionsById,
+      listEnvironments,
+      threadSearchMatchByKey,
+      workingShelfEnabled,
+    ],
+  );
   useThreadJumpShortcuts(listItems, handleSelectThread, props.onOpenPendingTask);
   const sidebarItemsAreEqual = (previous: SidebarListItem, item: SidebarListItem): boolean => {
     if (isThreadListV2ListItem(previous) && isThreadListV2ListItem(item)) {

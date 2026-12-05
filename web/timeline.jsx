@@ -85,7 +85,10 @@ export function ThreadFilePreview({threadId,target,onOpen,onClose}) {
   const media = kind ? mediaUrl(threadId,{path:target.path}) : null
   const directory = target.path.includes('/') ? target.path.slice(0,target.path.lastIndexOf('/')) || '/' : ''
   const resolvePath = React.useCallback(path=>directory ? resolveWorkspaceFilePath(path,directory) : path, [directory])
-  const sourceLines = target.line && result && (source || !markdown) ? result.text.split('\n') : null
+  const sourceLines = React.useMemo(
+    () => (target.line && result && (source || !markdown) ? result.text.split('\n') : null),
+    [target.line, result, source, markdown],
+  )
   const line = sourceLines && Math.min(target.line,sourceLines.length)-1
   return <dialog ref={dialog} className="file-preview" onClose={onClose} aria-labelledby="file-preview-title"
     onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
@@ -120,7 +123,7 @@ function ToolItem({item}) {
     {expanded && <WorkLogDetails followLive={item.status==='inProgress'}><pre>{JSON.stringify(item,null,2)}</pre></WorkLogDetails>}
   </div>
 }
-export function Turn({threadId,turn,onOpenFile}){
+export const Turn = React.memo(function Turn({threadId,turn,onOpenFile}){
   const itemMedia = (item,index) => mediaUrl(threadId,{turnId:turn.id,itemId:item.id,index})
   return <section>{turn.items.map(item=>{
     if(item.type==='userMessage') return <article className="user" key={item.id}><h3 className="sr-only">你</h3>{item.content.map((p,i)=>p.type==='text'?<div key={i}>{p.text}</div>:p.type==='image'||p.type==='localImage'?<img key={i} loading="lazy" alt="消息附件" src={p.type==='image' && /^(?:data:image\/|https:\/\/)/i.test(p.url) ? p.url : itemMedia(item,i)}/>:<pre key={i}>{JSON.stringify(p,null,2)}</pre>)}</article>
@@ -133,7 +136,7 @@ export function Turn({threadId,turn,onOpenFile}){
     if(item.type==='agentMessage') return <article key={item.id}><h3 className="sr-only">Codex</h3><Markdown text={item.text} threadId={threadId} onOpenFile={onOpenFile}/></article>
     return <ToolItem key={item.id} item={item}/>
   })}{turn.error && <pre>{JSON.stringify(turn.error,null,2)}</pre>}<Divider label={{completed:'已完成',inProgress:'正在执行',failed:'执行失败',interrupted:'已停止'}[turn.status] || turn.status}/></section>
-}
+})
 export function updateTurn(rows,{method,params:p}){
   if(method==='turn/started'||method==='turn/completed'){
     const prev=rows.find(t=>t.id===p.turn.id)
