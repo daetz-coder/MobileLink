@@ -158,12 +158,30 @@ it("holds the full folder order until the next local hour, including after a res
   const persisted = JSON.parse(JSON.stringify(current)) as typeof current;
   expect(refreshProjectChatOrder(persisted, changed, hour)).toBe(persisted);
   const newFolder = refreshProjectChatOrder(persisted, [...changed, chat("H", "H", at(20))], hour);
-  expect(newFolder.recent?.folders.keys).toEqual([...folders, "H"].map((key) => `mac:${key}`));
+  expect(newFolder.recent?.folders.keys).toEqual(["H", ...folders].map((key) => `mac:${key}`));
 
   const refreshed = refreshProjectChatOrder(persisted, changed, nextHour);
   expect(orderOf(refreshed)).toEqual(["G", "A", "B", "C", "D", "E", "F"].map((key) => `mac:${key}`));
   const oldest = refreshProjectChatOrder(setProjectChatSort(refreshed, null, "oldest"), changed, nextHour);
   expect(orderOf(oldest)).toEqual(folders.map((key) => `mac:${key}`));
+});
+
+it("shows a new folder before manually ordered folders", () => {
+  const hour = projectChatOrderPeriod(new Date(2026, 10, 29, 10).toISOString());
+  const base = ["A", "B"].map((key) => chat(key, key, at(1)));
+  const ordered = reorderProjectChats(
+    refreshProjectChatOrder(emptyProjectChatOrder, base, hour),
+    null,
+    ["mac:B", "mac:A"],
+  );
+  expect(ordered.folderSort).toBe("manual");
+  const withNew = [...base, chat("H", "H", at(9))];
+  const next = refreshProjectChatOrder(ordered, withNew, hour);
+  expect(arrangeProjectChats(withNew.map(row), [], next, "").map((folder) => folder.key)).toEqual([
+    "mac:H",
+    "mac:B",
+    "mac:A",
+  ]);
 });
 
 function chat(name: string, project = name, createdAt = at(0)): EnvironmentThreadShell {

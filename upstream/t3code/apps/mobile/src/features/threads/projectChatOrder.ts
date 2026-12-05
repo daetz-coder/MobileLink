@@ -57,19 +57,30 @@ function syncFolders(
   const rank = chatOrderRank(previousKeys);
   const sort = projectFolderSort(order);
   if (sort !== "manual" && previous?.period === period) {
-    const additions = [...activity.keys()].filter((key) => rank(key) === previousKeys.length).sort();
+    const additions = [...activity.keys()]
+      .filter((key) => rank(key) === previousKeys.length)
+      .sort((a, b) => (activity.get(b) ?? "").localeCompare(activity.get(a) ?? "") || a.localeCompare(b));
     return additions.length === 0
       ? previous
-      : { ...previous, keys: [...previousKeys, ...additions] };
+      : { ...previous, keys: [...additions, ...previousKeys] };
   }
 
   const manualRank = chatOrderRank(order.folders);
-  const sorted = [...activity].sort(([a, aAt], [b, bAt]) =>
-    (sort === "manual"
-      ? manualRank(a) - manualRank(b)
-      : aAt.localeCompare(bAt) * (sort === "oldest" ? 1 : -1)) ||
-    rank(a) - rank(b) || bAt.localeCompare(aAt) || a.localeCompare(b),
-  );
+  const manuallyPlaced = new Set(order.folders);
+  const sorted = [...activity].sort(([a, aAt], [b, bAt]) => {
+    // A folder missing from the manual order is new to the user; show it first.
+    if (sort === "manual") {
+      const aNew = !manuallyPlaced.has(a);
+      const bNew = !manuallyPlaced.has(b);
+      if (aNew !== bNew) return aNew ? -1 : 1;
+    }
+    return (
+      (sort === "manual"
+        ? manualRank(a) - manualRank(b)
+        : aAt.localeCompare(bAt) * (sort === "oldest" ? 1 : -1)) ||
+      rank(a) - rank(b) || bAt.localeCompare(aAt) || a.localeCompare(b)
+    );
+  });
   // Keep the positions of folders from environments that are temporarily absent.
   const keys = mergeVisibleOrder(previousKeys, sorted.map(([key]) => key));
   const snapshotPeriod = sort === "manual" ? undefined : period;
