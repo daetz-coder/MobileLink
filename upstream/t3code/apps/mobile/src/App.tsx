@@ -77,8 +77,6 @@ import {
 } from "./lib/foundation-fast-refresh";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
-import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
-import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
   launchSplashHomeRowsPending,
   settleLaunchSplashHomeRows,
@@ -303,7 +301,6 @@ function AppContent() {
     <>
       <SplashScreenCoordinator navigationReady={navigationReady} />
       <QuickActionsLanguage />
-      <SubscriptionUsageCoordinator />
       <GestureHandlerRootView
         className="flex-1"
         onTouchStartCapture={perfProbe?.touchStart}
@@ -314,23 +311,21 @@ function AppContent() {
           <SafeAreaProvider>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
-            <GlobalVoiceInputControl>
-              <NativeLayoutMetricsProvider>
-                <Navigation
-                  ref={attachRootNavigation}
-                  linking={appLinking}
-                  onReady={() => {
-                    handleNavigationReady();
-                    setNavigationReady(true);
-                  }}
-                  theme={navigationTheme}
-                  onStateChange={handleNavigationStateChange}
-                />
-                <Dialog.Host />
-                <ThreadArrangementHost />
-                <ProjectChipIconRasterizer />
-              </NativeLayoutMetricsProvider>
-            </GlobalVoiceInputControl>
+            <NativeLayoutMetricsProvider>
+              <Navigation
+                ref={attachRootNavigation}
+                linking={appLinking}
+                onReady={() => {
+                  handleNavigationReady();
+                  setNavigationReady(true);
+                }}
+                theme={navigationTheme}
+                onStateChange={handleNavigationStateChange}
+              />
+              <Dialog.Host />
+              <ThreadArrangementHost />
+              <ProjectChipIconRasterizer />
+            </NativeLayoutMetricsProvider>
             <OverlayPortalHost />
           </SafeAreaProvider>
         </KeyboardProvider>

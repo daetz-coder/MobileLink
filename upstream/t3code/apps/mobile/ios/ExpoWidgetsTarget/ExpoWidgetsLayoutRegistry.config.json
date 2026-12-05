@@ -1,8 +1,0 @@
-{
-  "widgets": [
-    {
-      "name": "AgentActivity",
-      "initialLayout": "./src/widgets/AgentActivityWidget.tsx"
-    }
-  ]
-}

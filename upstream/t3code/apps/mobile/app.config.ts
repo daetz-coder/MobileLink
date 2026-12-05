@@ -83,84 +83,6 @@ const dmSansFonts = {
   bold: "@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf",
 } as const;
 
-const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
-  "expo-widgets",
-  {
-    bundleIdentifier: `${iosBundleIdentifier}.widgets`,
-    groupIdentifier: `group.${iosBundleIdentifier}`,
-    enablePushNotifications: true,
-    // Frequent updates need the iOS entitlement to avoid early throttling.
-    frequentUpdates: true,
-    enableAndroid: true,
-    widgets: [
-      {
-        name: "SubscriptionUsage",
-        displayName: "Subscription usage",
-        description: "Subscription quotas from your connected MobileLink environments.",
-        ios: {
-          configuration: {
-            title: "Subscription usage",
-            description:
-              "Both shows Session and Weekly when available. The Lock Screen shows the tightest selected limit.",
-            parameters: {
-              codexPeriod: {
-                title: "Codex limits",
-                type: "enum",
-                default: "auto",
-                values: [
-                  { name: "Both", value: "auto" },
-                  { name: "Session", value: "session" },
-                  { name: "Weekly", value: "weekly" },
-                ],
-              },
-              claudePeriod: {
-                title: "Claude limits",
-                type: "enum",
-                default: "auto",
-                values: [
-                  { name: "Both", value: "auto" },
-                  { name: "Session", value: "session" },
-                  { name: "Weekly", value: "weekly" },
-                ],
-              },
-            },
-          },
-          supportedFamilies: [
-            "systemSmall",
-            "systemMedium",
-            "systemLarge",
-            "systemExtraLarge",
-            "accessoryRectangular",
-          ],
-        },
-        android: {
-          minWidth: 250,
-          minHeight: 180,
-          minResizeWidth: 180,
-          minResizeHeight: 130,
-          targetCellWidth: 4,
-          targetCellHeight: 3,
-          resizeMode: "both",
-          // The embedded layout renders before first launch; publishing replaces it with stored props.
-          initialLayout: "./src/widgets/SubscriptionUsage.android.tsx",
-        },
-      },
-      {
-        name: "AgentActivity",
-        displayName: "Agent Activity",
-        description: "Shows the current state of active MobileLink agents.",
-        android: null,
-        ios: {
-          supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
-          // Embeds the layout so the gallery preview and a new widget render
-          // before the app has run once; the app replaces it on publish.
-          initialLayout: "./src/widgets/AgentActivityWidget.tsx",
-        },
-      },
-    ],
-  },
-];
-
 const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   "expo-sharing",
   {
@@ -328,21 +250,12 @@ const config: ExpoConfig = {
       },
     ],
     [
-      "expo-audio",
-      {
-        microphonePermission: "Allow MobileLink to use your microphone for voice input.",
-        recordAudioAndroid: true,
-        enableBackgroundPlayback: false,
-        enableBackgroundRecording: false,
-      },
-    ],
-    [
       "expo-image-picker",
       {
         photosPermission: false,
         cameraPermission: "Allow MobileLink to use the camera for chat attachments.",
-        // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
-        microphonePermission: "Allow MobileLink to use your microphone for voice input.",
+        // The app does not record audio, so block the RECORD_AUDIO permission this plugin adds.
+        microphonePermission: false,
       },
     ],
     [
@@ -373,11 +286,8 @@ const config: ExpoConfig = {
           enableBundleCompression: true,
           enableMinifyInReleaseBuilds: true,
           enableShrinkResourcesInReleaseBuilds: true,
-          // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
-          extraProguardRules: [
-            "-dontwarn kotlin.MustUseReturnValues",
-            "-keep class * extends androidx.work.InputMerger { <init>(); }",
-          ].join("\n"),
+          // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs an explicit keep.
+          extraProguardRules: ["-dontwarn kotlin.MustUseReturnValues"].join("\n"),
         },
         ios: {
           deploymentTarget: "18.0",
@@ -392,8 +302,6 @@ const config: ExpoConfig = {
     "./plugins/withIosCocoaPodsUuidCache.cjs",
     // Compile out the unused pedometer to avoid an iOS motion purpose string.
     ["expo-sensors", { motionPermission: false }],
-    // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
-    ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
     ...(APP_VARIANT === "production" ? ["./plugins/withAndroidResourceLocales.cjs"] : []),

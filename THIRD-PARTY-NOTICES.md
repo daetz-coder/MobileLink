@@ -4,8 +4,6 @@ MobileLink 是独立维护的非官方项目。感谢 T3 Tools 和 T3 Code 社�
 
 ## 已核对的使用条件
 
-Mac 管理的原生终端使用 xterm.js 6.0.0，随客户端保留其 MIT 许可。 [xterm.js 许可](licenses/mobile/xterm-LICENSE)
-
 | 项目与用途 | 许可和随包处理 |
 | --- | --- |
 | T3 Code 原生客户端 | MIT 允许使用、修改、商业使用和再分发。源码和 App 许可页保留版权与许可。上游商标政策另行约束名称、字标和应用图标。 |

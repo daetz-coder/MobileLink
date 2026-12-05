@@ -68,7 +68,6 @@ overrides:
   expo-audio: 58.0.12
   expo-network: 58.0.5
   expo-sharing: 58.0.23
-  expo-widgets: 58.0.29
   "@legendapp/list": 3.9.0
   "@pierre/diffs": 1.7.0-beta.4
   "@react-native-menu/menu": 2.0.0
@@ -139,7 +138,6 @@ patchedDependencies:
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
-  expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
   "@expo/ui@58.0.29": patches/@expo__ui@58.0.29.patch

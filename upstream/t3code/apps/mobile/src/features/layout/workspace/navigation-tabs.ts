@@ -6,7 +6,6 @@ import {
   type NavigationTab,
 } from "./navigation-tab-order";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
-import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 
 export const WORKSPACE_TAB_LABELS = {
   ...NAVIGATION_TAB_LABELS,
@@ -21,7 +20,7 @@ export const WORKSPACE_TAB_LABELS = {
 export const NAVIGATION_TAB_ICONS = {
   recent: "clock",
   threads: "text.bubble",
-  pullRequests: PullRequestGlyph.pullRequest,
+  pullRequests: "arrow.triangle.pull",
   issues: "git.issue",
   workflows: "point.3.connected.trianglepath.dotted",
   usage: "chart.bar.xaxis",

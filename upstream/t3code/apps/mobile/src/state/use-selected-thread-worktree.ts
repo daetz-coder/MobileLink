@@ -1,6 +1,6 @@
 import { useSelectedThreadWorktreePath } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
-import { resolvePreferredThreadWorktreePath } from "../features/terminal/terminalLaunchContext";
+import { resolvePreferredThreadWorktreePath } from "../lib/thread-worktree";
 
 export function useSelectedThreadWorktree() {
   const { selectedThread, selectedThreadProject } = useThreadSelection();

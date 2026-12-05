@@ -633,10 +633,6 @@ function ThreadRouteContent(
               review: { text, source: reviewThread.threadId, engine: otherReviewEngine },
             }));
           } : undefined}
-          onOpenMacAdmin={serverConfig?.environment.capabilities.mobileCodexAdmin ? () => {
-            closeReview();
-            openSettings(navigation, "SettingsMacAdmin", reviewThread);
-          } : undefined}
           onFork={canOperateThread && selectedThread.modelSelection.instanceId === "codex"
             ? (forkId) => {
               closeReview();

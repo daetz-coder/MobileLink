@@ -49,7 +49,7 @@ vi.mock("../features/review/reviewCommentSelection", () => ({ reviewCommentRange
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeId: "default", themeAppearance: "dark" }),
 }));
-vi.mock("../features/terminal/terminalTheme", () => ({ getMobileTerminalTheme: () => ({}) }));
+vi.mock("../lib/terminalTheme", () => ({ getMobileTerminalTheme: () => ({}) }));
 vi.mock("@t3tools/client-runtime/source-control-clients", () => ({
   sourceControlClients: { findByChangeRequestUrl: () => undefined, get: () => ({}) },
 }));

@@ -145,7 +145,7 @@ Android 调试使用 USB 真机，先用 `adb devices -l` 确认设备在线且�
 | --- | --- |
 | T3 Code 上游代码 | 采用 MIT，复用及再分发时保留适用的版权声明和许可文本，名称和标识适用上游商标政策。[MIT 许可原文](upstream/t3code/LICENSE) · [商标政策](upstream/t3code/TRADEMARK.md) |
 | MobileLink 原创部分 | 顶层开源协议尚待权利人确定，原创部分的复用、再分发和商业使用以权利人授权为准。[原创部分与来源说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
-| 第三方依赖、字体、图标和 SDK | 按各自的许可、署名要求或服务条款使用，原文和来源随相应交付物保留。[第三方许可清单](THIRD-PARTY-NOTICES.md) · [移动端许可文件](licenses/mobile/) |
+| 第三方依赖、字体、图标和 SDK | 按各自的许可、署名要求或服务条款使用，原文和来源随相应交付物保留。[第三方许可清单](THIRD-PARTY-NOTICES.md) |
 
 ## 相关项目与致谢
 

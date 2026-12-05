@@ -372,7 +372,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
             onValueChange={(value) => { void savePreferences({ androidBackgroundSync: value }); }} />,
         }] : []),
         page("SettingsUsage", "chart.bar.xaxis", gt("Usage")),
-        page("SettingsMacAdmin", "terminal", gt("Mac administration")),
         page("SettingsAppearance", "paintbrush", gt("Appearance")),
         page("SettingsLanguage", "globe", gt("Language")),
       ],

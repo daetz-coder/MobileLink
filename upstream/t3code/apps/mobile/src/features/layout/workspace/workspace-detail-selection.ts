@@ -10,19 +10,25 @@ import { workspaceRoutesOf } from "../workspace-overlay-routes";
 
 type RootParams = ReactNavigation.RootParamList;
 
+/** Route params for a pull request page; the feature's screens are no longer bundled. */
+type PullRequestParams = {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly host?: string;
+};
+
 /** A page the workspace's detail column shows on its own: what a list row selects. */
 export type WorkspaceDetail =
   | { readonly name: "Thread"; readonly params: RootParams["Thread"] }
-  | {
-      readonly name: "PullRequest";
-      readonly params: import("../../pull-requests/usePullRequestDiff").PullRequestParams;
-    }
-  | { readonly name: "Issue"; readonly params: import("../../issues/issueParams").IssueParams };
+  | { readonly name: "PullRequest"; readonly params: PullRequestParams }
+  | { readonly name: "Issue"; readonly params: import("../../../lib/issueParams").IssueParams };
 
 /** Android opens the reviewers sheet over the pull request in the same step. */
 export type WorkspaceDetailSheet = {
   readonly name: "PullRequestReviewers";
-  readonly params: import("../../pull-requests/usePullRequestDiff").PullRequestParams;
+  readonly params: PullRequestParams;
 };
 
 const SELECT_WORKSPACE_DETAIL = "SELECT_WORKSPACE_DETAIL";

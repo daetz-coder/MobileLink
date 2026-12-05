@@ -143,7 +143,7 @@ Use a physical Android device connected over USB. Confirm it is authorized and o
 | --- | --- |
 | Upstream T3 Code | MIT. Retain the copyright and license notices when reusing or redistributing covered code. T3 names and marks follow the upstream trademark policy. [MIT license](upstream/t3code/LICENSE) · [Trademark policy](upstream/t3code/TRADEMARK.md) |
 | Original MobileLink code | A top-level open-source license is pending. Reuse, redistribution, and commercial use of that original code depend on permission from its rights holders. [Original code and provenance (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
-| Third-party dependencies, fonts, icons, and SDKs | Each component follows its own license, attribution requirements, or service terms. [Third-party notices (Chinese)](THIRD-PARTY-NOTICES.md) · [Mobile licenses](licenses/mobile/) |
+| Third-party dependencies, fonts, icons, and SDKs | Each component follows its own license, attribution requirements, or service terms. [Third-party notices (Chinese)](THIRD-PARTY-NOTICES.md) |
 
 ## Credits
 

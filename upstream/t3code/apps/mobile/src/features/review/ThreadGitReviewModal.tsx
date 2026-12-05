@@ -28,13 +28,12 @@ type GitResponse =
   | { blocks: { kind: "staged" | "unstaged" | "untracked"; output: string; truncated: boolean }[] }
   | { error: string };
 
-export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, onFork, onOpenMacAdmin, onReview }: {
+export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, onFork, onReview }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly cwd: string;
   readonly onClose: () => void;
   readonly onFork?: (threadId: ThreadId) => void;
-  readonly onOpenMacAdmin?: () => void;
   readonly onReview?: (result: ThreadResult) => void;
 }) {
   const gt = useGT();
@@ -171,8 +170,6 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
                   onPress: () => void toggleFollow(), loading: savingFollow }] : []),
                 ...(onFork ? [{ icon: "square.on.square" as const, accessibilityLabel: gt("Fork chat"),
                   onPress: () => void forkChat(), loading: forking }] : []),
-                ...(onOpenMacAdmin ? [{ icon: "terminal" as const, accessibilityLabel: gt("Mac administration"),
-                  onPress: onOpenMacAdmin }] : []),
               ]} />
             <View className="flex-row flex-wrap gap-2 px-4 pb-2">
             <Button label={gt("Review changes")} icon="arrow.triangle.branch" size="compact"

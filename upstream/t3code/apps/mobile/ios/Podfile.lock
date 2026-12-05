@@ -226,9 +226,6 @@ PODS:
     - ExpoModulesCore
   - ExpoWebBrowser (58.1.0):
     - ExpoModulesCore
-  - ExpoWidgets (58.0.29):
-    - ExpoModulesCore
-    - ExpoUI
   - EXUpdatesInterface (58.0.1):
     - ExpoModulesCore
   - fast_float (8.0.0):
@@ -2573,8 +2570,6 @@ PODS:
     - Yoga
   - T3NativeControls (1.0.0):
     - ExpoModulesCore
-  - T3PreviewTunnel (1.0.0):
-    - ExpoModulesCore
   - T3ReviewDiffNative (0.0.0):
     - ExpoModulesCore
   - T3SourceText (0.0.0):
@@ -2600,8 +2595,6 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - T3VoiceTranscription (1.0.0):
-    - ExpoModulesCore
   - T3WebSocket (1.0.0):
     - ExpoModulesCore
   - Yoga (0.0.0):
@@ -2654,7 +2647,6 @@ DEPENDENCIES:
   - "ExpoUI (from `../../../node_modules/.pnpm/@expo+ui@58.0.29_patch_hash=2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368f_0af61a44b7a61429f61ff2d5d7d16cfb/node_modules/@expo/ui/ios`)"
   - "ExpoVideo (from `../../../node_modules/.pnpm/expo-video@58.0.14_patch_hash=d0bd281ebef17c69ab0bb15248c0ade62ef524b9b87ad1cc29bc62085_58696a5537d196ee72005d1c49508361/node_modules/expo-video/ios`)"
   - "ExpoWebBrowser (from `../../../node_modules/.pnpm/expo-web-browser@58.1.0_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-co_c980acdb6405e3e482455e1f27926a88/node_modules/expo-web-browser/ios`)"
-  - "ExpoWidgets (from `../../../node_modules/.pnpm/expo-widgets@58.0.29_patch_hash=0a40438807232976d995357bfe457613d93157e824738fe7d4b4d50_0f1e30e842c222f5862299410014d8d7/node_modules/expo-widgets/ios`)"
   - "EXUpdatesInterface (from `../../../node_modules/.pnpm/expo-updates-interface@58.0.1_expo@58.0.26/node_modules/expo-updates-interface/ios`)"
   - fast_float (from `build/rndeps-facades/fast_float`)
   - FBLazyVector (from `build/rncore-facades/FBLazyVector`)
@@ -2757,10 +2749,8 @@ DEPENDENCIES:
   - T3ComposerEditor (from `../modules/t3-composer-editor/ios`)
   - T3HighlightsNative (from `../modules/t3-highlights`)
   - T3NativeControls (from `../modules/t3-native-controls/ios`)
-  - T3PreviewTunnel (from `../modules/t3-preview-tunnel/ios`)
   - T3ReviewDiffNative (from `../modules/t3-review-diff`)
   - T3SourceText (from `../modules/t3-source-text`)
-  - T3VoiceTranscription (from `../modules/t3-voice-transcription/ios`)
   - T3WebSocket (from `../modules/t3-web-socket/ios`)
   - Yoga (from `build/rncore-facades/Yoga`)
 
@@ -2862,8 +2852,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/expo-video@58.0.14_patch_hash=d0bd281ebef17c69ab0bb15248c0ade62ef524b9b87ad1cc29bc62085_58696a5537d196ee72005d1c49508361/node_modules/expo-video/ios"
   ExpoWebBrowser:
     :path: "../../../node_modules/.pnpm/expo-web-browser@58.1.0_expo@58.0.26_react-native@0.88.1_@babel+core@7.29.7_supports-co_c980acdb6405e3e482455e1f27926a88/node_modules/expo-web-browser/ios"
-  ExpoWidgets:
-    :path: "../../../node_modules/.pnpm/expo-widgets@58.0.29_patch_hash=0a40438807232976d995357bfe457613d93157e824738fe7d4b4d50_0f1e30e842c222f5862299410014d8d7/node_modules/expo-widgets/ios"
   EXUpdatesInterface:
     :path: "../../../node_modules/.pnpm/expo-updates-interface@58.0.1_expo@58.0.26/node_modules/expo-updates-interface/ios"
   fast_float:
@@ -3063,14 +3051,10 @@ EXTERNAL SOURCES:
     :path: "../modules/t3-highlights"
   T3NativeControls:
     :path: "../modules/t3-native-controls/ios"
-  T3PreviewTunnel:
-    :path: "../modules/t3-preview-tunnel/ios"
   T3ReviewDiffNative:
     :path: "../modules/t3-review-diff"
   T3SourceText:
     :path: "../modules/t3-source-text"
-  T3VoiceTranscription:
-    :path: "../modules/t3-voice-transcription/ios"
   T3WebSocket:
     :path: "../modules/t3-web-socket/ios"
   Yoga:
@@ -3123,7 +3107,6 @@ SPEC CHECKSUMS:
   ExpoUI: 06100040c315a2404646dee1b4d1ba7ffbadfd1d
   ExpoVideo: c5e2fee14f8121f42077e3bf24ce7739ab3b8d9a
   ExpoWebBrowser: f70b404ac8e3a522e0757cb2b64b175e01cc47c5
-  ExpoWidgets: 0d41f2512e4aa34989e6475ec064d22b0135cb60
   EXUpdatesInterface: 1c6a522d0eb0485f4de3fa55d0316288763b3f10
   fast_float: 7c925d1cebf8328d4018d061f49377e9f887e3b4
   FBLazyVector: 07cb4c5b92110c132f2bb73b908e87f35cbe0a19
@@ -3225,13 +3208,11 @@ SPEC CHECKSUMS:
   T3ComposerEditor: f521c612c54db83786ab3459e3118fa77cbe434f
   T3HighlightsNative: 3b9164e2fbe9eaeef160538179d4cb02018687e7
   T3NativeControls: 02e0c994dfeb0e082134b342755c87aefc96e631
-  T3PreviewTunnel: 64444558a9d56ff7314c9f2226105f9112b9a9f7
   T3ReviewDiffNative: 1b9d27b1c2afe489c34d44774ebbeee1ff9ccc93
   T3SourceText: dee71491bf763faae7b0d968ff82ff0a5544eb5d
-  T3VoiceTranscription: 64b0ab4bea1bd481f5ae918f35d72f95449775fe
   T3WebSocket: 3aeeeb9b36a2550b8c94b69f30cb7f8443f98861
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e
 
-PODFILE CHECKSUM: 12a342340391d1bb882360f197d8e11e0cec4a70
+PODFILE CHECKSUM: d391beadcade316e1ad9f1705bcc83973bdc0a8b
 
 COCOAPODS: 1.17.0

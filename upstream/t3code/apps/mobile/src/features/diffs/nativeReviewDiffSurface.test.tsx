@@ -138,9 +138,9 @@ vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 import { resolveNativeReviewDiffView } from "./nativeReviewDiffSurface";
 import { useNativeReviewDiffBridge } from "../review/useNativeReviewDiffBridge";
 import {
-  handlePullRequestDiffDebugEvent,
-  pullRequestDiffInitialPosition,
-} from "../pull-requests/pullRequestDiffDebug";
+  handleNativeReviewDiffDebugEvent,
+  nativeReviewDiffInitialPosition,
+} from "../../lib/nativeReviewDiffDebug";
 
 function setup(integrated = false) {
   vi.useFakeTimers();
@@ -217,7 +217,7 @@ function setup(integrated = false) {
     const nativeView = useRef(null);
     const jumpStarted = useRef(true);
     const onDebug: NonNullable<NativeReviewDiffViewProps["onDebug"]> = (event) =>
-      handlePullRequestDiffDebugEvent(event, {
+      handleNativeReviewDiffDebugEvent(event, {
         rowCount: data.rows.length,
         lastShownRowIndex: data.rows.length - 1,
         targetFileId,
@@ -234,7 +234,7 @@ function setup(integrated = false) {
     return (
       <NativeDiff
         {...bridge}
-        {...pullRequestDiffInitialPosition(targetFileId, -1)}
+        {...nativeReviewDiffInitialPosition(targetFileId, -1)}
         nativeViewRef={nativeView}
         appearanceScheme="light"
         rowHeight={20}

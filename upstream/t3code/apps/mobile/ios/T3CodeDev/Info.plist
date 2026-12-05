@@ -44,10 +44,6 @@
     <true/>
     <key>ExpoShareIntoAppGroupId</key>
     <string>group.io.github.daetzcoder.mobilelink.dev</string>
-    <key>ExpoWidgetsAppGroupIdentifier</key>
-    <string>group.io.github.daetzcoder.mobilelink.dev</string>
-    <key>ExpoWidgets_EnablePushNotifications</key>
-    <true/>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
     <key>LSMinimumSystemVersion</key>
@@ -69,8 +65,6 @@
     <string>Allow $(PRODUCT_NAME) to access your Face ID biometric data.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>MobileLink connects to your Mac over your local or private network to sync chats and the message queue.</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>Allow MobileLink to use your microphone for voice input.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>Allow MobileLink to save images to your photo library.</string>
     <key>NSSupportsLiveActivities</key>

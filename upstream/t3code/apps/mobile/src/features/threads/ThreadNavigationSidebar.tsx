@@ -71,7 +71,6 @@ import {
   ThreadListV2WorkingShelfHeader,
 } from "./thread-list-v2-items";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import {
   isThreadListV2ListItem,
   threadListV2ListItemsAreEqual,
@@ -108,11 +107,9 @@ interface ThreadNavigationSidebarProps {
 
 export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
   return (
-    <ThreadPrDemandProvider visible={props.visible}>
-      <WorkspaceSidebarColumn width={props.width}>
-        <ThreadNavigationSidebarPane {...props} />
-      </WorkspaceSidebarColumn>
-    </ThreadPrDemandProvider>
+    <WorkspaceSidebarColumn width={props.width}>
+      <ThreadNavigationSidebarPane {...props} />
+    </WorkspaceSidebarColumn>
   );
 }
 

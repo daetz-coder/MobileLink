@@ -13,7 +13,6 @@ import {
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
 import {
-  executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -26,7 +25,7 @@ import type {
   PromptLinkRepository,
 } from "@t3tools/shared/promptLinks";
 import { parseNewThreadLink } from "@t3tools/shared/promptLinksCopy";
-import { Atom, type AsyncResult } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
@@ -35,7 +34,6 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
-import { composerPullRequests } from "../../state/pull-requests";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import {
@@ -144,13 +142,6 @@ function dispatchFromNewTask(action: StackActionType): void {
   });
 }
 
-function runQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
-  return executeAtomQuery(appAtomRegistry, atom, {
-    label: atom.label?.[0] ?? "atom query",
-    reportFailure: false,
-  });
-}
-
 function writeDraft(
   draftKey: string,
   environmentId: EnvironmentId,
@@ -187,43 +178,6 @@ function openThread(
 
 // A pull request's thread can be an older settled thread no shell holds, so ask every
 // connected environment with the repository. A lookup on another one would wait forever.
-async function findServerPullRequestThread(
-  projects: ReadonlyArray<EnvironmentProject>,
-  pullRequest: PromptLinkPullRequest,
-) {
-  const connected = new Set(
-    appAtomRegistry
-      .get(workspaceConnections.environmentsAtom)
-      .filter((environment) => environment.connectionState === "connected")
-      .map((environment) => environment.environmentId),
-  );
-  const lookups = projects
-    .filter((project) => connected.has(project.environmentId))
-    .map(async (project) => {
-      const linked = await runQuery(
-        composerPullRequests.linkedThreadsUncached({
-          environmentId: project.environmentId,
-          input: {
-            projectId: project.id,
-            repository: promptLinkRepositoryName(pullRequest),
-            number: pullRequest.number,
-          },
-        }),
-      );
-      const thread =
-        linked._tag === "Success"
-          ? linked.value.threads.find((candidate) => candidate.archivedAt === null)
-          : undefined;
-      return thread && { environmentId: project.environmentId, id: thread.id };
-    });
-  // The most recent project wins without waiting for the lookups after it.
-  for (const lookup of lookups) {
-    const thread = await lookup;
-    if (thread) return thread;
-  }
-  return undefined;
-}
-
 async function openProjectDraft(project: EnvironmentProject, request: LinkedDraftRequest) {
   try {
     await waitForComposerDraftsLoaded();
@@ -238,32 +192,6 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
     environmentId: project.environmentId,
     projectId: project.id,
   });
-  let pullRequestUnavailable: number | null = null;
-  if (request.pullRequest) {
-    const detail = await runQuery(
-      composerPullRequests.detail({
-        environmentId: project.environmentId,
-        input: {
-          projectId: project.id,
-          repository: promptLinkRepositoryName(request.pullRequest),
-          number: request.pullRequest.number,
-        },
-      }),
-    );
-    if (detail._tag === "Success") {
-      updateComposerDraftSettings(draftKey, {
-        workspaceSelection: {
-          mode: "worktree",
-          branch: detail.value.headBranch,
-          worktreePath: null,
-          startFromOrigin: false,
-          pullRequestReference: detail.value.url,
-        },
-      });
-    } else {
-      pullRequestUnavailable = request.pullRequest.number;
-    }
-  }
   const modelUnavailable = writeDraft(draftKey, project.environmentId, request);
   dispatchFromNewTask(
     StackActions.push("Thread", {
@@ -275,12 +203,12 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       },
     }),
   );
-  if (request.prompt || pullRequestUnavailable !== null || modelUnavailable) {
+  if (request.prompt || modelUnavailable) {
     showPromptLinkNotice(
       promptLinkNotice({
         hiddenCharacters: request.prompt?.hiddenCharacters ?? 0,
         modelUnavailable,
-        pullRequestUnavailable,
+        pullRequestUnavailable: null,
       }),
     );
   }
@@ -409,11 +337,8 @@ function resolveLink(linkSearch: string) {
   );
   const project = projects[0];
   if (project) {
-    const { pullRequest } = request;
     void (async () => {
-      const thread = pullRequest && (await findServerPullRequestThread(projects, pullRequest));
-      if (thread) openThread(thread, request.prompt);
-      else await openProjectDraft(project, request);
+      await openProjectDraft(project, request);
     })();
     return;
   }

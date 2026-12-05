@@ -48,12 +48,9 @@ import { HarnessScreen } from "./features/harness/HarnessScreen";
 import { NewTaskProjectRouteScreen } from "./features/threads/NewTaskRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
-import { SettingsMacAdminRouteScreen } from "./features/settings/SettingsMacAdminRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
-import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
-import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
   SettingsOpenSourceLicensesRouteScreen,
@@ -83,7 +80,6 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
-  SettingsMacAdmin: msg("Mac administration"),
   SettingsEnvironmentNew: msg("Add Environment"),
   ArchivedThreads: msg("Archived threads"),
   SettingsUsage: msg("Usage"),
@@ -92,7 +88,6 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsOrganization: msg("General"),
   SettingsLanguage: msg("Language"),
   SettingsKeyboard: msg("Keyboard"),
-  SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
   SettingsOpenSourceLicenses: msg("Open source licenses"),
   SettingsOpenSourceLicense: msg("License notice"),
@@ -122,11 +117,6 @@ const SETTINGS_SCREENS = {
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments/:environmentId?",
-    options: settingsPage(),
-  }),
-  SettingsMacAdmin: createNativeStackScreen({
-    screen: SettingsMacAdminRouteScreen,
-    linking: "settings/mac-administration/:environmentId?/:threadId?",
     options: settingsPage(),
   }),
   SettingsEnvironmentNew: createNativeStackScreen({
@@ -163,15 +153,6 @@ const SETTINGS_SCREENS = {
     screen: SettingsKeyboardRouteScreen,
     linking: "settings/keyboard",
     options: settingsPage(),
-  }),
-  SettingsVoice: createNativeStackScreen({
-    screen: SettingsVoiceRouteScreen,
-    linking: { path: "settings/voice", alias: ["settings/microphone"] },
-    options: settingsPage(),
-  }),
-  SettingsVoiceModels: createNativeStackScreen({
-    screen: SettingsVoiceModelsRouteScreen,
-    options: sheetRoute({ detent: 0.75, android: "card", itemStyle: "editor" }),
   }),
   SettingsFollowUp: createNativeStackScreen({
     screen: SettingsFollowUpRouteScreen,

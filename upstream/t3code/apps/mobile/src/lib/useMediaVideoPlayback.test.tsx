@@ -115,11 +115,6 @@ import {
   ThreadMarkdownVideo,
   ThreadMediaVisibleContext,
 } from "../features/threads/ThreadMarkdownVideo";
-import {
-  PullRequestMedia,
-  PullRequestMediaContext,
-  PullRequestMediaVisibleContext,
-} from "../features/pull-requests/PullRequestMedia";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 
 function createPlayer() {
@@ -151,7 +146,7 @@ function createPlayer() {
   };
 }
 
-function setup(kind: "thread" | "PR" | "files", compact = false) {
+function setup(kind: "thread" | "files") {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.focused = true;
   mocks.appState = "active";
@@ -181,7 +176,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
                 visible={visible}
                 resolvePlaybackUri={mocks.refresh}
               />
-            ) : kind === "thread" ? (
+            ) : (
               <ThreadMediaVisibleContext value={visible}>
                 <ThreadMarkdownVideo
                   source={{
@@ -197,16 +192,6 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
                   }}
                 />
               </ThreadMediaVisibleContext>
-            ) : (
-              <PullRequestMediaContext value={{ environmentId, cwd: "/project" }}>
-                <PullRequestMediaVisibleContext value={visible}>
-                  <PullRequestMedia
-                    url="https://github.com/user-attachments/assets/video"
-                    kind="video"
-                    compact={compact}
-                  />
-                </PullRequestMediaVisibleContext>
-              </PullRequestMediaContext>
             )}
           </RegistryContext.Provider>,
         ),
@@ -239,7 +224,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   };
 }
 
-it.each(["thread", "PR"] as const)(
+it.each(["thread"] as const)(
   "retains the %s player and position while hidden and requires deliberate resume",
   async (kind) => {
     using screen = setup(kind);
@@ -257,7 +242,7 @@ it.each(["thread", "PR"] as const)(
   },
 );
 
-it.each(["thread", "PR"] as const)(
+it.each(["thread"] as const)(
   "does not start a hidden %s video when signing or native loading finishes late",
   async (kind) => {
     using screen = setup(kind);
@@ -279,33 +264,26 @@ it.each(["thread", "PR"] as const)(
   },
 );
 
-it.each([
-  ["PR", false],
-  ["PR", true],
-  ["files", false],
-] as const)(
-  "stops inactive %s thumbnail requests (compact: %s) and restarts on return",
-  async (kind, compact) => {
-    using screen = setup(kind, compact);
-    mocks.thumbnail.mockReturnValue(new Promise(() => {}));
-    screen.render(false);
-    expect(mocks.thumbnail).not.toHaveBeenCalled();
-    await act(async () => screen.render(true));
-    const requests = kind === "files" ? 2 : 1;
-    expect(mocks.thumbnail).toHaveBeenCalledTimes(requests);
-    const aborted = Promise.all(
-      mocks.thumbnail.mock.calls.map(([, , signal]) => {
-        expect(signal.aborted).toBe(false);
-        return new Promise((resolve) => signal.addEventListener("abort", resolve));
-      }),
-    );
-    screen.render(false);
-    await act(() => aborted);
-    expect(mocks.thumbnail).toHaveBeenCalledTimes(requests);
-    await act(async () => screen.render(true));
-    expect(mocks.thumbnail).toHaveBeenCalledTimes(requests * 2);
-  },
-);
+it("stops inactive files thumbnail requests and restarts on return", async () => {
+  using screen = setup("files");
+  mocks.thumbnail.mockReturnValue(new Promise(() => {}));
+  screen.render(false);
+  expect(mocks.thumbnail).not.toHaveBeenCalled();
+  await act(async () => screen.render(true));
+  const requests = 2;
+  expect(mocks.thumbnail).toHaveBeenCalledTimes(requests);
+  const aborted = Promise.all(
+    mocks.thumbnail.mock.calls.map(([, , signal]) => {
+      expect(signal.aborted).toBe(false);
+      return new Promise((resolve) => signal.addEventListener("abort", resolve));
+    }),
+  );
+  screen.render(false);
+  await act(() => aborted);
+  expect(mocks.thumbnail).toHaveBeenCalledTimes(requests);
+  await act(async () => screen.render(true));
+  expect(mocks.thumbnail).toHaveBeenCalledTimes(requests * 2);
+});
 
 it("pauses on screen blur and app inactivity without resuming on return", async () => {
   using screen = setup("thread");
@@ -328,7 +306,7 @@ it("pauses on screen blur and app inactivity without resuming on return", async 
   expect(player.replaceAsync).toHaveBeenCalledTimes(1);
 });
 
-it.each(["thread", "PR"] as const)(
+it.each(["thread"] as const)(
   "keeps the %s play request cancelled when loading finishes after returning",
   async (kind) => {
     using screen = setup(kind);
