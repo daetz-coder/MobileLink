@@ -317,3 +317,80 @@ test('Claude detail tolerates a transcript deleted during the index cache window
   const detail = await bridge.detail(threadId);
   assert.equal(detail.projection.thread.id, threadId);
 });
+
+test('Claude desktop sessions inherit the requested model and reasoning effort', async (t) => {
+  const { loadClaudeConversations } = await import('./claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-inherit-'));
+  t.after(() => rm(root, { recursive: true }));
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  await mkdir(logDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const at = new Date().toISOString();
+  const log = join(logDirectory, sessionId + '.jsonl');
+  const initial = [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: at,
+      message: { role: 'user', content: 'First question' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp: at,
+      requestedModel: 'claude-sonnet-5', effort: 'high',
+      message: { role: 'assistant', model: 'deepseek-v4.1-flash', stop_reason: 'end_turn',
+        content: [{ type: 'text', text: 'First answer' }] } },
+  ];
+  await writeFile(log, initial.map(value => JSON.stringify(value)).join('\n') + '\n');
+
+  const started = new EventEmitter();
+  const launch = (_binary, args) => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stdin = new PassThrough();
+    let input = '';
+    child.stdin.on('data', chunk => {
+      input += chunk;
+      const lines = input.split('\n');
+      input = lines.pop();
+      for (const line of lines) {
+        const message = JSON.parse(line);
+        if (message.type === 'control_request' && message.request.subtype === 'initialize') {
+          child.stdout.write(JSON.stringify({ type: 'control_response', response: {
+            subtype: 'success', request_id: message.request_id,
+          } }) + '\n');
+        } else if (message.type === 'user') {
+          started.emit('run', { child, args });
+        }
+      }
+    });
+    child.kill = () => {
+      child.stdout.end();
+      child.emit('close', null);
+    };
+    return child;
+  };
+
+  const bridge = await loadClaudeConversations(join(root, 'state'), {
+    home, configuredBinary: process.execPath, launch,
+  });
+  const [shell] = (await bridge.catalog()).threads;
+  assert.deepEqual(shell.modelSelection, {
+    instanceId: 'claudeAgent', model: 'sonnet',
+    options: [{ id: 'reasoningEffort', value: 'high' }],
+  });
+
+  const firstRun = once(started, 'run');
+  await bridge.prompt(threadId, randomUUID(), 'Continue');
+  const [first] = await firstRun;
+  assert.equal(first.args[first.args.indexOf('--model') + 1], 'sonnet');
+  assert.equal(first.args[first.args.indexOf('--effort') + 1], 'high');
+  first.child.stdout.end(JSON.stringify({ type: 'result', is_error: false }) + '\n');
+  first.child.emit('close', 0);
+
+  await bridge.dispatch({
+    threadId, type: 'thread.model-selection.set',
+    modelSelection: { instanceId: 'claudeAgent', model: 'opus', options: [{ id: 'reasoningEffort', value: 'low' }] },
+  });
+  const secondRun = once(started, 'run');
+  await bridge.prompt(threadId, randomUUID(), 'Continue with the phone choice');
+  const [second] = await secondRun;
+  assert.equal(second.args[second.args.indexOf('--model') + 1], 'opus');
+  assert.equal(second.args[second.args.indexOf('--effort') + 1], 'low');
+});

@@ -37,6 +37,25 @@ const models = [model, ...['sonnet', 'opus', 'haiku'].map(slug => ({
   }] },
 }))]
 
+const effortLevels = new Set(['low', 'medium', 'high'])
+
+function transcriptModel(requested, actual) {
+  const value = String(requested || actual || '').toLowerCase()
+  if (value.includes('opus')) return 'opus'
+  if (value.includes('haiku')) return 'haiku'
+  if (value.includes('sonnet')) return 'sonnet'
+  return null
+}
+
+function transcriptEffort(row) {
+  const value = row?.effort ?? row?.perTurnEffort ?? row?.message?.effort
+  return effortLevels.has(value) ? value : null
+}
+
+function modelSupportsEffort(slug) {
+  return Boolean(models.find(entry => entry.slug === slug)?.capabilities?.optionDescriptors?.[0]?.options?.length)
+}
+
 function userText(row) {
   if (row?.type !== 'user' || row.isMeta || row.isSidechain || row.isCompactSummary || row.isVisibleInTranscriptOnly)
     return ''
@@ -44,6 +63,8 @@ function userText(row) {
   return /^<(?:local-command-caveat|command-name|local-command-stdout|local-command-stderr|system-reminder|task-notification)>/.test(text.trim())
     ? '' : text
 }
+
+const turnItemIds = new WeakMap()
 
 function appendRow(turn, row, calls) {
   if (!row || row.isSidechain) return
@@ -62,10 +83,18 @@ function appendRow(turn, row, calls) {
   }
   if (typeof row.uuid !== 'string' || !['user', 'assistant'].includes(row.type)) return
   const key = 'claude-item:' + row.uuid
+  let seenIds = turnItemIds.get(turn)
+  if (!seenIds) {
+    seenIds = new Set(turn.items.map(item => item.id))
+    turnItemIds.set(turn, seenIds)
+  }
   for (const [index, block] of blocks(row.message).entries()) {
     const id = key + ':' + index
     if (row.type === 'assistant' && block.type === 'text' && block.text) {
-      if (!turn.items.some(item => item.id === id)) turn.items.push({ type: 'agentMessage', id, text: block.text, streaming: false, at })
+      if (!seenIds.has(id)) {
+        seenIds.add(id)
+        turn.items.push({ type: 'agentMessage', id, text: block.text, streaming: false, at })
+      }
     }
     if (row.type === 'assistant' && block.type === 'tool_use' && !calls.has(block.id)) {
       const subagent = block.name === 'Agent' ||
@@ -126,12 +155,18 @@ async function readTurns(path, id) {
 async function readSession(path, id, info) {
   const input = createReadStream(path, { flags: constants.O_RDONLY | constants.O_NOFOLLOW })
   const lines = createInterface({ input, crlfDelay: Infinity })
-  let first, recent, title, result
+  let first, recent, title, result, detectedModel, detectedEffort
   for await (const line of lines) {
     const row = parse(line)
     if (row?.sessionId !== id || row.isSidechain) continue
     if (row.type === 'custom-title' && row.customTitle) title = row.customTitle
     if (!Number.isFinite(Date.parse(row.timestamp))) continue
+    if (row.type === 'assistant') {
+      const model = transcriptModel(row.requestedModel, row.message?.model)
+      if (model) detectedModel = model
+      const effort = transcriptEffort(row)
+      if (effort) detectedEffort = effort
+    }
     if (row.type === 'user' && userText(row) && typeof row.uuid === 'string') {
       if (!first && typeof row.cwd === 'string' && isAbsolute(row.cwd)) first = row
       recent = row
@@ -148,7 +183,7 @@ async function readSession(path, id, info) {
     path, cwd: first.cwd, title: title || userText(first).trim().replace(/\s+/g, ' ').slice(0, 120),
     createdAt: seconds(first.timestamp), updatedAt: info.mtimeMs / 1000,
     latestUserMessageAt: recent.timestamp, latestUserMessageId: recent.uuid,
-    branch: first.gitBranch, result,
+    branch: first.gitBranch, result, detectedModel, detectedEffort,
   }
 }
 
@@ -158,16 +193,15 @@ export async function loadClaudeConversations(state, {
   launch = spawn,
 } = {}) {
   const paths = [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH ?? '').split(':')]
-  const candidates = configuredBinary ? [configuredBinary] : paths.filter(isAbsolute).map(dir => join(dir, 'claude'))
-  let binary
-  for (const candidate of candidates) {
-    if (!isAbsolute(candidate)) continue
-    if (await stat(candidate).then(info => info.isFile(), () => false) &&
-        await access(candidate, constants.X_OK).then(() => true, () => false)) {
-      binary = candidate
-      break
-    }
-  }
+  const candidates = (configuredBinary ? [configuredBinary] : paths.filter(isAbsolute).map(dir => join(dir, 'claude')))
+    .filter(isAbsolute)
+  const checks = await Promise.all(
+    candidates.map(async candidate => (
+      await stat(candidate).then(info => info.isFile(), () => false) &&
+      await access(candidate, constants.X_OK).then(() => true, () => false)
+    ) ? candidate : null),
+  )
+  const binary = checks.find(Boolean)
   if (!binary) return null
 
   const directory = join(state, 'claude')
@@ -232,10 +266,14 @@ export async function loadClaudeConversations(state, {
     const log = sessions.get(id)
     const data = overrides.get(id)
     if (!log && !data) return null
+    const detectedModel = log?.detectedModel ?? null
+    const chosenModel = data?.model ?? detectedModel ?? model.slug
+    const reasoningEffort = data?.effort ??
+      (data?.model ? undefined : detectedModel && modelSupportsEffort(detectedModel) ? log?.detectedEffort : undefined)
     return {
       id, cwd: log?.cwd ?? data.cwd, path: log?.path,
       name: data?.title ?? log?.title ?? 'Claude Code',
-      providerInstanceId: driver, model: data?.model ?? model.slug, reasoningEffort: data?.effort,
+      providerInstanceId: driver, model: chosenModel, reasoningEffort,
       runtimeMode: data?.runtimeMode ?? defaultRuntimeMode,
       createdAt: log?.createdAt ?? seconds(data.createdAt),
       updatedAt: Math.max(log?.updatedAt ?? 0, data ? seconds(data.updatedAt) : 0),
@@ -308,12 +346,15 @@ export async function loadClaudeConversations(state, {
       const env = { ...process.env }
       if (home !== join(homedir(), '.claude')) env.CLAUDE_CONFIG_DIR = home
       const runtimeMode = row.data?.runtimeMode ?? defaultRuntimeMode
+      const chosenModel = row.data?.model ?? null
+      const modelArg = chosenModel ?? (row.model !== model.slug ? row.model : null)
+      const effortArg = row.data?.effort ?? (chosenModel ? null : row.reasoningEffort)
       const child = launch(binary, [
         '-p', '--permission-mode', permissionMode[runtimeMode] ?? 'manual', '--permission-prompt-tool=stdio',
         '--input-format', 'stream-json', '--output-format', 'stream-json',
         '--verbose', '--include-partial-messages', row.path ? '--resume' : '--session-id', sessionId(id),
-        ...(row.data.model ? ['--model', row.data.model] : []),
-        ...(row.data.effort ? ['--effort', row.data.effort] : []),
+        ...(modelArg ? ['--model', modelArg] : []),
+        ...(effortArg ? ['--effort', effortArg] : []),
       ], { cwd: row.cwd, env, stdio: ['pipe', 'pipe', 'ignore'] })
       running.child = child
       running.terminate = () => terminateChild(child)
@@ -439,7 +480,7 @@ export async function loadClaudeConversations(state, {
             entry = next
             histories.delete(current.path)
             histories.set(current.path, entry)
-            if (histories.size > 8) histories.delete(histories.keys().next().value)
+            if (histories.size > 32) histories.delete(histories.keys().next().value)
           }
           try { history = await entry.read }
           catch (error) { if (error.code !== 'ENOENT') throw error }
