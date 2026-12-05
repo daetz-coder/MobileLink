@@ -76,7 +76,7 @@ export function createRpcSocket(host) {
         // Git state only changes with a finished turn (or an explicit refresh request), so
         // refresh VCS streams from desktop events instead of polling every five seconds.
         if (event.method === "turn/completed")
-          for (const schedule of vcsSchedules) schedule();
+          for (const refreshVcs of vcsSchedules) refreshVcs();
       }, () => {
         detachRequests(source);
         if (desktop === connection) {
@@ -185,7 +185,10 @@ export function createRpcSocket(host) {
         if (bridge) {
           follow = bridge.follow(threadId, (shellChanged) => {
             schedule();
-            if (shellChanged) for (const notify of catalogWatchers) notify();
+            if (shellChanged) {
+              for (const refreshVcs of vcsSchedules) refreshVcs();
+              for (const notify of catalogWatchers) notify();
+            }
           });
           follow.connect();
         }
