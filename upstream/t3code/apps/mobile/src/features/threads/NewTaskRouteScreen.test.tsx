@@ -73,6 +73,7 @@ vi.mock("../../components/ui/Sheet", () => ({
 }));
 vi.mock("react-native", () => ({
   View: "div",
+  Modal: ({ children }: PropsWithChildren) => <div>{children}</div>,
   Platform: { OS: "ios" },
   Keyboard: { dismiss: vi.fn() },
   StyleSheet: { hairlineWidth: 1 },
@@ -93,6 +94,9 @@ vi.mock("react-native", () => ({
       {children}
     </button>
   ),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: "span",
