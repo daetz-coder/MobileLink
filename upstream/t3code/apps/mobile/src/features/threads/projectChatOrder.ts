@@ -6,6 +6,13 @@ import { threadListV2ThreadKey } from "./threadListV2";
 
 export const recentChatLimit = 4;
 export const recentFolderLimit = 5;
+
+/** The folder order re-sorts at each local clock hour, not only when the day changes. */
+export function projectChatOrderPeriod(now: string): string {
+  const at = new Date(now);
+  return `${at.toDateString()} ${at.getHours()}`;
+}
+
 export const emptyProjectChatOrder: ProjectChatOrder = {
   folders: [],
   threads: {},
@@ -43,13 +50,13 @@ export function projectFolderSort(order: ProjectChatOrder): ProjectChatSort {
 function syncFolders(
   activity: ReadonlyMap<string, string>,
   order: ProjectChatOrder,
-  day: string,
+  period: string,
 ): FolderOrder {
   const previous = order.recent?.folders;
   const previousKeys = previous?.keys ?? [];
   const rank = chatOrderRank(previousKeys);
   const sort = projectFolderSort(order);
-  if (sort !== "manual" && previous?.day === day) {
+  if (sort !== "manual" && previous?.period === period) {
     const additions = [...activity.keys()].filter((key) => rank(key) === previousKeys.length).sort();
     return additions.length === 0
       ? previous
@@ -65,11 +72,11 @@ function syncFolders(
   );
   // Keep the positions of folders from environments that are temporarily absent.
   const keys = mergeVisibleOrder(previousKeys, sorted.map(([key]) => key));
-  const snapshotDay = sort === "manual" ? undefined : day;
-  return previous && previous.day === snapshotDay && previous.waiting.length === 0 &&
+  const snapshotPeriod = sort === "manual" ? undefined : period;
+  return previous && previous.period === snapshotPeriod && previous.waiting.length === 0 &&
     sameKeys(previousKeys, keys)
     ? previous
-    : { keys, waiting: [], ...(snapshotDay === undefined ? {} : { day: snapshotDay }) };
+    : { keys, waiting: [], ...(snapshotPeriod === undefined ? {} : { period: snapshotPeriod }) };
 }
 
 export function setProjectChatSort(
@@ -190,7 +197,7 @@ export function chatProcessingStartedAt(thread: EnvironmentThreadShell, saved?: 
 export function refreshProjectChatOrder(
   order: ProjectChatOrder,
   threads: readonly EnvironmentThreadShell[],
-  day: string,
+  period: string,
 ): ProjectChatOrder {
   let timestamps: Record<string, ChatTimestamp> | undefined;
   const groups = new Map<string, Entry[]>();
@@ -255,7 +262,7 @@ export function refreshProjectChatOrder(
       recentThreads[key] = next;
     }
   }
-  const recentFolders = syncFolders(latestFolderActivity, order, day);
+  const recentFolders = syncFolders(latestFolderActivity, order, period);
   if (!timestamps && !recentThreads && recentFolders === previous?.folders) return order;
   return {
     ...order,

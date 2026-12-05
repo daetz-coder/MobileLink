@@ -102,7 +102,7 @@ const ProjectChatOrder = Schema.Struct({
   ),
   recent: Schema.optional(
     Schema.Struct({
-      folders: Schema.Struct({ ...RecentChatOrder.fields, day: Schema.optional(Schema.String) }),
+      folders: Schema.Struct({ ...RecentChatOrder.fields, period: Schema.optional(Schema.String) }),
       threads: Schema.Record(Schema.String, RecentChatOrder),
     }),
   ),

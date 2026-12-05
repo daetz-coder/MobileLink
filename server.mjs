@@ -3,8 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { Hono } from 'hono'
-import { bodyLimit } from 'hono/body-limit'
-import { getCookie, setCookie } from 'hono/cookie'
+import { getCookie } from 'hono/cookie'
+import { installPairRoute } from './scripts/native-host/auth.mjs'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -48,31 +48,7 @@ app.use('*', async (c,next) => {
   if(!signedUpload && !['GET','HEAD'].includes(c.req.method) && c.req.header('Origin') !== origin && !(c.req.header('Origin') == null && (nativeAuth(c.req.header('Authorization')) || ['/oauth/token','/api/pair'].includes(c.req.path)))) return c.text('Origin rejected',403)
   await next()
 })
-const pairAttempts = new Map()
-app.use('/api/pair', bodyLimit({ maxSize: 4096, onError: c => c.json({error:'请求过大'},413) }))
-app.post('/api/pair', async c => {
-  const now = Date.now()
-  const address = (c.req.header('x-forwarded-for') || '').split(',')[0].trim() ||
-    c.env?.incoming?.socket?.remoteAddress || 'local'
-  const attempts = (pairAttempts.get(address) || []).filter(time => time > now - 60_000)
-  if (attempts.length >= 20) {
-    pairAttempts.set(address, attempts)
-    return c.json({error:'尝试过于频繁，请稍后再试'},429)
-  }
-  attempts.push(now)
-  pairAttempts.delete(address)
-  pairAttempts.set(address, attempts)
-  if (pairAttempts.size > 512) pairAttempts.delete(pairAttempts.keys().next().value)
-  const raw = await c.req.text()
-  if (raw.length > 4096) return c.json({error:'请求过大'},413)
-  let body
-  try { body = JSON.parse(raw) } catch { return c.json({error:'请求格式无效'},400) }
-  if (!body || typeof body !== 'object' || !matches(body.key,key)) return c.json({error:'配对码无效'},403)
-  if (body.client === 'native') return c.json({token:nativeToken})
-  const origin = requestOrigin(c.req.header('host'), c.req.header('x-forwarded-proto'))
-  setCookie(c,'mc_owner',cookie,{httpOnly:true, secure: origin.startsWith('https:'), sameSite:'Strict', path:'/',maxAge:2592000})
-  return c.json({ok:true})
-})
+installPairRoute(app, { key, matches, nativeToken, cookie, requestOrigin })
 const signedAssets = installSignedThreadAssets(app, key)
 const uploads = installThreadUploads(app, state, key)
 app.use('/api/*',async(c,next)=>{

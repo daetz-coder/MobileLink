@@ -27,6 +27,7 @@ import {
   emptyProjectChatOrder,
   recentChatLimit,
   projectFolderSort,
+  projectChatOrderPeriod,
   refreshProjectChatOrder,
   reorderProjectChats,
   setProjectChatSort,
@@ -128,10 +129,10 @@ export function useProjectChatOrder(
   const savedOrder = loaded
     ? (preferences.value.projectChatOrder ?? emptyProjectChatOrder)
     : emptyProjectChatOrder;
-  const day = new Date(now).toDateString();
+  const period = projectChatOrderPeriod(now);
   const order = useMemo(
-    () => refreshProjectChatOrder(savedOrder, threads, day),
-    [savedOrder, threads, day],
+    () => refreshProjectChatOrder(savedOrder, threads, period),
+    [savedOrder, threads, period],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists front membership and run transitions across app restarts.
   useEffect(() => {
@@ -140,10 +141,10 @@ export function useProjectChatOrder(
       transform: (current) => ({
         projectChatOrder: (current.projectChatOrder ?? emptyProjectChatOrder) === savedOrder
           ? order
-          : refreshProjectChatOrder(current.projectChatOrder ?? emptyProjectChatOrder, threads, day),
+          : refreshProjectChatOrder(current.projectChatOrder ?? emptyProjectChatOrder, threads, period),
       }),
     });
-  }, [visible, loaded, order, savedOrder, threads, day, savePreferences]);
+  }, [visible, loaded, order, savedOrder, threads, period, savePreferences]);
   const recentThreads = order.recent?.threads;
   const sortByProject = order.sortByProject;
   const recentThreadKeys = useMemo(() => {
@@ -160,7 +161,7 @@ export function useProjectChatOrder(
     void savePreferences({
       transform: (current) => ({
         projectChatOrder: reorderProjectChats(
-          refreshProjectChatOrder(current.projectChatOrder ?? emptyProjectChatOrder, threads, day),
+          refreshProjectChatOrder(current.projectChatOrder ?? emptyProjectChatOrder, threads, period),
           projectKey,
           keys,
         ),

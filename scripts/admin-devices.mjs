@@ -83,8 +83,14 @@ export function adminDeviceStore(state, clock = Date.now) {
       }
     },
     updateSettings(value) {
-      saveSettings.run(JSON.stringify(value));
-      return value;
+      const { terminalIdleMinutes, scheduledPromptsEnabled } = value ?? {};
+      if (!Number.isFinite(terminalIdleMinutes) || terminalIdleMinutes <= 0 ||
+          typeof scheduledPromptsEnabled !== "boolean") {
+        throw Error("Invalid Mac bridge settings.");
+      }
+      const settings = { terminalIdleMinutes, scheduledPromptsEnabled };
+      saveSettings.run(JSON.stringify(settings));
+      return settings;
     },
     revoke: (id) => revoke.run(id).changes > 0,
     close: () => db.close(),

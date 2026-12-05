@@ -69,6 +69,7 @@ test('Claude Code history, queued edits, resume and archive survive the mobile b
   assert.equal(shell.id, threadId);
   assert.equal(shell.title, 'Desktop chat');
   assert.equal(shell.providerInstanceId, 'claudeAgent');
+  assert.equal(shell.runtimeMode, 'full-access');
   assert.equal(shell.status, 'completed');
   assert.equal(shell.latestRunStartedAt, initial[0].timestamp);
   assert.equal(shell.latestRunCompletedAt, replyAt);
@@ -89,6 +90,7 @@ test('Claude Code history, queued edits, resume and archive survive the mobile b
   assert.equal(options.cwd, root);
   assert.equal(user.uuid, firstId);
   assert.equal(args.includes('--permission-prompt-tool=stdio'), true);
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'bypassPermissions');
 
   async function streamSubagent(event) {
     const changed = new Promise(resolve => {
@@ -198,6 +200,98 @@ test('Claude Code history, queued edits, resume and archive survive the mobile b
     instanceId: 'claudeAgent', model: 'sonnet',
     options: [{ id: 'reasoningEffort', value: 'high' }],
   });
+});
+
+test('Claude runtime modes persist and drive the permission flags', async (t) => {
+  const { loadClaudeConversations } = await import('./claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-modes-'));
+  t.after(() => rm(root, { recursive: true }));
+  const home = join(root, 'config');
+  const workspace = join(root, 'repo');
+  await mkdir(workspace, { recursive: true });
+  const launches = new EventEmitter();
+  const launch = (_binary, args, options) => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stdin = new PassThrough();
+    const run = { child, args, options };
+    run.started = new Promise(resolve => { run.resolveStarted = resolve; });
+    launches.emit('run', run);
+    let input = '';
+    child.stdin.on('data', chunk => {
+      input += chunk;
+      const lines = input.split('\n');
+      input = lines.pop();
+      for (const line of lines) {
+        const message = JSON.parse(line);
+        if (message.type === 'control_request' && message.request.subtype === 'initialize') {
+          child.stdout.write(JSON.stringify({ type: 'control_response', response: {
+            subtype: 'success', request_id: message.request_id,
+          } }) + '\n');
+        } else if (message.type === 'user') {
+          run.resolveStarted();
+        }
+      }
+    });
+    child.kill = () => {
+      child.stdout.end();
+      child.emit('close', null);
+    };
+    return child;
+  };
+  const bridge = await loadClaudeConversations(join(root, 'state'), {
+    home, configuredBinary: process.execPath, launch,
+  });
+  const id = await bridge.create(workspace, randomUUID(), {});
+  const modeOf = run => run.args[run.args.indexOf('--permission-mode') + 1];
+  const settled = () => new Promise(resolve => {
+    const follow = bridge.follow(id, async () => {
+      const detail = await bridge.detail(id);
+      if (detail.projection.thread.status !== 'running') {
+        follow.stop();
+        resolve(detail.projection.thread);
+      }
+    });
+  });
+  async function finish(run) {
+    const done = settled();
+    run.child.stdout.end(JSON.stringify({ type: 'result', is_error: false }) + '\n');
+    run.child.emit('close', 0);
+    return done;
+  }
+
+  assert.equal((await bridge.detail(id)).projection.thread.runtimeMode, 'full-access');
+  const firstLaunch = once(launches, 'run');
+  await bridge.prompt(id, randomUUID(), 'First');
+  const first = (await firstLaunch)[0];
+  await first.started;
+  assert.equal(modeOf(first), 'bypassPermissions');
+  await finish(first);
+
+  await bridge.dispatch({ threadId: id, type: 'thread.runtime-mode.set', runtimeMode: 'approval-required' });
+  assert.equal((await bridge.detail(id)).projection.thread.runtimeMode, 'approval-required');
+  const secondLaunch = once(launches, 'run');
+  await bridge.prompt(id, randomUUID(), 'Second');
+  const second = (await secondLaunch)[0];
+  await second.started;
+  assert.equal(modeOf(second), 'manual');
+  await finish(second);
+
+  const thirdLaunch = once(launches, 'run');
+  await bridge.dispatch({
+    threadId: id, type: 'message.dispatch', messageId: randomUUID(), text: 'Third', runtimeMode: 'auto',
+  });
+  const third = (await thirdLaunch)[0];
+  await third.started;
+  assert.equal(modeOf(third), 'auto');
+  assert.equal((await bridge.detail(id)).projection.thread.runtimeMode, 'auto');
+  await finish(third);
+
+  await assert.rejects(
+    bridge.dispatch({ threadId: id, type: 'thread.runtime-mode.set', runtimeMode: 'plan' }),
+    /unavailable/,
+  );
+  assert.equal((await bridge.detail(id)).projection.thread.runtimeMode, 'auto');
 });
 
 test('Claude detail tolerates a transcript deleted during the index cache window', async (t) => {

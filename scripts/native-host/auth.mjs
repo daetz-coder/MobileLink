@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { isIP } from "node:net";
+import { setCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
 
 export const scopes = ["orchestration:read", "orchestration:operate", "diagnostics:read"];
@@ -10,9 +12,51 @@ export const auth = {
 };
 export const tokenType = "urn:ietf:params:oauth:token-type:access_token";
 
+function attemptLimiter(limit) {
+  const attemptsByAddress = new Map();
+  const trustLoopbackProxy = process.env.MOBILECODEX_TRUST_LOOPBACK_PROXY === "1";
+  return (c) => {
+    const peer = c.env?.incoming?.socket?.remoteAddress;
+    const forwarded = trustLoopbackProxy && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer)
+      ? c.req.header("x-forwarded-for")?.split(",").at(-1).trim()
+      : undefined;
+    const address = forwarded && isIP(forwarded) ? forwarded : peer || "local";
+    const now = Date.now();
+    const cutoff = now - 60_000;
+    const attempts = (attemptsByAddress.get(address) ?? []).filter((time) => time > cutoff);
+    if (attempts.length >= limit) return false;
+    if (!attemptsByAddress.has(address) && attemptsByAddress.size >= 512) {
+      for (const [key, times] of attemptsByAddress) {
+        if (times.at(-1) <= cutoff) attemptsByAddress.delete(key);
+      }
+      if (attemptsByAddress.size >= 512) return false;
+    }
+    attempts.push(now);
+    attemptsByAddress.set(address, attempts);
+    return true;
+  };
+}
+
+export function installPairRoute(app, { key, matches, nativeToken, cookie, requestOrigin }) {
+  const allowAttempt = attemptLimiter(20);
+  app.use('/api/pair', bodyLimit({ maxSize: 4096, onError: c => c.json({error:'请求过大'},413) }))
+  app.post('/api/pair', async c => {
+    if (!allowAttempt(c)) return c.json({error:'尝试过于频繁，请稍后再试'},429)
+    const raw = await c.req.text()
+    if (raw.length > 4096) return c.json({error:'请求过大'},413)
+    let body
+    try { body = JSON.parse(raw) } catch { return c.json({error:'请求格式无效'},400) }
+    if (!body || typeof body !== 'object' || !matches(body.key,key)) return c.json({error:'配对码无效'},403)
+    if (body.client === 'native') return c.json({token:nativeToken})
+    const origin = requestOrigin(c.req.header('host'), c.req.header('x-forwarded-proto'))
+    setCookie(c,'mc_owner',cookie,{httpOnly:true, secure: origin.startsWith('https:'), sameSite:'Strict', path:'/',maxAge:2592000})
+    return c.json({ok:true})
+  })
+}
+
 export function installAuthRoutes(app, { key, matches, nativeToken, environment }) {
   const tickets = new Map();
-  const tokenAttempts = new Map();
+  const allowAttempt = attemptLimiter(30);
   const publicEnvironment = { ...environment, label: "Mac" };
   app.get("/.well-known/t3/environment", (c) => c.json(publicEnvironment));
   app.use("/oauth/token", bodyLimit({
@@ -21,18 +65,7 @@ export function installAuthRoutes(app, { key, matches, nativeToken, environment 
   }));
   app.post("/oauth/token", async (c) => {
     c.header("Cache-Control", "no-store");
-    const now = Date.now();
-    const address = (c.req.header("x-forwarded-for") || "").split(",")[0].trim() ||
-      c.env?.incoming?.socket?.remoteAddress || "local";
-    const attempts = (tokenAttempts.get(address) ?? []).filter((time) => time > now - 60_000);
-    if (attempts.length >= 30) {
-      tokenAttempts.set(address, attempts);
-      return c.json({ error: "too_many_requests" }, 429);
-    }
-    attempts.push(now);
-    tokenAttempts.delete(address);
-    tokenAttempts.set(address, attempts);
-    if (tokenAttempts.size > 512) tokenAttempts.delete(tokenAttempts.keys().next().value);
+    if (!allowAttempt(c)) return c.json({ error: "too_many_requests" }, 429);
     const rawBody = await c.req.text();
     if (rawBody.length > 8192) return c.json({ error: "invalid_request" }, 413);
     const body = new URLSearchParams(rawBody);

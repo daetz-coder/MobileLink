@@ -511,14 +511,14 @@ test("thread.delete only removes a side chat that was never used", async () => {
   assert.deepEqual(await run([]), ["thread/read", "thread/delete"]);
 });
 
-test("message dispatch validates the delivery mode and queued model before side effects", async () => {
+test("message dispatch validates the delivery mode and queued model and reasoning effort before side effects", async () => {
   const { dispatch } = await import("./t3-desktop.mjs");
   const threadId = randomUUID();
   const calls = [];
   const desktop = {
     async call(method, params) {
       calls.push([method, params]);
-      if (method === "thread/read") return { thread: { id: threadId, model: "model-a" } };
+      if (method === "thread/read") return { thread: { id: threadId, model: "model-a", reasoningEffort: "medium" } };
       return {};
     },
   };
@@ -535,11 +535,16 @@ test("message dispatch validates the delivery mode and queued model before side 
     modelSelection: { model: "model-b" },
     dispatchMode: { type: "queue_after_active" },
   }), /cannot change the model/);
+  await assert.rejects(dispatch(desktop, queue, {
+    type: "message.dispatch", threadId, messageId: "message-1", text: "hi",
+    modelSelection: { model: "model-a", options: [{ id: "reasoningEffort", value: "high" }] },
+    explicitQueue: true,
+  }), /cannot change reasoning effort/);
   assert.deepEqual(queued, []);
 
   await dispatch(desktop, queue, {
     type: "message.dispatch", threadId, messageId: "message-1", text: "hi",
-    modelSelection: { model: "model-a" },
+    modelSelection: { model: "model-a", options: [{ id: "reasoningEffort", value: "medium" }] },
     dispatchMode: { type: "queue_after_active" },
   });
   assert.deepEqual(queued, [[threadId, "message-1", [{ type: "text", text: "hi" }]]]);

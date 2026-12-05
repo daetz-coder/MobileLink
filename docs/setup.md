@@ -43,7 +43,7 @@ node scripts/harness-setup.mjs status
 
 在 Mac 安装 Claude Code 并完成登录或配置模型后，更新 Mac 服务与原生 App。在「新建对话」选好项目和 **Claude Code** 即可发首条消息。项目列表与「最近」也会显示 Mac 的 Claude Code 本地会话，可打开历史、继续对话、停止当前轮，以及编辑或撤回排队中的文本。归档、置顶与重命名保存在 MobileLink。
 
-服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILECODEX_CLAUDE_BIN`。手机发起的轮次使用 Claude Code 的 `manual` 权限模式，待审批工具和提问会出现在原生会话里。桌面终端正在运行同一会话时，先结束该轮再从手机续聊。
+服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILECODEX_CLAUDE_BIN`。手机发起的轮次默认使用 Claude Code 的完全访问（`bypassPermissions`）模式，不逐条询问命令；在对话设置的权限模式里可以切回监督（`manual`）、自动接受编辑（`acceptEdits`）或自动（`auto`），此时待审批工具和提问会出现在原生会话里。桌面终端正在运行同一会话时，先结束该轮再从手机续聊。
 
 ## 手机连接同一台 Mac
 

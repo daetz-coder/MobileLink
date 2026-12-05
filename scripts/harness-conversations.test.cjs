@@ -263,16 +263,21 @@ test('Harness ignores malformed session rows and event records', async () => {
   const bridge = harnessConversations({
     list: async () => [null, 42, { sessionId: 'guarded-session', cwd: '/project', updatedAt: time }],
     events: async () => ({
-      cursor: 12,
+      cursor: 14,
       hasMore: false,
       records: [
         null,
-        { type: 'event', event: { seq: 10, time: time + 10, type: 'turn/start', data: { turn: 1 } } },
+        { type: 'event', event: { seq: 10, time: 'invalid', type: 'turn/start', data: { turn: 1 } } },
         entry(11, 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }),
         entry(12, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'hello' }] } }),
+        { event: { seq: 13, time: 9e15, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
+        entry(14, 'turn/end'),
       ],
     }),
   })
   const detail = await bridge.detail('dsh:guarded-session', { bounded: true })
+  assert.equal(detail.projection.thread.latestRunStartedAt, null)
+  assert.equal(detail.projection.thread.latestRunCompletedAt, null)
+  assert.equal(detail.projection.thread.status, 'completed')
   assert.deepEqual(detail.projection.messages.map((message) => message.text), ['hi', 'hello'])
 })

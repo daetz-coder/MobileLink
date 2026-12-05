@@ -64,22 +64,32 @@ function applyTurnSummary(thread, turn, waiting = false) {
   if (waiting) thread.blockedOnThreadWait = true
 }
 
+function validEventTime(time) {
+  return Number.isFinite(time) && Math.abs(time) <= 8.64e15
+}
+
+function isoEventTime(time) {
+  return validEventTime(time) ? new Date(time).toISOString() : null
+}
+
 function lastTurn(records, row) {
   const lifecycle = row.projections?.values?.mobilePushLifecycle
-  const last = records.findLast(record => record?.event?.type === 'turn/start' || record?.event?.type === 'turn/end')?.event
-  const number = last?.data.turn ?? lifecycle?.openTurn ?? lifecycle?.lastTurnEnd?.turn
+  const last = records.findLast(record => {
+    const event = record?.event
+    return (event?.type === 'turn/start' || event?.type === 'turn/end') && Number.isSafeInteger(event.data?.turn)
+  })?.event
+  const number = last?.data?.turn ?? lifecycle?.openTurn ?? lifecycle?.lastTurnEnd?.turn
   if (!Number.isSafeInteger(number)) return null
   const started = records.find(record => record?.event?.type === 'turn/start' && record.event.data?.turn === number)?.event
   const ended = last?.type === 'turn/end' ? last : null
-  const reason = ended?.data.reason?.kind ?? (lifecycle?.lastTurnEnd?.turn === number ? lifecycle.lastTurnEnd.reason : null)
+  const reason = ended?.data?.reason?.kind ?? (lifecycle?.lastTurnEnd?.turn === number ? lifecycle.lastTurnEnd.reason : null)
+  const error = ended?.data?.reason?.error?.message
   return {
     number,
     status: reason ? terminalStatus(reason) : row.running ? 'running' : 'interrupted',
-    startedAt: started ? new Date(started.time).toISOString() : null,
-    completedAt: ended ? new Date(ended.time).toISOString() : null,
-    error: typeof ended?.data.reason?.error?.message === 'string'
-      ? ended.data.reason.error.message.slice(0, 1000)
-      : null,
+    startedAt: isoEventTime(started?.time),
+    completedAt: isoEventTime(ended?.time),
+    error: typeof error === 'string' ? error.slice(0, 1000) : null,
   }
 }
 
@@ -204,17 +214,18 @@ function historyTurns(id, records, running, live, children, olderPage) {
     if (!event || typeof event !== 'object') continue
     const { time, seq, type, surfaceOp } = event
     const data = event.data && typeof event.data === 'object' ? event.data : {}
+    if ((type === 'turn/start' || type === 'turn/end') && !Number.isSafeInteger(data.turn)) continue
     if (Number.isSafeInteger(data.turn)) currentTurn = data.turn
     if (currentTurn == null) continue
     const turn = turns.get(currentTurn) ?? {
       id: runId(id, currentTurn),
-      startedAt: time / 1000,
+      startedAt: validEventTime(time) ? time / 1000 : null,
       status: 'completed',
       items: [],
     }
     turns.set(currentTurn, turn)
     if (type === 'turn/end') {
-      turn.completedAt = time / 1000
+      if (validEventTime(time)) turn.completedAt = time / 1000
       turn.status = terminalStatus(data.reason?.kind)
     }
     if (type === 'agent/inbox/spliced' || type === 'user/message') {

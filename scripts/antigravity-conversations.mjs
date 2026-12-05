@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, constants, existsSync } from 'node:fs'
-import { access, stat } from 'node:fs/promises'
+import { appendFileSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -105,7 +105,7 @@ async function discoverModels(binary, launch) {
       try { child?.kill('SIGTERM') } catch {}
       resolve(list)
     }
-    const timer = setTimeout(() => finish(null), 6000)
+    const timer = setTimeout(() => finish(null), 20_000)
     timer.unref?.()
     try {
       child = launch(binary, ['acp', '--stdio'], { cwd: homedir(), env: process.env, stdio: ['pipe', 'pipe', 'ignore'] })
@@ -287,11 +287,13 @@ function acpPermissions(threadId, turnId, write, mode) {
     request(rpcId, params) {
       const call = params?.toolCall ?? {}
       const kind = call.kind ?? 'other'
-      const automatic = mode === 'auto'
-        ? kind !== 'execute'
-        : mode === 'auto-accept-edits'
-          ? kind === 'read' || kind === 'edit'
-          : false
+      const automatic = mode === 'full-access'
+        ? true
+        : mode === 'auto'
+          ? kind !== 'execute'
+          : mode === 'auto-accept-edits'
+            ? kind === 'read' || kind === 'edit'
+            : false
       if (automatic) return answer(rpcId, true)
       const requestId = String(rpcId)
       pending.set(requestId, { rpcId })
@@ -383,8 +385,13 @@ function parseWorkspaceCwd(workspaceUris) {
 
 // The IDE and the CLI keep separate app-data directories, and each one's summary table lists the
 // other's conversations with its own directory name. Trust the directory that holds the files.
-function resolveAppDataDir(base, conversationId, preferred) {
+function resolveAppDataDir(base, conversationId, preferred, fileSets) {
   for (const candidate of [...new Set([preferred, 'antigravity-cli', 'antigravity'].filter(Boolean))]) {
+    const files = fileSets?.get(candidate)
+    if (files) {
+      if (files.has(conversationId + '.db') || files.has(conversationId + '.pb')) return candidate
+      continue
+    }
     const conversations = join(base, candidate, 'conversations')
     if (existsSync(join(conversations, conversationId + '.db')) ||
         existsSync(join(conversations, conversationId + '.pb'))) return candidate
@@ -392,7 +399,16 @@ function resolveAppDataDir(base, conversationId, preferred) {
   return preferred
 }
 
-function readDbRows(dbPath, base = dirname(dbPath)) {
+async function readConversationSets(base) {
+  const sets = new Map()
+  await Promise.all(['antigravity-cli', 'antigravity'].map(async (dir) => {
+    const names = await readdir(join(base, dir, 'conversations')).catch(() => [])
+    sets.set(dir, new Set(names))
+  }))
+  return sets
+}
+
+function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
   let db
   try {
     db = new DatabaseSync(dbPath, { readOnly: true })
@@ -419,7 +435,7 @@ function readDbRows(dbPath, base = dirname(dbPath)) {
         id: prefix + cid,
         conversationId: cid,
         appDataDir: resolveAppDataDir(base, cid,
-          (typeof row.app_data_dir === 'string' && row.app_data_dir.trim()) || 'antigravity'),
+          (typeof row.app_data_dir === 'string' && row.app_data_dir.trim()) || 'antigravity', fileSets),
         cwd,
         title: (typeof row.title === 'string' && row.title.trim()) ||
           (typeof row.preview === 'string' && row.preview.trim().replace(/\s+/g, ' ').slice(0, 120)) ||
@@ -639,28 +655,75 @@ export async function loadAntigravityConversations(state, {
 
   const directory = join(state, 'antigravity')
   const usageLogPath = join(directory, 'usage.jsonl')
-  const discovered = launch === spawn ? await discoverModels(binary, launch).catch(() => null) : null
-  let models = discovered?.models ?? [fallbackModel]
-  let modelLookup = discovered?.lookup ?? new Map()
+  const modelsCachePath = join(directory, 'models.json')
+  function readCachedModels() {
+    try {
+      const parsed = JSON.parse(readFileSync(modelsCachePath, 'utf8'))
+      if (!Array.isArray(parsed?.models) || !parsed.models.length) return null
+      const lookup = new Map(Array.isArray(parsed.lookup) ? parsed.lookup : [])
+      return { models: parsed.models, lookup }
+    } catch {
+      return null
+    }
+  }
+  function writeCachedModels(next) {
+    try {
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+      writeFileSync(modelsCachePath, JSON.stringify({
+        models: next.models,
+        lookup: [...next.lookup.entries()],
+        updatedAt: timestamp(),
+      }), { mode: 0o600 })
+    } catch {}
+  }
+  const cachedModels = launch === spawn ? readCachedModels() : null
+  const discovered = cachedModels
+    ? null
+    : (launch === spawn ? await discoverModels(binary, launch).catch(() => null) : null)
+  if (discovered?.models?.length) writeCachedModels(discovered)
+  const initialModels = cachedModels ?? discovered
+  let models = initialModels?.models ?? [fallbackModel]
+  let modelLookup = initialModels?.lookup ?? new Map()
   let defaultModel = models.find(entry => entry.isDefault) ?? models[0]
   let modelsDiscovered = Boolean(discovered)
   let modelRefresh = null
-  let modelsRetryAt = 0
+  const modelRetryDelay = 30_000
+  let modelsRetryAt = initialModels ? 0 : Date.now() + modelRetryDelay
+  const providerListeners = new Set()
+  const buildProviderInfo = () => ({
+    instanceId: driver,
+    driver,
+    displayName: 'Antigravity',
+    enabled: true,
+    installed: true,
+    version: null,
+    status: 'ready',
+    auth: { status: 'unknown' },
+    checkedAt: timestamp(),
+    models,
+  })
   function refreshModels(force = false) {
     if (launch !== spawn) return Promise.resolve()
     if (!force && modelsDiscovered) return Promise.resolve()
     if (!force && Date.now() < modelsRetryAt) return Promise.resolve()
     if (modelRefresh) return modelRefresh
     modelRefresh = discoverModels(binary, launch).then((next) => {
-      if (!next?.models?.length) return
+      if (!next?.models?.length) {
+        modelsRetryAt = Date.now() + modelRetryDelay
+        return
+      }
       models = next.models
       modelLookup = next.lookup
       defaultModel = models.find(entry => entry.isDefault) ?? models[0]
       modelsDiscovered = true
       modelsRetryAt = 0
-    }).catch(() => { modelsRetryAt = Date.now() + 30_000 }).finally(() => { modelRefresh = null })
+      writeCachedModels(next)
+      const info = buildProviderInfo()
+      for (const listener of providerListeners) listener(info)
+    }).catch(() => { modelsRetryAt = Date.now() + modelRetryDelay }).finally(() => { modelRefresh = null })
     return modelRefresh
   }
+  if (cachedModels) void refreshModels(true)
   function resolveCliModel(baseSlug, effort) {
     if (!baseSlug) return null
     if (effort && modelLookup.has(`${baseSlug}:${effort}`)) return modelLookup.get(`${baseSlug}:${effort}`)
@@ -682,6 +745,27 @@ export async function loadAntigravityConversations(state, {
   const { notify, follow, onCatalogChange } = createBridgeSubscriptions()
   const active = new Map()
   const acpHistories = new Map()
+  const historyCacheDir = join(directory, 'history-cache')
+  async function readHistoryCache(conversationId, version) {
+    try {
+      const parsed = JSON.parse(await readFile(join(historyCacheDir, `${conversationId}.json`), 'utf8'))
+      if (parsed?.version === version && Array.isArray(parsed.turns) && parsed.turns.length > 0) {
+        return parsed.turns
+      }
+    } catch {}
+    return null
+  }
+  async function writeHistoryCache(conversationId, version, turns) {
+    if (!Array.isArray(turns) || turns.length === 0) return
+    try {
+      await mkdir(historyCacheDir, { recursive: true, mode: 0o700 })
+      await writeFile(
+        join(historyCacheDir, `${conversationId}.json`),
+        JSON.stringify({ version, turns }),
+        { mode: 0o600 },
+      )
+    } catch {}
+  }
   let dbSessions = new Map(), dbVersion = '', indexedAt = -Infinity, indexing
 
   async function index(force = false) {
@@ -702,9 +786,10 @@ export async function loadAntigravityConversations(state, {
         .map(entry => `${entry.info.mtimeMs}:${entry.info.size}:${entry.wal?.mtimeMs ?? 0}:${entry.wal?.size ?? 0}`)
         .join('|')
       if (nextVersion !== dbVersion) {
+        const fileSets = await readConversationSets(base)
         const merged = new Map()
         for (const entry of present) {
-          for (const [id, row] of readDbRows(entry.path, base)) {
+          for (const [id, row] of readDbRows(entry.path, base, fileSets)) {
             const existing = merged.get(id)
             if (!existing || row.updatedAt > existing.updatedAt) merged.set(id, row)
           }
@@ -744,7 +829,9 @@ export async function loadAntigravityConversations(state, {
   }
   async function lookup(id) {
     let row = session(id)
-    if (!row) {
+    // Local overrides can outlive the shell index; resolve the summary row before using
+    // its appDataDir, or IDE conversations fall back to the CLI directory.
+    if (!row || (!row.running && !dbSessions.has(id))) {
       await index()
       row = session(id)
     }
@@ -827,7 +914,8 @@ export async function loadAntigravityConversations(state, {
         ? resolveCliModel(row.data?.model ?? defaultModel.slug, row.data?.effort)
         : null
       const runtimeMode = row.data?.runtimeMode ?? defaultRuntimeMode
-      if (runtimeMode === 'full-access') {
+      const useCliPrint = runtimeMode === 'full-access' && (!remoteConversationId || row.appDataDir === 'antigravity-cli')
+      if (useCliPrint) {
         const args = [
           '--output-format', 'stream-json',
           '--dangerously-skip-permissions',
@@ -918,7 +1006,11 @@ export async function loadAntigravityConversations(state, {
         // ACP keeps the session live for the turn so tool permission requests can reach the phone;
         // print mode cannot prompt and silently auto-denies guarded tools.
         const appDataDir = row.appDataDir || 'antigravity-cli'
-        const child = launch(binary, ['acp', '--stdio', '--app-data-dir', appDataDir],
+        const acpArgs = [
+          'acp', '--stdio', '--app-data-dir', appDataDir,
+          ...(runtimeMode === 'full-access' ? ['--dangerously-skip-permissions'] : []),
+        ]
+        const child = launch(binary, acpArgs,
           { cwd: row.cwd, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] })
         running.child = child
         running.terminate = () => terminateChild(child)
@@ -927,6 +1019,9 @@ export async function loadAntigravityConversations(state, {
         const write = message => {
           try { child.stdin.write(JSON.stringify(message) + '\n') } catch { failed = true }
         }
+        let session
+        const sendPrompt = () => write({ jsonrpc: '2.0', id: 4, method: 'session/prompt',
+          params: { sessionId: session, prompt: [{ type: 'text', text: promptText }] } })
         running.permissions = acpPermissions(id, turn.id, write, runtimeMode)
         running.terminate = () => {
           running.permissions?.resolveAll('decline')
@@ -999,7 +1094,7 @@ export async function loadAntigravityConversations(state, {
               terminateChild(child)
               continue
             }
-            const session = message.result?.sessionId
+            session = message.result?.sessionId
             if (message.error || typeof session !== 'string' || !session) {
               failed = true
               terminateChild(child)
@@ -1011,8 +1106,7 @@ export async function loadAntigravityConversations(state, {
               write({ jsonrpc: '2.0', id: 3, method: 'session/set_model',
                 params: { sessionId: session, modelId } })
             } else {
-              write({ jsonrpc: '2.0', id: 4, method: 'session/prompt',
-                params: { sessionId: session, prompt: [{ type: 'text', text: promptText }] } })
+              sendPrompt()
             }
             continue
           }
@@ -1022,8 +1116,7 @@ export async function loadAntigravityConversations(state, {
               result = { is_error: true, result: message.error.message || 'Antigravity rejected the selected model.' }
               terminateChild(child)
             } else {
-              write({ jsonrpc: '2.0', id: 4, method: 'session/prompt',
-                params: { sessionId: remoteConversationId, prompt: [{ type: 'text', text: promptText }] } })
+              sendPrompt()
             }
             continue
           }
@@ -1117,23 +1210,16 @@ export async function loadAntigravityConversations(state, {
     catalog,
     revision: () => revision,
     onCatalogChange,
+    onProviderChange(listener) {
+      providerListeners.add(listener)
+      return () => providerListeners.delete(listener)
+    },
     async workspaceForThread(id) { return (await lookup(id)).cwd },
     follow,
     async providerInfo(refresh = false) {
       if (refresh) await refreshModels(true)
       else refreshModels(false)
-      return {
-        instanceId: driver,
-        driver,
-        displayName: 'Antigravity',
-        enabled: true,
-        installed: true,
-        version: null,
-        status: 'ready',
-        auth: { status: 'unknown' },
-        checkedAt: timestamp(),
-        models,
-      }
+      return buildProviderInfo()
     },
     async create(cwd, requestId, selection = {}) {
       return createBridgeThread({
@@ -1161,25 +1247,34 @@ export async function loadAntigravityConversations(state, {
             : `ts:${current.updatedAt}`
         let cached = acpHistories.get(current.conversationId)
         if (cached?.version !== version) {
-          const timeline = dbInfo?.isFile()
-            ? readStepTimeline(join(convDir, `${current.conversationId}.db`))
-            : null
           cached?.controller?.abort()
           const controller = new AbortController()
+          const convId = current.conversationId
           const next = {
             version,
             controller,
-            read: loadAcpHistory(
-              binary,
-              launch,
-              id,
-              current.conversationId,
-              current.cwd,
-              current.appDataDir,
-              current.updatedAt,
-              timeline,
-              controller.signal,
-            ).catch(() => null),
+            read: (async () => {
+              const diskTurns = await readHistoryCache(convId, version)
+              if (diskTurns) return diskTurns
+              const timeline = dbInfo?.isFile()
+                ? readStepTimeline(join(convDir, `${convId}.db`))
+                : null
+              const loaded = await loadAcpHistory(
+                binary,
+                launch,
+                id,
+                convId,
+                current.cwd,
+                current.appDataDir,
+                current.updatedAt,
+                timeline,
+                controller.signal,
+              ).catch(() => null)
+              if (Array.isArray(loaded) && loaded.length > 0 && !controller.signal.aborted) {
+                void writeHistoryCache(convId, version, loaded)
+              }
+              return loaded
+            })(),
           }
           acpHistories.delete(current.conversationId)
           acpHistories.set(current.conversationId, next)

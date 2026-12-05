@@ -122,7 +122,7 @@ export function threadShell(t, archived = false, defaultModel = "default") {
       instanceId: providerInstanceId, model: t.model || defaultModel,
       ...(t.reasoningEffort ? { options: [{ id: "reasoningEffort", value: t.reasoningEffort }] } : {}),
     },
-    runtimeMode: "approval-required",
+    runtimeMode: t.runtimeMode || "approval-required",
     interactionMode: "default",
     branch: t.gitInfo?.branch || null,
     worktreePath: t.cwd || null,
@@ -687,8 +687,8 @@ export async function dispatch(client, queue, c, attachments) {
     if (!input.length) throw Error("Message is empty.");
     const mode = c.dispatchMode?.type;
     const latestTurn = async () => (await client.call("thread/turns/list", { threadId, limit: 1 })).data[0];
+    const effort = c.modelSelection?.options?.find((option) => option.id === "reasoningEffort")?.value;
     const startMessage = async () => {
-      const effort = c.modelSelection?.options?.find((option) => option.id === "reasoningEffort")?.value;
       await client.call("turn/start", {
         threadId,
         input,
@@ -700,10 +700,12 @@ export async function dispatch(client, queue, c, attachments) {
     if (mode === "queue_after_active" || c.explicitQueue) {
       const requestedModel = c.modelSelection?.model && c.modelSelection.model !== "default"
         ? c.modelSelection.model : null;
-      if (requestedModel) {
+      if (requestedModel || typeof effort === "string") {
         const { thread } = await client.call("thread/read", { threadId, includeTurns: false });
-        if (thread?.model && thread.model !== requestedModel)
+        if (requestedModel && thread?.model && thread.model !== requestedModel)
           throw Error("Queued messages cannot change the model. Send this message immediately instead.");
+        if (typeof effort === "string" && effort !== thread?.reasoningEffort)
+          throw Error("Queued messages cannot change reasoning effort. Send this message immediately instead.");
       }
       await queue.add(threadId, c.messageId, input);
     } else {

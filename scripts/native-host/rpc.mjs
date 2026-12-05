@@ -156,7 +156,7 @@ export function createRpcSocket(host) {
         }
         if (timer) return;
         // Catalog readers share a 350 ms cache. Detail events can lead a burst immediately.
-        const delay = threadId ? Math.max(0, 400 - (performance.now() - lastStarted)) : 400;
+        const delay = threadId ? Math.max(0, 120 - (performance.now() - lastStarted)) : 400;
         timer = setTimeout(refresh, delay);
       }
       const poll = setInterval(() => {
@@ -327,16 +327,24 @@ export function createRpcSocket(host) {
             if (tag === "server.getConfig") return result(id, config);
             if (streams.get(id) !== configStream) return;
             chunk(id, { version: 1, type: "snapshot", config });
-            notify = (dsh) => chunk(id, {
-              version: 1,
-              type: "providerStatuses",
-              payload: { providers: withUsageLimits([
-                provider,
-                ...(dsh ? [dsh] : []),
-                ...(claudeProvider ? [claudeProvider] : []),
-                ...(antigravityProvider ? [antigravityProvider] : []),
-              ]) },
-            });
+            let currentDsh = dsh;
+            let currentAntigravity = antigravityProvider;
+            notify = (update) => {
+              if (update?.dsh) currentDsh = update.dsh;
+              else if (update?.antigravity) currentAntigravity = update.antigravity;
+              else if (update?.instanceId === "dsh") currentDsh = update;
+              else if (update?.instanceId === "antigravity") currentAntigravity = update;
+              chunk(id, {
+                version: 1,
+                type: "providerStatuses",
+                payload: { providers: withUsageLimits([
+                  provider,
+                  ...(currentDsh ? [currentDsh] : []),
+                  ...(claudeProvider ? [claudeProvider] : []),
+                  ...(currentAntigravity ? [currentAntigravity] : []),
+                ]) },
+              });
+            };
             configWatchers.add(notify);
             return;
           }

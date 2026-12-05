@@ -17,6 +17,9 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
   }
   claude?.onCatalogChange(() => { for (const schedule of catalogWatchers) schedule(); });
   antigravity?.onCatalogChange(() => { for (const schedule of catalogWatchers) schedule(); });
+  antigravity?.onProviderChange?.((provider) => {
+    for (const notify of configWatchers) notify({ antigravity: provider });
+  });
   let harnessCatalog, harnessCatalogRead, harnessProvider, harnessProviderRead;
   let claudeCatalog, claudeCatalogRead, claudeRevision, refreshClaudeAfter = 0;
   let antigravityCatalog, antigravityCatalogRead, antigravityRevision, refreshAntigravityAfter = 0;
@@ -27,7 +30,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
     harnessProviderRead ??= harness.providerInfo().then((provider) => {
       if (!provider || provider.checkedAt === harnessProvider?.checkedAt) return;
       harnessProvider = provider;
-      for (const notify of configWatchers) notify(provider);
+      for (const notify of configWatchers) notify({ dsh: provider });
     }).catch(() => {}).finally(() => { harnessProviderRead = undefined; });
   }
 

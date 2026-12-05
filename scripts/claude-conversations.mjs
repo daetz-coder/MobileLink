@@ -20,6 +20,14 @@ const prefix = 'claude:'
 const driver = 'claudeAgent'
 export const isClaudeThread = id => typeof id === 'string' && id.startsWith(prefix)
 const sessionId = id => id.slice(prefix.length)
+const runtimeModes = ['approval-required', 'auto-accept-edits', 'auto', 'full-access']
+const defaultRuntimeMode = 'full-access'
+const permissionMode = {
+  'approval-required': 'manual',
+  'auto-accept-edits': 'acceptEdits',
+  auto: 'auto',
+  'full-access': 'bypassPermissions',
+}
 const model = { slug: 'default', name: 'Claude Code', isCustom: false, isDefault: true, capabilities: null }
 const models = [model, ...['sonnet', 'opus', 'haiku'].map(slug => ({
   slug, name: slug[0].toUpperCase() + slug.slice(1), isCustom: false, isDefault: false,
@@ -228,6 +236,7 @@ export async function loadClaudeConversations(state, {
       id, cwd: log?.cwd ?? data.cwd, path: log?.path,
       name: data?.title ?? log?.title ?? 'Claude Code',
       providerInstanceId: driver, model: data?.model ?? model.slug, reasoningEffort: data?.effort,
+      runtimeMode: data?.runtimeMode ?? defaultRuntimeMode,
       createdAt: log?.createdAt ?? seconds(data.createdAt),
       updatedAt: Math.max(log?.updatedAt ?? 0, data ? seconds(data.updatedAt) : 0),
       gitInfo: { branch: log?.branch },
@@ -246,6 +255,7 @@ export async function loadClaudeConversations(state, {
     return row
   }
   function applySummary(thread, row) {
+    thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     applyRunSummary(thread, row, { activeSubagents: row.running?.activeSubagentCount ?? 0 })
   }
   async function catalog(archived = false) {
@@ -297,8 +307,9 @@ export async function loadClaudeConversations(state, {
       ] : job.text
       const env = { ...process.env }
       if (home !== join(homedir(), '.claude')) env.CLAUDE_CONFIG_DIR = home
+      const runtimeMode = row.data?.runtimeMode ?? defaultRuntimeMode
       const child = launch(binary, [
-        '-p', '--permission-mode', 'manual', '--permission-prompt-tool=stdio',
+        '-p', '--permission-mode', permissionMode[runtimeMode] ?? 'manual', '--permission-prompt-tool=stdio',
         '--input-format', 'stream-json', '--output-format', 'stream-json',
         '--verbose', '--include-partial-messages', row.path ? '--resume' : '--session-id', sessionId(id),
         ...(row.data.model ? ['--model', row.data.model] : []),
@@ -394,6 +405,7 @@ export async function loadClaudeConversations(state, {
     providerInfo: () => ({
       instanceId: driver, driver, displayName: 'Claude Code', enabled: true, installed: true,
       version: null, status: 'ready', auth: { status: 'unknown' }, checkedAt: timestamp(), models,
+      supportedRuntimeModes: runtimeModes,
     }),
     async create(cwd, requestId, selection = {}) {
       return createBridgeThread({
@@ -462,6 +474,12 @@ export async function loadClaudeConversations(state, {
         touch: () => { revision++; notify(id, true) },
       })) return
       switch (command.type) {
+        case 'thread.runtime-mode.set': {
+          if (!runtimeModes.includes(command.runtimeMode))
+            throw Error('That Claude Code runtime mode is unavailable')
+          // A running turn keeps the mode it started with; the change lands on the next turn.
+          return update(id, row, { runtimeMode: command.runtimeMode })
+        }
         case 'thread.model-selection.set': {
           const { chosen, effort } = selectBridgeModel({
             models, selection: command.modelSelection, driver, label: 'Claude Code',
@@ -476,6 +494,11 @@ export async function loadClaudeConversations(state, {
             throw Error('This Claude Code connection cannot send this message')
           if (command.deliveryIntent === 'steer' || command.dispatchMode?.type === 'steer_active')
             throw Error('Queue a follow-up to send it after the Claude Code turn')
+          if (command.runtimeMode !== undefined) {
+            if (!runtimeModes.includes(command.runtimeMode))
+              throw Error('That Claude Code runtime mode is unavailable')
+            if (command.runtimeMode !== row.runtimeMode) update(id, row, { runtimeMode: command.runtimeMode })
+          }
           return prompt(id, command.messageId, withAttachmentPaths(command.text, attachments?.files), attachments?.images)
       }
       throw Error('This operation is unavailable for Claude Code chats')

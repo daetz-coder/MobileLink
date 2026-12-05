@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs')
+const { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { PassThrough } = require('node:stream')
@@ -438,4 +438,200 @@ test('a rejected model selection fails the turn before prompting', async () => {
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('empty Antigravity model discovery backs off and allows a manual refresh', async t => {
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const { readFileSync } = require('node:fs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-discovery-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const binary = join(root, 'agy')
+  const calls = join(root, 'calls')
+  writeFileSync(binary, `#!/bin/sh
+echo launch >> "${calls}"
+read -r request
+echo '{"id":1,"result":{}}'
+read -r request
+echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
+`, { mode: 0o700 })
+
+  const bridge = await loadAntigravityConversations(root, { configuredBinary: binary })
+  const initial = await bridge.providerInfo()
+  assert.ok(initial.models.length)
+  assert.equal(readFileSync(calls, 'utf8'), 'launch\n')
+  await bridge.providerInfo(true)
+  await bridge.providerInfo()
+  assert.equal(readFileSync(calls, 'utf8'), 'launch\nlaunch\n')
+})
+
+test('full-access resumes IDE conversations over ACP with --app-data-dir and auto-approves', async t => {
+  const { DatabaseSync } = require('node:sqlite')
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-ide-full-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, '.gemini', 'antigravity')
+  const convDir = join(home, 'conversations')
+  const workspace = join(root, 'repo')
+  const stateDir = join(root, 'state')
+  const convId = 'babb8f7c-4252-4b6d-bf1f-2fae4d1906bc'
+  mkdirSync(convDir, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  mkdirSync(stateDir, { recursive: true })
+  writeFileSync(join(convDir, `${convId}.db`), 'stub')
+  const db = new DatabaseSync(join(home, 'conversation_summaries.db'))
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, status TEXT,
+    last_modified_time TEXT, last_user_input_time TEXT, app_data_dir TEXT,
+    parent_conversation_id TEXT, killed INTEGER
+  )`)
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`).run(
+    convId, 'IDE Chat', 'hi', JSON.stringify([`file://${workspace}`]), 'idle',
+    '2026-12-05T07:00:00.000Z', '2026-12-05T07:00:00.000Z', 'antigravity',
+  )
+  db.close()
+
+  // An override written by an earlier turn must not hide the IDE summary row.
+  const overridesDir = join(stateDir, 'antigravity')
+  mkdirSync(overridesDir, { recursive: true })
+  writeFileSync(join(overridesDir, `${convId}.json`), JSON.stringify({
+    cwd: workspace,
+    createdAt: '2026-12-05T07:00:00.000Z',
+    updatedAt: '2026-12-05T07:00:00.000Z',
+    queue: [],
+  }))
+
+  const binary = join(root, 'agy')
+  writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+  const { launch, calls } = fakeAcpLaunch((child, msg) => {
+    if (msg.id === 1) {
+      child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }) + '\n')
+    } else if (msg.id === 2) {
+      child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sessionId: convId } }) + '\n')
+    } else if (msg.id === 4) {
+      child.stdout.write(JSON.stringify({
+        jsonrpc: '2.0', id: 99, method: 'session/request_permission',
+        params: { toolCall: { kind: 'execute', title: 'Bash', rawInput: { command: 'echo hi' } } },
+      }) + '\n')
+    } else if (msg.id === 99) {
+      assert.equal(msg.result?.outcome?.optionId, 'allow')
+      child.stdout.write(JSON.stringify({
+        jsonrpc: '2.0', method: 'session/update',
+        params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done!' } } },
+      }) + '\n')
+      child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 4, result: { stopReason: 'end_turn' } }) + '\n')
+    }
+  })
+
+  const bridge = await loadAntigravityConversations(stateDir, { home, configuredBinary: binary, launch })
+  const threadId = `antigravity:${convId}`
+  await bridge.prompt(threadId, '11111111-1111-4111-8111-111111111111', 'Run check')
+  let detail
+  for (let i = 0; i < 50; i += 1) {
+    detail = await bridge.detail(threadId)
+    if (detail.projection.thread.status !== 'running') break
+    await new Promise(r => setTimeout(r, 10))
+  }
+  assert.equal(detail.projection.thread.status, 'completed')
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].args.includes('acp'))
+  assert.ok(calls[0].args.includes('--dangerously-skip-permissions'))
+  const dirIdx = calls[0].args.indexOf('--app-data-dir')
+  assert.equal(calls[0].args[dirIdx + 1], 'antigravity')
+})
+
+test('cached Antigravity models load immediately and background refresh notifies listeners', async t => {
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-cache-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const binary = join(root, 'agy')
+  writeFileSync(binary, `#!/bin/sh
+read -r req
+echo '{"id":1,"result":{}}'
+read -r req
+echo '{"id":2,"result":{"models":{"currentModelId":"gemini-4-hydrogen-medium","availableModels":[{"modelId":"gemini-4-hydrogen-medium","name":"Gemini 4 Hydrogen (Medium)"},{"modelId":"gemini-4-hydrogen-high","name":"Gemini 4 Hydrogen (High)"}]}}}'
+`, { mode: 0o700 })
+  const cacheDir = join(root, 'antigravity')
+  mkdirSync(cacheDir, { recursive: true })
+  writeFileSync(join(cacheDir, 'models.json'), JSON.stringify({
+    models: [{ slug: 'cached-model', name: 'Cached Model', isDefault: true, supportedRuntimeModes: ['full-access'], capabilities: null }],
+    lookup: [['cached-model:', 'cached-model']],
+  }))
+
+  const bridge = await loadAntigravityConversations(root, { configuredBinary: binary })
+  const initial = await bridge.providerInfo()
+  assert.equal(initial.models[0].slug, 'cached-model')
+
+  const updated = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timed out waiting for provider change')), 5000)
+    const unsub = bridge.onProviderChange((info) => {
+      clearTimeout(timer)
+      unsub()
+      resolve(info)
+    })
+  })
+  assert.equal(updated.models[0].slug, 'gemini-4-hydrogen')
+  const efforts = updated.models[0].capabilities.optionDescriptors[0].options.map(o => o.id)
+  assert.deepEqual(efforts, ['medium', 'high'])
+})
+
+test('unchanged Antigravity history is served from disk without spawning agy', async t => {
+  const { DatabaseSync } = require('node:sqlite')
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-history-cache-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, '.gemini', 'antigravity')
+  const convDir = join(home, 'conversations')
+  const workspace = join(root, 'repo')
+  const stateDir = join(root, 'state')
+  const cacheDir = join(stateDir, 'antigravity', 'history-cache')
+  const convId = 'c0ffee00-0000-4000-8000-000000000001'
+  mkdirSync(convDir, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  mkdirSync(cacheDir, { recursive: true })
+  const dbFile = join(convDir, `${convId}.db`)
+  writeFileSync(dbFile, 'stub')
+  const info = statSync(dbFile)
+  const at = '2026-12-05T07:00:00.000Z'
+  writeFileSync(join(cacheDir, `${convId}.json`), JSON.stringify({
+    version: `db:${info.ino}:${info.mtimeMs}:${info.size}:0:0`,
+    turns: [{
+      id: `antigravity:${convId}:run:cached`,
+      startedAt: Date.parse(at) / 1000,
+      completedAt: Date.parse(at) / 1000 + 1,
+      status: 'completed',
+      items: [
+        { type: 'userMessage', id: 'cached-user', content: [{ type: 'text', text: 'Cached question' }] },
+        { type: 'agentMessage', id: 'cached-agent', text: 'Cached answer', streaming: false, at },
+      ],
+    }],
+  }))
+  const db = new DatabaseSync(join(home, 'conversation_summaries.db'))
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, status TEXT,
+    last_modified_time TEXT, last_user_input_time TEXT, app_data_dir TEXT,
+    parent_conversation_id TEXT, killed INTEGER
+  )`)
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`).run(
+    convId, 'Cached IDE Chat', 'hi', JSON.stringify([`file://${workspace}`]), 'idle',
+    at, at, 'antigravity',
+  )
+  db.close()
+
+  const launches = join(root, 'launches')
+  const binary = join(root, 'agy')
+  writeFileSync(binary, `#!/bin/sh
+echo "$@" >> "${launches}"
+read -r request
+echo '{"id":1,"result":{}}'
+read -r request
+echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
+`, { mode: 0o700 })
+
+  const bridge = await loadAntigravityConversations(stateDir, { home, configuredBinary: binary })
+  const before = readFileSync(launches, 'utf8')
+  const detail = await bridge.detail(`antigravity:${convId}`, { bounded: true })
+  const after = readFileSync(launches, 'utf8')
+  assert.equal(after, before)
+  assert.equal(detail.projection.runs.length, 1)
+  assert.equal(detail.projection.turnItems.some(item => item.text === 'Cached answer'), true)
 })

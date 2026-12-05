@@ -78,7 +78,7 @@ This table describes a development build with all three adapters.
 | Agent on the Mac | What you can do on the phone | Requirements |
 | --- | --- | --- |
 | Codex | Read chat history and tool output, send text or attachments in an existing chat, stop the current turn, and edit or cancel instructions queued on the desktop | Connect to the shared desktop backend. Legacy settings-based queues are read-only. Editing a sent message adds a correction and preserves the original. |
-| Claude Code | Read local history, resume conversations with attachments, handle interactive approvals, stop the current turn, and edit or cancel queued text | Configure Claude Code on the Mac with support for `manual` permission mode. |
+| Claude Code | Read local history, resume conversations with attachments, handle interactive approvals, stop the current turn, and edit or cancel queued text | Configure Claude Code on the Mac; phone turns default to full access and can switch to supervised, auto-accept edits, or auto in the chat settings. |
 | DeepSeek Harness | Start or resume a conversation from the same project list, edit or cancel queued text, and handle one-time approvals | Enable LAN mobile access in Harness and pair on the Mac. Attachments are passed to the agent as paths on the Mac. |
 
 The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, or Harness LAN gateway. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and browser setup (Chinese)](docs/setup.md)
@@ -118,7 +118,11 @@ npm test
 npm run build
 ```
 
-Run the local bridge with `npm start`. For browser access, set `PUBLIC_ORIGIN` to the origin users actually open. The native client has its own workspace.
+Run the local bridge with `npm start`. For browser access, set `PUBLIC_ORIGIN` to the origin users actually open.
+
+The bridge rate-limits by socket peer by default. Set `MOBILECODEX_TRUST_LOOPBACK_PROXY=1` only when all external traffic reaches it through a local HTTP proxy that overwrites `X-Forwarded-For` or appends the actual client address.
+
+The native client has its own workspace.
 
 ```sh
 cd upstream/t3code

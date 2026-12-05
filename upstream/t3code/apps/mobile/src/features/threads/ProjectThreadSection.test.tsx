@@ -7,6 +7,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { arrangeProjectChats, useProjectThreadSections } from "./ProjectThreadSection";
 import {
   emptyProjectChatOrder,
+  projectChatOrderPeriod,
   refreshProjectChatOrder as refreshOrder,
   reorderProjectChats,
   setProjectChatSort,
@@ -32,8 +33,8 @@ vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 const refreshProjectChatOrder = (
   order: Parameters<typeof refreshOrder>[0],
   threads: readonly EnvironmentThreadShell[],
-  day = new Date(2026, 10, 29).toDateString(),
-) => refreshOrder(order, threads, day);
+  period = projectChatOrderPeriod(new Date(2026, 10, 29, 10).toISOString()),
+) => refreshOrder(order, threads, period);
 
 const rows: readonly ThreadListV2ListItem[] = ["first", "second", "third"].map((key) => ({
   type: "v2-pending",
@@ -141,27 +142,27 @@ it("restores folded Chats groups after switching to Recent and back", async () =
 
 const at = (hour: number) => `2026-11-29T${String(hour).padStart(2, "0")}:00:00.000Z`;
 
-it("holds the full folder order until the next local day, including after a restart", () => {
-  const day = new Date(2026, 10, 29).toDateString();
-  const nextDay = new Date(2026, 10, 30).toDateString();
+it("holds the full folder order until the next local hour, including after a restart", () => {
+  const hour = projectChatOrderPeriod(new Date(2026, 10, 29, 10).toISOString());
+  const nextHour = projectChatOrderPeriod(new Date(2026, 10, 29, 11).toISOString());
   const folders = ["A", "B", "C", "D", "E", "F", "G"];
   const threads = folders.map((key) => chat(key, key, at(10)));
-  const initial = refreshProjectChatOrder(emptyProjectChatOrder, threads, day);
+  const initial = refreshProjectChatOrder(emptyProjectChatOrder, threads, hour);
   const changed = threads.map((thread) =>
     thread.id === "G" ? run(thread, "new-run", 12, "completed") : thread,
   );
-  const current = refreshProjectChatOrder(initial, changed, day);
+  const current = refreshProjectChatOrder(initial, changed, hour);
   const orderOf = (order: typeof current) => arrangeProjectChats(changed.map(row), [], order, "")
     .map((folder) => folder.key);
   expect(orderOf(current)).toEqual(folders.map((key) => `mac:${key}`));
   const persisted = JSON.parse(JSON.stringify(current)) as typeof current;
-  expect(refreshProjectChatOrder(persisted, changed, day)).toBe(persisted);
-  const newFolder = refreshProjectChatOrder(persisted, [...changed, chat("H", "H", at(20))], day);
+  expect(refreshProjectChatOrder(persisted, changed, hour)).toBe(persisted);
+  const newFolder = refreshProjectChatOrder(persisted, [...changed, chat("H", "H", at(20))], hour);
   expect(newFolder.recent?.folders.keys).toEqual([...folders, "H"].map((key) => `mac:${key}`));
 
-  const refreshed = refreshProjectChatOrder(persisted, changed, nextDay);
+  const refreshed = refreshProjectChatOrder(persisted, changed, nextHour);
   expect(orderOf(refreshed)).toEqual(["G", "A", "B", "C", "D", "E", "F"].map((key) => `mac:${key}`));
-  const oldest = refreshProjectChatOrder(setProjectChatSort(refreshed, null, "oldest"), changed, nextDay);
+  const oldest = refreshProjectChatOrder(setProjectChatSort(refreshed, null, "oldest"), changed, nextHour);
   expect(orderOf(oldest)).toEqual(folders.map((key) => `mac:${key}`));
 });
 

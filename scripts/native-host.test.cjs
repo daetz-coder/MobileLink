@@ -117,10 +117,26 @@ test("token rate limits are per client and the public descriptor hides the hostn
   const descriptor = await (await app.request("/.well-known/t3/environment")).json();
   assert.equal(descriptor.label, "Mac");
   assert.equal(descriptor.environmentId, "env-test");
-  const attempt = (address) => app.request("/oauth/token", {
-    method: "POST", headers: { "x-forwarded-for": address }, body: "grant_type=nope",
-  });
+  const attempt = (remoteAddress) => app.request("/oauth/token", {
+    method: "POST", body: "grant_type=nope",
+  }, { incoming: { socket: { remoteAddress } } });
   for (let index = 0; index < 30; index += 1) await attempt("198.51.100.10");
   assert.equal((await attempt("198.51.100.10")).status, 429);
   assert.equal((await attempt("203.0.113.20")).status, 403);
+});
+
+test("pairing applies the request limit independently to each socket peer", async () => {
+  const { Hono } = require("hono");
+  const { installPairRoute } = await import("./native-host/auth.mjs");
+  const app = new Hono();
+  installPairRoute(app, { matches: () => false });
+  const pair = (remoteAddress) => app.request("/api/pair", {
+    method: "POST", headers: { "x-forwarded-for": "198.51.100.1" }, body: "{}",
+  }, { incoming: { socket: { remoteAddress } } });
+
+  for (let index = 0; index < 20; index += 1) {
+    assert.equal((await pair("192.0.2.1")).status, 403);
+  }
+  assert.equal((await pair("192.0.2.1")).status, 429);
+  assert.equal((await pair("192.0.2.2")).status, 403);
 });
