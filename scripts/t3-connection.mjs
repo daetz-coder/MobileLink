@@ -28,7 +28,7 @@ import { createThreadViews } from "./native-host/views.mjs";
 
 export function installNativeHost(app, { key, matches, nativeToken, queue, harness, claude, antigravity, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
   uploads, state,
-  readUsage = usageSummaryReader({ ...(state ? { antigravityState: state } : {}) }), usageAccounts = usageAccountReader({ openDesktop, claude, harness }),
+  readUsage = usageSummaryReader({ ...(state ? { antigravityState: state } : {}) }), usageAccounts = usageAccountReader({ openDesktop, claude, harness, antigravity }),
 }) {
   const bridgeFor = (id) =>
     isHarnessThread(id) ? harness

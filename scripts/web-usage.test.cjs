@@ -24,4 +24,12 @@ test("Usage renders history and account data with missing fields", async (t) => 
   assert.match(partial, /部分用量数据不可用/);
   assert.match(partial, /当前登录未提供额度/);
   assert.match(partial, /<b>Codex<\/b>\s*<strong>—<\/strong>/);
+
+  const antigravity = render({}, { antigravity: { windows: [{
+    id: "gemini-weekly", label: "Gemini Models · 7d", usedPercent: 49,
+    resetsAt: "2026-12-11T03:05:06Z",
+  }] } });
+  assert.match(antigravity, /<b>Antigravity<\/b>/);
+  assert.match(antigravity, /Gemini Models · 7d/);
+  assert.match(antigravity, /剩余 51%/);
 });

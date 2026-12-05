@@ -127,6 +127,11 @@ const connectionGuides = {
     msg("Sign in when prompted and send a message to create a Claude Code session."),
     msg("In MobileLink, pair the Mac under Manage environments, then open the session in Chats."),
   ],
+  antigravity: [
+    msg("On your Mac, open Antigravity or run agy in a project and sign in."),
+    msg("In MobileLink, pair the Mac under Manage environments so its Antigravity chats and models sync."),
+    msg("Open Chats and select the project to continue or start an Antigravity conversation."),
+  ],
 } as const;
 
 function useConnectionStatusSections(): SettingsListSection[] {
@@ -149,7 +154,7 @@ function useConnectionStatusSections(): SettingsListSection[] {
         : { value: gt("Device disconnected"), tone: "muted" as const };
       const driver: string = provider.driver;
       const guide = environmentId.startsWith("mobilecodex-") &&
-        (driver === "codex" || driver === "dsh" || driver === "claudeAgent")
+        (driver === "codex" || driver === "dsh" || driver === "claudeAgent" || driver === "antigravity")
         ? connectionGuides[driver] : undefined;
       const label = resolveProviderInstanceDisplayName(provider);
       return {

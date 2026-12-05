@@ -205,3 +205,48 @@ test('Claude uses the active CC Switch route and shares one actual Go probe with
   }))
   assert.equal(await goCredential(), undefined)
 })
+
+test('antigravity quota windows map remaining fractions and reset times', async () => {
+  const { antigravityLimits, usageAccountReader } = await import('./usage-accounts.mjs')
+  const windows = antigravityLimits({
+    command: {
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.54, reset_time: '2026-12-11T03:05:06Z' },
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.95, reset_time: '2026-12-05T14:04:39Z' },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-5h', window: '5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+            ],
+          },
+        ],
+      },
+    },
+  })
+  assert.equal(windows.length, 3)
+  assert.equal(windows[0].kind, 'weekly')
+  assert.equal(windows[0].label, 'Gemini Models · 7d')
+  assert.equal(Math.round(windows[0].usedPercent), 46)
+  assert.equal(windows[0].resetsAt, '2026-12-11T03:05:06.000Z')
+  assert.equal(windows[1].kind, 'session')
+  assert.equal(windows[1].label, 'Gemini Models · 5h')
+  assert.equal(windows[2].usedPercent, 0)
+  assert.equal(windows[2].resetsAt, undefined)
+
+  const reader = usageAccountReader({
+    openDesktop: () => ({ async call() { return {} }, close() {} }),
+    antigravity: {
+      usageReport: async () => ({
+        command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'g', window: '5h', remaining_fraction: 0.8 }] }] } },
+      }),
+    },
+  })
+  const accounts = await reader.refresh()
+  assert.equal(Math.round(accounts.antigravity.windows[0].usedPercent), 20)
+})

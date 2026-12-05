@@ -35,6 +35,23 @@ export function codexLimits(response) {
   }))
 }
 
+export function antigravityLimits(report) {
+  const groups = report?.command?.data?.groups
+  if (!Array.isArray(groups)) return null
+  return groups.flatMap(group => (Array.isArray(group?.buckets) ? group.buckets : []).flatMap((bucket, index) => {
+    const remaining = Number(bucket?.remaining_fraction)
+    if (!Number.isFinite(remaining)) return []
+    const used = (1 - Math.max(0, Math.min(remaining, 1))) * 100
+    const kind = bucket.window === '5h' ? 'session' : bucket.window === 'weekly' ? 'weekly' : 'other'
+    const period = bucket.window === '5h' ? '5h' : bucket.window === 'weekly' ? '7d' : (bucket.name || bucket.window || 'Usage')
+    const label = group.name ? `${group.name} · ${period}` : period
+    const reset = typeof bucket.reset_time === 'string' && !bucket.reset_time.startsWith('1970-') ? bucket.reset_time : undefined
+    const minutes = bucket.window === '5h' ? fiveHours : bucket.window === 'weekly' ? week : undefined
+    const entry = window(bucket.id || `${group.name || 'antigravity'}:${period}:${index}`, kind, label, used, reset, minutes)
+    return entry ? [entry] : []
+  }))
+}
+
 export function claudeLimits(report) {
   const rows = report?.rate_limits?.limits
   if (!Array.isArray(rows)) return null
@@ -101,13 +118,13 @@ export async function claudeGoCredential(home, ccSwitchHome = join(homedir(), '.
   const state = (await readSettings(join(ccSwitchHome, 'live-state.json'))).apps?.claude
   if (state?.mode !== 'proxy' || typeof state.proxy_route !== 'string') return undefined
   const path = join(ccSwitchHome, 'cc-switch.db')
-  const store = await open(path, 'r').catch(error => {
-    if (error.code !== 'ENOENT') throw error
-  })
-  if (!store) return undefined
-  await store.close()
   const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(path, { readOnly: true })
+  let db
+  try {
+    db = new DatabaseSync(path, { readOnly: true })
+  } catch {
+    return undefined
+  }
   try {
     const proxy = db.prepare("SELECT enabled, proxy_enabled, listen_port FROM proxy_config WHERE app_type = 'claude'").get()
     if (!proxy?.enabled || !proxy.proxy_enabled || String(proxy.listen_port) !== active.port) return undefined
@@ -184,7 +201,7 @@ async function deepSeekBalance(key) {
 }
 
 export function usageAccountReader({
-  openDesktop, claude, harness, key = process.env.MOBILECODEX_DEEPSEEK_API_KEY,
+  openDesktop, claude, harness, antigravity, key = process.env.MOBILECODEX_DEEPSEEK_API_KEY,
   goKey = process.env.MOBILECODEX_OPENCODE_GO_API_KEY,
   dshHome = process.env.DSH_HOME || join(homedir(), '.dsh'),
 }) {
@@ -227,6 +244,10 @@ export function usageAccountReader({
           if (credential) return openCodeGoLimits(credential, ['opencode-go'])
           if (key) return { windows: [], balances: await deepSeekBalance(key) }
           return { windows: [], unavailable: { reason: 'unsupported' } }
+        })] : []),
+        ...(antigravity ? [read('antigravity', async () => {
+          const windows = antigravityLimits(await antigravity.usageReport?.())
+          return windows ? { windows } : { windows: [], unavailable: { reason: 'unsupported' } }
         })] : []),
       ]).then(entries => {
         current = Object.fromEntries(entries)

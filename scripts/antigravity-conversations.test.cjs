@@ -572,6 +572,50 @@ echo '{"id":2,"result":{"models":{"currentModelId":"gemini-4-hydrogen-medium","a
   assert.equal(updated.models[0].slug, 'gemini-4-hydrogen')
   const efforts = updated.models[0].capabilities.optionDescriptors[0].options.map(o => o.id)
   assert.deepEqual(efforts, ['medium', 'high'])
+  const { threads } = await bridge.catalog()
+  assert.equal(Array.isArray(threads), true)
+})
+
+test('computer Antigravity conversations inherit default model and default reasoning effort', async t => {
+  const { DatabaseSync } = require('node:sqlite')
+  const { loadAntigravityConversations } = await import('./antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-default-model-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, '.gemini', 'antigravity')
+  const convDir = join(home, 'conversations')
+  const workspace = join(root, 'repo')
+  const stateDir = join(root, 'state')
+  const convId = 'cabb8f7c-4252-4b6d-bf1f-2fae4d1906bc'
+  mkdirSync(convDir, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  mkdirSync(join(stateDir, 'antigravity'), { recursive: true })
+  writeFileSync(join(convDir, `${convId}.db`), 'stub')
+  const db = new DatabaseSync(join(home, 'conversation_summaries.db'))
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, status TEXT,
+    last_modified_time TEXT, last_user_input_time TEXT, app_data_dir TEXT,
+    parent_conversation_id TEXT, killed INTEGER
+  )`)
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`).run(
+    convId, 'Desktop Chat', 'hello', JSON.stringify([`file://${workspace}`]), 'idle',
+    '2026-12-05T07:00:00.000Z', '2026-12-05T07:00:00.000Z', 'antigravity',
+  )
+  db.close()
+
+  const binary = join(root, 'agy')
+  writeFileSync(binary, `#!/bin/sh
+read -r req
+echo '{"id":1,"result":{}}'
+read -r req
+echo '{"id":2,"result":{"models":{"currentModelId":"gemini-4-hydrogen-medium","availableModels":[{"modelId":"gemini-4-hydrogen-medium","name":"Gemini 4 Hydrogen (Medium)"},{"modelId":"gemini-4-hydrogen-high","name":"Gemini 4 Hydrogen (High)"}]}}}'
+`, { mode: 0o700 })
+
+  const bridge = await loadAntigravityConversations(stateDir, { home, configuredBinary: binary })
+  const { threads } = await bridge.catalog()
+  const thread = threads.find(entry => entry.id === `antigravity:${convId}`)
+  assert.ok(thread)
+  assert.equal(thread.modelSelection.model, 'gemini-4-hydrogen')
+  assert.deepEqual(thread.modelSelection.options, [{ id: 'reasoningEffort', value: 'medium' }])
 })
 
 test('unchanged Antigravity history is served from disk without spawning agy', async t => {

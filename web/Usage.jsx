@@ -1,14 +1,23 @@
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useMemo, useRef, useState} from 'react'
 
 const providers = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DeepSeek Harness'], ['antigravity', 'Antigravity']]
-const accountIds = {codex: 'codex', claude: 'claudeAgent', dsh: 'dsh'}
+const accountIds = {codex: 'codex', claude: 'claudeAgent', dsh: 'dsh', antigravity: 'antigravity'}
 const locale = 'zh-CN'
 const count = new Intl.NumberFormat(locale)
 const date = new Intl.DateTimeFormat('en-CA', {year:'numeric',month:'2-digit',day:'2-digit'})
+const dateTime = new Intl.DateTimeFormat(locale, {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'})
 const number = value => count.format(value)
 const tokens = t => t.uncachedInputTokens + t.cachedInputTokens + t.cacheCreationTokens + t.outputTokens
+const moneyFormatters = new Map()
 const money = (amount, currency = 'USD') => {
-  try { return new Intl.NumberFormat(locale,{style:'currency',currency}).format(amount) }
+  try {
+    let fmt = moneyFormatters.get(currency)
+    if (!fmt) {
+      fmt = new Intl.NumberFormat(locale,{style:'currency',currency})
+      moneyFormatters.set(currency, fmt)
+    }
+    return fmt.format(amount)
+  }
   catch { return `${amount} ${currency}` }
 }
 const clampPercent = value => Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0))
@@ -71,8 +80,24 @@ export function Usage({onClose}) {
 
 export function UsageCards({history, accounts}) {
   const data = history.data
-  const total = (data?.buckets ?? []).reduce((sum,row) => sum + tokens(row.totals),0)
-  const incomplete = (data?.sources ?? []).some(source => ['partial','failed'].includes(source.status))
+  const { total, incomplete, byProvider, availableProviders } = useMemo(() => {
+    const providerTotals = new Map()
+    let sum = 0
+    for (const row of data?.buckets ?? []) {
+      const value = tokens(row.totals)
+      sum += value
+      providerTotals.set(row.provider, (providerTotals.get(row.provider) ?? 0) + value)
+    }
+    let hasIncomplete = false
+    const available = new Set()
+    for (const source of data?.sources ?? []) {
+      if (source.status === 'partial' || source.status === 'failed') hasIncomplete = true
+      if (source.fingerprint?.provider && (source.status === 'ok' || source.status === 'partial')) {
+        available.add(source.fingerprint.provider)
+      }
+    }
+    return { total: sum, incomplete: hasIncomplete, byProvider: providerTotals, availableProviders: available }
+  }, [data])
   return (
     <>
     <section className="usage-card" aria-label="Token 用量">
@@ -82,10 +107,10 @@ export function UsageCards({history, accounts}) {
       {data && !total ? <p>此时段没有用量记录</p> : null}
       {incomplete ? <p>部分用量数据不可用</p> : null}
       {providers.map(([id,label]) => {
-        const rows = (data?.buckets ?? []).filter(row => row.provider===id)
-        const available = (data?.sources ?? []).some(row => row.fingerprint?.provider===id && ['ok','partial'].includes(row.status))
+        const hasTotal = byProvider.has(id)
+        const available = availableProviders.has(id)
         return <div className="usage-provider" key={id}><b>{label}</b>
-          <strong>{rows.length || available ? number(rows.reduce((sum,row) => sum + tokens(row.totals),0)) : '—'}</strong></div>
+          <strong>{hasTotal || available ? number(byProvider.get(id) ?? 0) : '—'}</strong></div>
       })}
     </section>
     <section className="usage-card" aria-label="用量额度">
@@ -99,7 +124,7 @@ export function UsageCards({history, accounts}) {
               return <div key={window.id}>
                 <div className="usage-window"><span>{window.label}</span><span>剩余 {Math.round(remaining)}%</span></div>
                 <progress aria-label={window.label} max="100" value={remaining}/>
-                {window.resetsAt ? <small>{new Date(window.resetsAt).toLocaleString(locale)} 重置</small> : null}
+                {window.resetsAt ? <small>{dateTime.format(new Date(window.resetsAt))} 重置</small> : null}
               </div>
             }) : null}
             {account?.balances?.length ? account.balances.map(({currency,amount}) =>

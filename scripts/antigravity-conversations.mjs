@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { mobileRequests } from './t3-requests.mjs'
 import { threadShell } from './t3-desktop.mjs'
 import { withAttachmentPaths } from './thread-uploads.mjs'
@@ -32,9 +33,17 @@ const fallbackModel = {
   supportedRuntimeModes: runtimeModes,
   capabilities: null,
 }
+const execFileAsync = promisify(execFile)
 const effortOrder = ['low', 'medium', 'high', 'xhigh', 'max']
 const effortPattern = /^(.+)-(low|medium|high|xhigh|max)$/
 const effortLabelPattern = /\s+\((Low|Medium|High|XHigh|Max)\)$/i
+
+function parseModelId(modelId) {
+  if (typeof modelId !== 'string' || !modelId.trim()) return null
+  const trimmed = modelId.trim()
+  const match = effortPattern.exec(trimmed)
+  return match ? { model: match[1], effort: match[2] } : { model: trimmed, effort: undefined }
+}
 
 function groupModels(raw, currentId) {
   const groups = new Map()
@@ -114,9 +123,11 @@ async function discoverModels(binary, launch) {
       child.once('close', () => finish(null))
       child.stdout.on('data', (chunk) => {
         buf += chunk.toString()
-        const lines = buf.split('\n')
-        buf = lines.pop() ?? ''
-        for (const line of lines) {
+        let start = 0
+        let nl
+        while ((nl = buf.indexOf('\n', start)) !== -1) {
+          const line = buf.slice(start, nl)
+          start = nl + 1
           const msg = parse(line)
           if (!msg) continue
           if (msg.id === 1) {
@@ -136,6 +147,7 @@ async function discoverModels(binary, launch) {
             finish(grouped.models.length ? grouped : null)
           }
         }
+        if (start > 0) buf = buf.slice(start)
       })
       child.stdin.write(JSON.stringify({
         jsonrpc: '2.0',
@@ -559,7 +571,7 @@ function buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline = null
   return turns
 }
 
-async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, appDataDir, fallbackTs, timeline = null, signal = null) {
+async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, appDataDir, fallbackTs, timeline = null, signal = null, onModel = null) {
   return await new Promise((resolve) => {
     let settled = false
     let buf = ''
@@ -594,9 +606,11 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
       child.once('close', () => finish(build()))
       child.stdout.on('data', (chunk) => {
         buf += chunk.toString()
-        const lines = buf.split('\n')
-        buf = lines.pop() ?? ''
-        for (const line of lines) {
+        let start = 0
+        let nl
+        while ((nl = buf.indexOf('\n', start)) !== -1) {
+          const line = buf.slice(start, nl)
+          start = nl + 1
           const msg = parse(line)
           if (!msg) continue
           if (msg.id === 1) {
@@ -611,9 +625,12 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
           } else if (msg.method === 'session/update' && msg.params?.update) {
             updates.push(msg.params.update)
           } else if (msg.id === 2) {
+            const detected = parseModelId(msg.result?.models?.currentModelId)
+            if (detected) onModel?.(detected)
             finish(updates.length ? build() : [])
           }
         }
+        if (start > 0) buf = buf.slice(start)
       })
       child.stdin.write(JSON.stringify({
         jsonrpc: '2.0',
@@ -639,18 +656,16 @@ export async function loadAntigravityConversations(state, {
     '/usr/local/bin',
     ...(process.env.PATH ?? '').split(':'),
   ]
-  const candidates = configuredBinary
+  const candidates = (configuredBinary
     ? [configuredBinary]
-    : paths.filter(isAbsolute).map(dir => join(dir, 'agy'))
-  let binary
-  for (const candidate of candidates) {
-    if (!isAbsolute(candidate)) continue
-    if (await stat(candidate).then(info => info.isFile(), () => false) &&
-        await access(candidate, constants.X_OK).then(() => true, () => false)) {
-      binary = candidate
-      break
-    }
-  }
+    : paths.filter(isAbsolute).map(dir => join(dir, 'agy'))).filter(isAbsolute)
+  const checks = await Promise.all(
+    candidates.map(async candidate => (
+      await stat(candidate).then(info => info.isFile(), () => false) &&
+      await access(candidate, constants.X_OK).then(() => true, () => false)
+    ) ? candidate : null),
+  )
+  const binary = checks.find(Boolean)
   if (!binary) return null
 
   const directory = join(state, 'antigravity')
@@ -745,23 +760,29 @@ export async function loadAntigravityConversations(state, {
   const { notify, follow, onCatalogChange } = createBridgeSubscriptions()
   const active = new Map()
   const acpHistories = new Map()
+  const acpSessionModels = new Map()
   const historyCacheDir = join(directory, 'history-cache')
+  function defaultEffortFor(slug) {
+    const entry = models.find(item => item.slug === slug)
+    const opts = entry?.capabilities?.optionDescriptors?.[0]?.options ?? []
+    return opts.find(opt => opt.isDefault)?.id
+  }
   async function readHistoryCache(conversationId, version) {
     try {
       const parsed = JSON.parse(await readFile(join(historyCacheDir, `${conversationId}.json`), 'utf8'))
       if (parsed?.version === version && Array.isArray(parsed.turns) && parsed.turns.length > 0) {
-        return parsed.turns
+        return { turns: parsed.turns, modelSelection: parsed.modelSelection ?? null }
       }
     } catch {}
     return null
   }
-  async function writeHistoryCache(conversationId, version, turns) {
+  async function writeHistoryCache(conversationId, version, turns, modelSelection = null) {
     if (!Array.isArray(turns) || turns.length === 0) return
     try {
       await mkdir(historyCacheDir, { recursive: true, mode: 0o700 })
       await writeFile(
         join(historyCacheDir, `${conversationId}.json`),
-        JSON.stringify({ version, turns }),
+        JSON.stringify({ version, turns, ...(modelSelection ? { modelSelection } : {}) }),
         { mode: 0o600 },
       )
     } catch {}
@@ -808,16 +829,20 @@ export async function loadAntigravityConversations(state, {
     const data = overrides.get(id)
     const dbRow = dbSessions.get(id)
     if (!data && !dbRow) return null
+    const convId = data?.conversationId ?? dbRow?.conversationId ?? null
+    const sessionModel = convId ? acpSessionModels.get(convId) : null
+    const model = data?.model ?? sessionModel?.model ?? defaultModel.slug
+    const reasoningEffort = data?.effort ?? (data?.model ? undefined : sessionModel?.effort) ?? defaultEffortFor(model)
     return {
       id,
-      conversationId: data?.conversationId ?? dbRow?.conversationId ?? null,
+      conversationId: convId,
       appDataDir: dbRow?.appDataDir ?? 'antigravity-cli',
       cwd: dbRow?.cwd ?? data.cwd,
       name: data?.title ?? dbRow?.title ?? data?.last?.text?.trim().replace(/\s+/g, ' ').slice(0, 120) ?? 'Antigravity',
       preview: dbRow?.preview ?? '',
       providerInstanceId: driver,
-      model: data?.model ?? defaultModel.slug,
-      reasoningEffort: data?.effort,
+      model,
+      reasoningEffort,
       runtimeMode: data?.runtimeMode ?? defaultRuntimeMode,
       createdAt: dbRow?.createdAt ?? seconds(data.createdAt),
       updatedAt: Math.max(dbRow?.updatedAt ?? 0, data ? seconds(data.updatedAt) : 0),
@@ -1221,6 +1246,12 @@ export async function loadAntigravityConversations(state, {
       else refreshModels(false)
       return buildProviderInfo()
     },
+    async usageReport() {
+      const { stdout } = await execFileAsync(binary, ['usage', '--json'], {
+        cwd: homedir(), env: process.env, timeout: 15_000, maxBuffer: 2 * 1024 * 1024,
+      })
+      return JSON.parse(stdout)
+    },
     async create(cwd, requestId, selection = {}) {
       return createBridgeThread({
         cwd, requestId, selection, prefix, label: 'Antigravity', session, save: store.save,
@@ -1229,7 +1260,7 @@ export async function loadAntigravityConversations(state, {
     },
     prompt,
     async detail(id, { bounded, cursor } = {}) {
-      const current = await lookup(id)
+      let current = await lookup(id)
       const running = current.running
       const job = running?.job ?? current.data?.last
       let turns = [...(Array.isArray(current.data?.turns) ? current.data.turns : [])]
@@ -1254,11 +1285,15 @@ export async function loadAntigravityConversations(state, {
             version,
             controller,
             read: (async () => {
-              const diskTurns = await readHistoryCache(convId, version)
-              if (diskTurns) return diskTurns
+              const diskCache = await readHistoryCache(convId, version)
+              if (diskCache) {
+                if (diskCache.modelSelection) acpSessionModels.set(convId, diskCache.modelSelection)
+                return diskCache.turns
+              }
               const timeline = dbInfo?.isFile()
                 ? readStepTimeline(join(convDir, `${convId}.db`))
                 : null
+              let detectedModel = null
               const loaded = await loadAcpHistory(
                 binary,
                 launch,
@@ -1269,9 +1304,13 @@ export async function loadAntigravityConversations(state, {
                 current.updatedAt,
                 timeline,
                 controller.signal,
+                (modelInfo) => {
+                  detectedModel = modelInfo
+                  acpSessionModels.set(convId, modelInfo)
+                },
               ).catch(() => null)
               if (Array.isArray(loaded) && loaded.length > 0 && !controller.signal.aborted) {
-                void writeHistoryCache(convId, version, loaded)
+                void writeHistoryCache(convId, version, loaded, detectedModel)
               }
               return loaded
             })(),
@@ -1289,6 +1328,7 @@ export async function loadAntigravityConversations(state, {
         if (Array.isArray(loaded) && loaded.length > 0) {
           turns = loaded
         }
+        current = session(id) ?? current
       }
       if (!turns.length && current.preview) {
         turns.push({
