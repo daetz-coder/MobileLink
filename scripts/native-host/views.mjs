@@ -42,7 +42,7 @@ export function createThreadViews({ openDesktop, queue, pins, harness, claude, a
     return { ...snapshot, projection: { ...p, turnItems: [] }, turnItemsOmitLocalVisible: true };
   }
   async function shell(client, archived) {
-    const snapshot = readDesktopShell(client, archived);
+    const snapshot = await readDesktopShell(client, archived);
     const [base, claudeSnapshot, antigravitySnapshot] = await Promise.all([
       harness ? harness.merge(snapshot, archived) : snapshot,
       claude?.catalog(archived).catch(() => undefined),

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { request as http } from 'node:http'
-import { request as https } from 'node:https'
+import { request as http, Agent as HttpAgent } from 'node:http'
+import { request as https, Agent as HttpsAgent } from 'node:https'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { WebSocket } from 'ws'
@@ -15,10 +15,25 @@ function origin(value, protocol) {
   return url
 }
 
+const httpKeepAliveAgent = new HttpAgent({ keepAlive: true, maxSockets: 16 })
+const httpsKeepAliveAgent = new HttpsAgent({ keepAlive: true, maxSockets: 16 })
+const caAgents = new Map()
+function httpsAgentFor(ca) {
+  if (!ca) return httpsKeepAliveAgent
+  let agent = caAgents.get(ca)
+  if (!agent) {
+    if (caAgents.size >= 16) caAgents.delete(caAgents.keys().next().value)
+    agent = new HttpsAgent({ ca, keepAlive: true, maxSockets: 16 })
+    caAgents.set(ca, agent)
+  }
+  return agent
+}
+
 function json(url, path, { body, ca, headers } = {}) {
   return new Promise((resolve, reject) => {
-    const req = (url.protocol === 'https:' ? https : http)(new URL(path, url), {
-      ca,
+    const isHttps = url.protocol === 'https:'
+    const req = (isHttps ? https : http)(new URL(path, url), {
+      agent: isHttps ? httpsAgentFor(ca) : httpKeepAliveAgent,
       signal: AbortSignal.timeout(8000),
       method: body === undefined ? 'GET' : 'POST',
       headers: { Origin: url.origin, 'Content-Type': 'application/json', ...headers },

@@ -96,6 +96,10 @@ const antigravity = await loadAntigravityConversations(state).catch(() => {
   console.error('Unable to load the local Antigravity bridge')
 })
 const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,harness,claude,antigravity,signedAssets,uploads,state})
+app.use('/assets/*',async (c,next)=>{
+  await next()
+  if(c.res.status===200) c.res.headers.set('Cache-Control','public, max-age=31536000, immutable')
+})
 app.use('*',serveStatic({root:'./dist'}))
 const server = serve({fetch:app.fetch,hostname:'127.0.0.1',port})
 const sockets = new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024},maxPayload:1024*1024})

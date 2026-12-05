@@ -6,7 +6,7 @@ export function installThreadRoutes(app, host) {
   const {
     openDesktop, models, harness, claude, antigravity, workspaceForThread,
     readCatalog, catalog, shell, detail, withDesktop, compactSnapshot,
-    catalogWatchers, refreshCatalogWatchers, detailHash, rememberDetail,
+    catalogWatchers, refreshCatalogWatchers, detailHash, detailFingerprint, rememberDetail,
   } = host;
   // Retried submissions share the in-flight operation and the resulting desktop thread.
   const creations = new Map();
@@ -192,15 +192,22 @@ export function installThreadRoutes(app, host) {
           bounded,
           deferMedia: bounded && c.req.query("deferWork") === "1",
         });
-        if (suffix !== "/transcript") rememberDetail(s.snapshotSequence, detailHash(s));
-        return suffix === "/transcript"
-          ? {
-              threadId: s.projection.thread.id,
-              title: s.projection.thread.title,
-              updatedAt: s.projection.updatedAt,
-              items: s.projection.visibleTurnItems,
-            }
-          : compactSnapshot(s, bounded && c.req.query("compactTurnItems") === "1");
+        const compact = bounded && c.req.query("compactTurnItems") === "1";
+        if (suffix === "/transcript") {
+          return {
+            threadId: s.projection.thread.id,
+            title: s.projection.thread.title,
+            updatedAt: s.projection.updatedAt,
+            items: s.projection.visibleTurnItems,
+          };
+        }
+        if (detailFingerprint) {
+          const { hash, snapshot } = detailFingerprint(s, compact);
+          rememberDetail(s.snapshotSequence, hash);
+          return snapshot;
+        }
+        rememberDetail(s.snapshotSequence, detailHash(s));
+        return compactSnapshot(s, compact);
       }),
     );
   }
@@ -209,21 +216,24 @@ export function installThreadRoutes(app, host) {
       let cursor = c.req.query("cursor");
       if (!cursor) throw Error("Missing history cursor");
       const through = c.req.query("throughEntryId");
-      const items = [];
+      const pages = [];
       let page;
+      let found = false;
       do {
         page = await detail(client, c.req.param("threadId"), {
           bounded: true,
           cursor,
           deferMedia: c.req.query("deferWork") === "1",
         });
-        items.unshift(...page.projection.visibleTurnItems);
+        const pageItems = page.projection.visibleTurnItems;
+        pages.push(pageItems);
+        if (through && !found) {
+          found = pageItems.some((row) => row.sourceItemId === through || row.item.messageId === through);
+        }
         cursor = page.historyCursor;
-      } while (
-        cursor &&
-        through &&
-        !items.some((row) => row.sourceItemId === through || row.item.messageId === through)
-      );
+      } while (cursor && through && !found);
+      pages.reverse();
+      const items = pages.length === 1 ? pages[0] : pages.flat();
       return {
         items,
         snapshotSequence: page.snapshotSequence,

@@ -20,7 +20,7 @@ export function mergeShellCatalogs(snapshot, supplement) {
     if (!projects.has(row.id)) projects.set(row.id, row)
   }
   const threads = [...snapshot.threads, ...supplement.threads]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : b.updatedAt < a.updatedAt ? -1 : 0))
   return { ...snapshot, threads, projects: [...projects.values()] }
 }
 

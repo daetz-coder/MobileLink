@@ -107,15 +107,38 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         harnessCatalogRead = undefined;
       });
     }
-    return catalog.read();
+    return catalog.read().then((snapshot) => {
+      lastCatalogSnapshot = snapshot;
+      return snapshot;
+    });
+  }
+
+  let lastCatalogSnapshot;
+  const realpathCache = new Map();
+  async function cachedRealpath(cwd) {
+    const cached = realpathCache.get(cwd);
+    if (cached && Date.now() - cached.at < 30_000) return cached.value;
+    const value = await realpath(cwd);
+    if (realpathCache.size >= 128) realpathCache.delete(realpathCache.keys().next().value);
+    realpathCache.set(cwd, { value, at: Date.now() });
+    return value;
+  }
+
+  function hasWorkspace(snapshot, cwd) {
+    return Boolean(
+      snapshot &&
+        (snapshot.projects.some((project) => project.workspaceRoot === cwd) ||
+          snapshot.threads.some((thread) => thread.worktreePath === cwd)),
+    );
   }
 
   async function knownWorkspace(cwd) {
     if (typeof cwd !== "string" || !cwd.startsWith("/")) throw Error("Workspace is unavailable.");
-    const { projects, threads } = await readCatalog();
-    if (!projects.some((project) => project.workspaceRoot === cwd) &&
-        !threads.some((thread) => thread.worktreePath === cwd)) throw Error("Workspace is unavailable.");
-    return realpath(cwd);
+    if (!hasWorkspace(lastCatalogSnapshot, cwd)) {
+      lastCatalogSnapshot = await readCatalog();
+      if (!hasWorkspace(lastCatalogSnapshot, cwd)) throw Error("Workspace is unavailable.");
+    }
+    return cachedRealpath(cwd);
   }
 
   return {

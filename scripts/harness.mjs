@@ -19,7 +19,8 @@ export async function discoverHarness(dshHome) {
   const remote = join(dshHome, 'mobile-access', 'remote')
   const read = async path => JSON.parse(await readFile(join(remote, path), 'utf8'))
   try {
-    if ((await read('provider.json')).provider !== 'frp' || !(await read('frp/control.json')).enabled)
+    const [provider, control] = await Promise.all([read('provider.json'), read('frp/control.json')])
+    if (provider.provider !== 'frp' || !control.enabled)
       return null
     return harnessEntry(await read('frp/config/settings.json'))
   } catch (error) {

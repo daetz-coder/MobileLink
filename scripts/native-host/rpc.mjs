@@ -14,7 +14,7 @@ export function createRpcSocket(host) {
     harnessProvider: readHarnessProvider, claudeProvider, withUsageLimits, privateEndpoints, knownWorkspace,
     signedAssets, uploads, pins, queue, withCodexModelSettings, threadSearch, catalog,
     readCatalog, catalogWatchers, detailWatchers, configWatchers, refreshRequestWatchers,
-    refreshHarnessProvider, detailVersions, detailHash, rememberDetail,
+    refreshHarnessProvider, detailVersions, detailHash, detailFingerprint, rememberDetail,
     compactSnapshot, shell, detail, environment, auth, takeTicket,
   } = host;
   const sockets = new WebSocketServer({
@@ -120,12 +120,21 @@ export function createRpcSocket(host) {
           if (!streams.has(id)) return;
           if (threadId) {
             const held = first ? detailVersions.get(cursor) : previous;
-            const hash = detailHash(data);
-            if (hash !== held) {
-              rememberDetail(data.snapshotSequence, hash);
-              chunk(id, { kind: "snapshot", ...compactSnapshot(data, compact) });
+            if (detailFingerprint) {
+              const { hash, snapshot } = detailFingerprint(data, compact);
+              if (hash !== held) {
+                rememberDetail(data.snapshotSequence, hash);
+                chunk(id, { kind: "snapshot", ...snapshot });
+              }
+              previous = hash;
+            } else {
+              const hash = detailHash(data);
+              if (hash !== held) {
+                rememberDetail(data.snapshotSequence, hash);
+                chunk(id, { kind: "snapshot", ...compactSnapshot(data, compact) });
+              }
+              previous = hash;
             }
-            previous = hash;
           } else {
             const changes = catalog.since(cursor);
             if (changes === null) chunk(id, { kind: "snapshot", snapshot: data });
@@ -524,7 +533,18 @@ export function createRpcSocket(host) {
               await dispatch(client, queue, await withCodexModelSettings(client, command), attachments);
               if (command.type === "thread.delete") pins?.change(command.threadId, null);
             }
-            for (const s of streams.values()) s.schedule();
+            const commandThreadId = command.threadId;
+            const affectsWorkspace =
+              command.type === "thread.turn.start" ||
+              command.type === "thread.turn.interrupt" ||
+              command.type === "thread.stop";
+            for (const s of streams.values()) {
+              if (s.cwd !== undefined) {
+                if (affectsWorkspace) s.schedule();
+              } else if (!commandThreadId || !s.threadId || s.threadId === commandThreadId) {
+                s.schedule();
+              }
+            }
             return result(id, { sequence: nextSequence() });
           }
           default:

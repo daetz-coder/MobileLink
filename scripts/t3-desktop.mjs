@@ -378,12 +378,11 @@ export function projectTurns(t, turns, queued, defaultModel) {
     const started = turn.startedAt == null ? thread.createdAt : iso(turn.startedAt);
     const ended = turn.completedAt == null ? null : iso(turn.completedAt);
     const status = turn.status === "inProgress" ? "running" : turn.status;
+    const userMsg = turn.items.find((i) => i.type === "userMessage");
     run(
       turn.id,
       status,
-      turn.items.find((i) => i.type === "userMessage")?.clientId ||
-        turn.items.find((i) => i.type === "userMessage")?.id ||
-        turn.id,
+      userMsg?.clientId || userMsg?.id || turn.id,
       started,
       ended,
     );
