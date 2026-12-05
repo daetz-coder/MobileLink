@@ -48,7 +48,7 @@ export function createThreadViews({ openDesktop, queue, pins, harness, claude, a
       claude?.catalog(archived).catch(() => undefined),
       antigravity?.catalog(archived).catch(() => undefined),
     ]);
-    return mergeShellCatalogs(mergeShellCatalogs(base, claudeSnapshot), antigravitySnapshot);
+    return mergeShellCatalogs(base, claudeSnapshot, antigravitySnapshot);
   }
   async function detail(client, id, options) {
     if (isBridgeThread(id)) {

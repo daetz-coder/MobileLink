@@ -87,12 +87,22 @@ Debug 包不内嵌 JavaScript，真机调试前先做端口反向并启动 Metro
 
 ```sh
 adb -s <序列号> reverse tcp:8081 tcp:8081
-(cd upstream/t3code/apps/mobile && pnpm exec expo start --dev-client --scheme t3code)
+(cd upstream/t3code/apps/mobile && NODE_OPTIONS=--max-old-space-size=2048 pnpm exec expo start --dev-client --scheme t3code)
 ```
 
 只改 JS 时靠 Metro 热更新；改原生代码才需要重新 `npm run android:debug`。Debug 与 Release 使用同一应用 ID，调试包会覆盖手机上已装的 Release 包。
 
-Gradle 堆限制为 3 GB、Kotlin daemon 限制为 2 GB，默认 `org.gradle.workers.max=3`，daemon 空闲 30 分钟回收。16 GB 内存的机器同时运行其他应用时，可用 `MOBILELINK_GRADLE_WORKERS=2` 进一步降低并行度；`npm run distribution` 默认使用 2。
+安装依赖和 Android 构建共用 [`scripts/build-resources.sh`](../scripts/build-resources.sh) 的上限。16 GB 内存的机器默认：Gradle 2 个 worker、JVM 内按 2 个 CPU 计算、Gradle 堆 2.5 GB（Release 3 GB）、Kotlin daemon 1.5 GB、Node / Metro 2 GB、Metro 2 个 worker、CMake/Ninja 2 个任务、pnpm 安装 2 个子进程。CPU 峰值大致控制在 50%–70%，内存峰值不超过约 6–8 GB，不会再占满整台机器。daemon 空闲 15 分钟回收。
+
+需要更低的占用（例如同时开会话或录屏）时，可以进一步降到单线程：
+
+```sh
+MOBILELINK_GRADLE_WORKERS=1 MOBILELINK_NINJA_JOBS=1 \
+MOBILELINK_GRADLE_HEAP_MB=2048 MOBILELINK_KOTLIN_HEAP_MB=1024 \
+MOBILELINK_NODE_HEAP_MB=1536 npm run distribution
+```
+
+其他可调项：`MOBILELINK_METRO_WORKERS`、`MOBILELINK_PNPM_CHILD_CONCURRENCY`、`MOBILELINK_PNPM_NETWORK_CONCURRENCY`。`MOBILELINK_NINJA_JOBS=0` 会关闭 Ninja 包装器（恢复按 CPU 核数并发）。macOS 没有给单个进程设置硬性 CPU 百分比的系统开关，这里的上限通过并发数、JVM 堆和 `-XX:ActiveProcessorCount` 实现；首次 clean 构建仍会因 C++ 编译明显变慢，但不会打满所有核心。
 
 ### 用量统计
 

@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root="$PWD"
+source "$root/scripts/build-resources.sh"
 mobile="$root/upstream/t3code/apps/mobile"
 android_dir="$mobile/android"
 temp_dir=$(mktemp -d)
@@ -28,10 +29,14 @@ cleanup() {
 trap cleanup EXIT
 export MOBILELINK_INVENTORY="$temp_dir/runtime.json"
 export APP_VARIANT=production NODE_ENV=production CI=1
+mobilelink_apply_build_limits
+max_workers="$MOBILELINK_GRADLE_WORKERS"
 # Use seconds since 2025-01-01 UTC so local and CI releases share a version sequence.
 export MOBILELINK_ANDROID_VERSION_CODE="${MOBILELINK_ANDROID_VERSION_CODE:-$(( $(date +%s) - 1735689600 ))}"
 source_digest=$(python3 scripts/distribution/package.py --fingerprint)
 (cd "$mobile" && node_modules/.bin/expo prebuild --platform android --no-install)
+mobilelink_apply_gradle_limits "$android_dir" release
+mobilelink_prepare_ninja_wrapper "$android_dir"
 (cd "$mobile/android" && ./gradlew :app:assembleRelease :app:mobileLinkRuntimeInventory \
   -I "$root/scripts/distribution/android-notices.gradle" -PreactNativeArchitectures=arm64-v8a --max-workers="$max_workers" "$@")
 sdk_dir=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME to the Android SDK directory}}

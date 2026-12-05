@@ -7,6 +7,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 root="$PWD"
+source "$root/scripts/build-resources.sh"
 mobile="$root/upstream/t3code/apps/mobile"
 android_dir="$mobile/android"
 stable_jdk="$HOME/.local/share/mobilecodex/jdk-17"
@@ -52,12 +53,15 @@ if [[ ! -d "$android_dir" ]]; then
   exit 1
 fi
 
+mobilelink_apply_build_limits
+mobilelink_apply_gradle_limits "$android_dir" "$mode"
+mobilelink_prepare_ninja_wrapper "$android_dir"
+
 task="assembleDebug"
-workers="${MOBILELINK_GRADLE_WORKERS:-3}"
+workers="$MOBILELINK_GRADLE_WORKERS"
 apk="$android_dir/app/build/outputs/apk/debug/app-debug.apk"
 if [[ "$mode" == "release" ]]; then
   task="assembleRelease"
-  workers="${MOBILELINK_GRADLE_WORKERS:-2}"
   apk="$android_dir/app/build/outputs/apk/release/app-release.apk"
 fi
 
@@ -101,7 +105,7 @@ if [[ "$mode" == "debug" ]]; then
 
 Debug 包不内嵌 JS，真机调试前先做端口反向并启动 Metro：
   adb -s <序列号> reverse tcp:8081 tcp:8081
-  (cd upstream/t3code/apps/mobile && pnpm exec expo start --dev-client --scheme t3code)
+  (cd upstream/t3code/apps/mobile && NODE_OPTIONS=--max-old-space-size=2048 pnpm exec expo start --dev-client --scheme t3code)
 
 只改 JS 时 Metro 热更新即可；改原生代码才需要重新 npm run android:debug。
 Debug 与 Release 使用同一应用 ID，调试包会覆盖手机上的 Release 包。

@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/build-resources.sh
+mobilelink_apply_build_limits
 runtime="$HOME/Library/Application Support/MobileCodex/server"
 label=com.mobilecodex.phone
 domain="gui/$(id -u)"

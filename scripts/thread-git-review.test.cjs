@@ -7,7 +7,7 @@ const { test } = require("node:test");
 const { Hono } = require("hono");
 
 test("shows staged, unstaged and new changes without escaping the thread's workspace", async (t) => {
-  const { installThreadGitReview, readGitRefs, readGitStatus } = await import("./thread-git-review.mjs");
+  const { clearGitCaches, installThreadGitReview, readGitBranch, readGitRefs, readGitStatus } = await import("./thread-git-review.mjs");
   const root = await mkdtemp(join(tmpdir(), "mobilelink-review-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = join(root, "workspace");
@@ -44,12 +44,24 @@ test("shows staged, unstaged and new changes without escaping the thread's works
   assert.match(added.blocks[0].output, /\+new file/);
   assert.equal((await get("../outside.txt")).status, 404);
   assert.equal((await get(undefined, false)).status, 401);
-  const { local } = await readGitStatus(workspace);
+  const [first, concurrent] = await Promise.all([readGitStatus(workspace), readGitStatus(workspace)]);
+  assert.equal(concurrent, first);
+  const { local } = first;
   assert.equal(local.refName, "main");
   assert.deepEqual(local.workingTree.files.find(row => row.path === "示例.txt"), {
     path: "示例.txt", insertions: 2, deletions: 2,
   });
+  const [branch, branchAgain] = await Promise.all([readGitBranch(workspace), readGitBranch(workspace)]);
+  assert.equal(branchAgain, branch);
+  assert.deepEqual(branch, { refName: "main", isRepo: true });
+  await writeFile(join(workspace, "later.txt"), "later\n");
+  clearGitCaches();
+  const refreshed = await readGitStatus(workspace);
+  assert.ok(refreshed.local.workingTree.files.some(({ path }) => path === "later.txt"));
+  assert.notEqual(refreshed, first);
   const refs = await readGitRefs(workspace, { refKind: "local" });
   assert.deepEqual(refs.refs.map(({ name, current }) => [name, current]), [["main", true]]);
+  await rm(join(workspace, "later.txt"));
+  clearGitCaches();
   assert.equal(git("status", "--porcelain"), before);
 });

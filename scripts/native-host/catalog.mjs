@@ -58,10 +58,9 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         return request ? { ...thread, pendingRuntimeRequest: request } : thread;
       });
       return mergeShellCatalogs(
-        mergeShellCatalogs(
-          mergeShellCatalogs({ ...snapshot, threads }, harnessCatalog),
-          claudeCatalog,
-        ),
+        { ...snapshot, threads },
+        harnessCatalog,
+        claudeCatalog,
         antigravityCatalog,
       );
     } finally {

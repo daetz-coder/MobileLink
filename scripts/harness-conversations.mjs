@@ -14,15 +14,33 @@ export const isHarnessThread = id => typeof id === 'string' && id.startsWith(pre
 const threadId = id => prefix + id
 const sessionId = id => id.slice(prefix.length)
 
-export function mergeShellCatalogs(snapshot, supplement) {
-  if (!supplement) return snapshot
-  const projects = new Map(snapshot.projects.map(row => [row.id, row]))
-  for (const row of supplement.projects) {
-    if (!projects.has(row.id)) projects.set(row.id, row)
+export function mergeShellCatalogs(snapshot, ...supplements) {
+  const present = supplements.filter(Boolean)
+  if (present.length === 0) return snapshot
+  let projects = snapshot.projects
+  let threads = snapshot.threads
+  let projectMap = null
+  let threadsChanged = false
+  for (const supplement of present) {
+    if (supplement.projects?.length) {
+      projectMap ??= new Map(projects.map(row => [row.id, row]))
+      for (const row of supplement.projects) {
+        if (!projectMap.has(row.id)) projectMap.set(row.id, row)
+      }
+    }
+    if (supplement.threads?.length) {
+      if (!threadsChanged) {
+        threads = [...snapshot.threads]
+        threadsChanged = true
+      }
+      threads.push(...supplement.threads)
+    }
   }
-  const threads = [...snapshot.threads, ...supplement.threads]
-    .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : b.updatedAt < a.updatedAt ? -1 : 0))
-  return { ...snapshot, threads, projects: [...projects.values()] }
+  if (projectMap) projects = [...projectMap.values()]
+  if (!threadsChanged && projects === snapshot.projects) return snapshot
+  if (threadsChanged)
+    threads.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : b.updatedAt < a.updatedAt ? -1 : 0))
+  return { ...snapshot, threads, projects }
 }
 
 const runId = (id, turn) => id + ':turn:' + turn

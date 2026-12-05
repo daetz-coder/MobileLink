@@ -1,6 +1,23 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
+test("rebuilt but equal rows produce no catalog events", async (t) => {
+  const { createShellSync } = await import("./shell-sync.mjs");
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  let sequence = 10,
+    rows = [{ id: "a", title: "same" }];
+  const next = () => ++sequence;
+  const catalog = createShellSync(
+    async () => ({ snapshotSequence: next(), projects: [], threads: rows }),
+    next,
+  );
+  const initial = await catalog.read();
+  rows = [{ id: "a", title: "same" }];
+  t.mock.timers.tick(400);
+  await catalog.read();
+  assert.deepEqual(catalog.since(initial.snapshotSequence), []);
+});
+
 test("catalog resumes after additions, edits and removals, or replaces an expired cursor", async (t) => {
   const { createShellSync } = await import("./shell-sync.mjs");
   t.mock.timers.enable({ apis: ["Date"], now: 1000 });

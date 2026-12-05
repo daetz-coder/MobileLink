@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test scripts/*.test.cjs",
+    "deps": "bash scripts/install-deps.sh",
     "distribution": "bash scripts/distribution/build.sh",
     "android:debug": "bash scripts/android-build.sh debug",
     "android:release": "bash scripts/android-build.sh release",

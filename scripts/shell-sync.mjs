@@ -1,4 +1,6 @@
 // One active catalog per host. The bounded journal stores metadata changes only.
+import { isDeepStrictEqual } from "node:util";
+
 export function createShellSync(load, nextSequence, limit = 512) {
   let current,
     pending,
@@ -16,9 +18,11 @@ export function createShellSync(load, nextSequence, limit = 512) {
       const next = new Map();
       const location = entity === "thread" ? { location: "active" } : {};
       for (const row of snapshot[collection]) {
-        const value = JSON.stringify(row);
-        next.set(row.id, value);
-        if (prior && prior.get(row.id) !== value)
+        next.set(row.id, row);
+        // Catalog rows are immutable snapshots rebuilt on change, so comparing
+        // the previous row skips serializing every row on every refresh.
+        const old = prior?.get(row.id);
+        if (prior && old !== row && !isDeepStrictEqual(old, row))
           events.push({
             kind: entity + ".updated",
             sequence: nextSequence(),

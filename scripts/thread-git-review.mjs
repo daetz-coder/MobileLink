@@ -24,9 +24,63 @@ function inside(root, path) {
   return name !== ".." && !name.startsWith(".." + sep) && !isAbsolute(name);
 }
 
-async function readStatus(workspace) {
-  const { output } = await git(workspace, ["rev-parse", "--show-prefix"]);
-  const prefix = output.replace(/\n$/, "");
+// VCS streams and explicit refreshes arrive in bursts, and every status read
+// spawns up to eight git processes. Reuse the last result briefly and share
+// in-flight reads for the same workspace.
+const cacheTtlMs = { repository: 3000, branch: 1000, status: 500, files: 500 };
+const cacheLimit = 32;
+const readCaches = new Map();
+
+function cachedRead(name, key, load) {
+  let cache = readCaches.get(name);
+  if (!cache) {
+    cache = new Map();
+    readCaches.set(name, cache);
+  }
+  const now = Date.now();
+  const hit = cache.get(key);
+  if (hit && (hit.pending || now - hit.at < cacheTtlMs[name])) return hit.promise;
+
+  const entry = { at: now, pending: true, promise: undefined };
+  entry.promise = Promise.resolve()
+    .then(load)
+    .then((value) => {
+      entry.at = Date.now();
+      entry.pending = false;
+      return value;
+    })
+    .catch((error) => {
+      if (cache.get(key) === entry) cache.delete(key);
+      throw error;
+    });
+  cache.set(key, entry);
+  if (cache.size > cacheLimit) {
+    for (const oldest of cache.keys()) {
+      if (oldest !== key) {
+        cache.delete(oldest);
+        break;
+      }
+    }
+  }
+  return entry.promise;
+}
+
+export function clearGitCaches() {
+  readCaches.clear();
+}
+
+function statusPrefix(root, workspace) {
+  if (!root || !inside(root, workspace)) return null;
+  const name = relative(root, workspace);
+  return name ? `${name.split(sep).join("/")}/` : "";
+}
+
+async function readStatus(workspace, root) {
+  let prefix = statusPrefix(root, workspace);
+  if (prefix === null) {
+    const { output } = await git(workspace, ["rev-parse", "--show-prefix"]);
+    prefix = output.replace(/\n$/, "");
+  }
   const status = await git(workspace, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."], {
     truncate: true,
   });
@@ -51,7 +105,11 @@ async function readStatus(workspace) {
   return { files, truncated: status.truncated };
 }
 
-async function repository(cwd) {
+function repository(cwd) {
+  return cachedRead("repository", cwd, () => readRepository(cwd));
+}
+
+async function readRepository(cwd) {
   try {
     const [ref, root, remotes, defaultRef] = await Promise.all([
       git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], { allowedExit: [1] }),
@@ -68,8 +126,10 @@ async function repository(cwd) {
 }
 
 export async function readGitBranch(cwd) {
-  const repo = await repository(cwd);
-  return { refName: repo?.refName ?? null, isRepo: repo !== null };
+  return cachedRead("branch", cwd, async () => {
+    const repo = await repository(cwd);
+    return { refName: repo?.refName ?? null, isRepo: repo !== null };
+  });
 }
 
 export async function readGitRefs(cwd, input) {
@@ -97,6 +157,10 @@ export async function readGitRefs(cwd, input) {
 }
 
 export async function readGitStatus(cwd) {
+  return cachedRead("status", cwd, () => readGitStatusNow(cwd));
+}
+
+async function readGitStatusNow(cwd) {
   const repo = await repository(cwd);
   const remote = { hasUpstream: false, aheadCount: 0, behindCount: 0, pr: null };
   const workingTree = { files: [], insertions: 0, deletions: 0 };
@@ -104,7 +168,7 @@ export async function readGitStatus(cwd) {
     isDefaultRef: false, hasWorkingTreeChanges: false, workingTree }, remote };
 
   const [status, staged, unstaged, upstream] = await Promise.all([
-    readStatus(cwd),
+    cachedRead("files", cwd, () => readStatus(cwd, repo.root)),
     git(cwd, ["diff", "--cached", ...diffOptions, "--relative", "--numstat", "-z", "--", "."], { truncate: true }),
     git(cwd, ["diff", ...diffOptions, "--relative", "--numstat", "-z", "--", "."], { truncate: true }),
     git(cwd, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { allowedExit: [128] }),
@@ -151,7 +215,7 @@ export function installThreadGitReview(app, workspaceForThread) {
         return c.json({ error: "workspaceUnavailable" }, 404);
       }
       const workspace = await realpath(workspacePath);
-      const contents = await readStatus(workspace);
+      const contents = await cachedRead("files", workspace, () => readStatus(workspace));
       if (file === undefined) {
         const { output } = await git(workspace, ["symbolic-ref", "--quiet", "--short", "HEAD"], { allowedExit: [1] });
         const branch = output.trimEnd();

@@ -95,8 +95,7 @@ Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 
 使用包含 `scripts/distribution/` 的开发源码生成统一包时，需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。在仓库根目录运行：
 
 ```sh
-npm ci
-(cd upstream/t3code && pnpm install --frozen-lockfile)
+npm run deps
 npm run distribution
 ```
 
@@ -125,7 +124,7 @@ npm test
 
 ```sh
 cd upstream/t3code
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile --child-concurrency=2 --network-concurrency=4
 cd apps/mobile
 pnpm test
 pnpm exec effect-tsgo tsrs --noEmit --noUnusedLocals --noUnusedParameters

@@ -93,8 +93,7 @@ The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex 
 To make the complete bundle from a development checkout that contains `scripts/distribution/`, install Python 3.9+, JDK 17, and the Android SDK with Build Tools 37.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, install the workspace Node and pnpm versions, and run these commands from the repository root. [Workspace versions](upstream/t3code/package.json)
 
 ```sh
-npm ci
-(cd upstream/t3code && pnpm install --frozen-lockfile)
+npm run deps
 npm run distribution
 ```
 
@@ -123,7 +122,7 @@ The native client has its own workspace.
 
 ```sh
 cd upstream/t3code
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile --child-concurrency=2 --network-concurrency=4
 cd apps/mobile
 pnpm test
 pnpm exec effect-tsgo tsrs --noEmit --noUnusedLocals --noUnusedParameters

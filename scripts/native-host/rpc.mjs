@@ -5,6 +5,7 @@ import { mobileRequests } from "../t3-requests.mjs";
 import { nextSequence, dispatch } from "../t3-desktop.mjs";
 import { readGitBranch, readGitRefs, readGitStatus } from "../thread-git-review.mjs";
 import { withMobileContext } from "../thread-uploads.mjs";
+import { diffThreadProjection, threadEvent } from "./thread-deltas.mjs";
 
 // Authenticated RPC socket for the mobile and web clients.
 export function createRpcSocket(host) {
@@ -30,6 +31,7 @@ export function createRpcSocket(host) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
     };
     const chunk = (id, value) => send({ _tag: "Chunk", requestId: id, values: [value] });
+    const chunkMany = (id, values) => send({ _tag: "Chunk", requestId: id, values });
     const result = (id, value) =>
       send({ _tag: "Exit", requestId: id, exit: { _tag: "Success", value } });
     const failure = (id, e, c) =>
@@ -111,7 +113,10 @@ export function createRpcSocket(host) {
       let timer,
         busy = false,
         dirty = false,
-        previous = "";
+        previous = "",
+        previousProjection,
+        previousSequence = 0,
+        deltaEnabled = Boolean(detailFingerprint);
       async function refresh() {
         timer = null;
         if (busy) {
@@ -124,21 +129,57 @@ export function createRpcSocket(host) {
           const data = await read(follow?.live?.());
           if (!streams.has(id)) return;
           if (threadId) {
-            const held = first ? detailVersions.get(cursor) : previous;
-            if (detailFingerprint) {
-              const { hash, snapshot } = detailFingerprint(data, compact);
-              if (hash !== held) {
-                rememberDetail(data.snapshotSequence, hash);
-                chunk(id, { kind: "snapshot", ...snapshot });
-              }
-              previous = hash;
-            } else {
+            // Streaming updates reuse the client's projection reducer: unchanged reads send
+            // nothing, same-entity changes send domain events, structural changes fall back to a
+            // compacted snapshot. Bridge threads stay on snapshots.
+            if (!detailFingerprint) {
+              const held = first ? detailVersions.get(cursor) : previous;
               const hash = detailHash(data);
               if (hash !== held) {
                 rememberDetail(data.snapshotSequence, hash);
                 chunk(id, { kind: "snapshot", ...compactSnapshot(data, compact) });
               }
               previous = hash;
+            } else if (deltaEnabled && !first) {
+              const delta = diffThreadProjection(previousProjection, data.projection);
+              if (delta.kind === "events") {
+                let sequence = Math.max(previousSequence, data.snapshotSequence);
+                const occurredAt =
+                  data.projection?.updatedAt ??
+                  data.projection?.thread?.updatedAt ??
+                  new Date().toISOString();
+                chunkMany(
+                  id,
+                  delta.events.map((event) => ({
+                    kind: "event",
+                    sequence: ++sequence,
+                    event: threadEvent(data.projection.thread.id, event, occurredAt),
+                  })),
+                );
+                previousSequence = sequence;
+              } else if (delta.kind === "snapshot") {
+                const { hash, snapshot } = detailFingerprint(data, compact);
+                rememberDetail(data.snapshotSequence, hash);
+                chunk(id, { kind: "snapshot", ...snapshot });
+                previousSequence = data.snapshotSequence;
+              }
+              previousProjection = data.projection;
+            } else {
+              const { hash, snapshot } = detailFingerprint(data, compact);
+              const held = first
+                ? cursor === undefined
+                  ? undefined
+                  : detailVersions.get(cursor)
+                : previous;
+              if (hash !== held) {
+                rememberDetail(data.snapshotSequence, hash);
+                chunk(id, { kind: "snapshot", ...snapshot });
+                previousSequence = data.snapshotSequence;
+              } else {
+                previousSequence = Math.max(previousSequence, cursor ?? 0);
+              }
+              previous = hash;
+              previousProjection = data.projection;
             }
           } else {
             const changes = catalog.since(cursor);
@@ -183,6 +224,7 @@ export function createRpcSocket(host) {
       try {
         const bridge = bridgeFor(threadId);
         if (bridge) {
+          deltaEnabled = false;
           follow = bridge.follow(threadId, (shellChanged) => {
             schedule();
             if (shellChanged) {

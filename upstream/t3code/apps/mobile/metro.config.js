@@ -7,6 +7,10 @@ const extraThemes = require("./generated-uniwind-theme-names.json");
 
 /** @type {import("expo/metro-config").MetroConfig} */
 const config = getDefaultConfig(__dirname);
+const metroWorkers = Number.parseInt(process.env.MOBILELINK_METRO_WORKERS ?? "2", 10);
+if (Number.isInteger(metroWorkers) && metroWorkers > 0) {
+  config.maxWorkers = metroWorkers;
+}
 const workspaceRoot = path.resolve(__dirname, "../..");
 const generatedLicenseModuleRoot = path.join(__dirname, ".generated", "third-party-licenses");
 const licenseGeneratorSource = path.join(
