@@ -136,6 +136,12 @@ async function readRecords(provider, path, priceClaude) {
   try {
     for await (const line of createInterface({ input, crlfDelay: Infinity })) {
       if (!line.trim()) continue
+      if (
+        provider === 'claude' ? !line.includes('"assistant"') :
+        provider === 'codex' ? !line.includes('"token_count"') && !line.includes('"session_meta"') && !line.includes('"turn_context"') :
+        provider === 'antigravity' ? !line.includes('"usage"') || !line.includes('"timestamp"') :
+        !line.includes('"session') && !line.includes('"request/') && !line.includes('"subagent/') && !line.includes('"assistant/') && !line.includes('"llm/retry-started"')
+      ) continue
       try {
         const row = JSON.parse(line)
         const relevant = provider === 'claude' ? row.type === 'assistant' :
@@ -209,40 +215,46 @@ export function usageSummaryReader({
         try {
           if (!(await stat(folder)).isDirectory()) continue
           available = true
-          for await (const relative of glob(pattern, { cwd: folder })) {
-            const path = join(folder, relative)
-            try {
-              const info = await stat(path)
-              if (!info.isFile() || info.mtimeMs < minModified) continue
-              const version = `${info.ino}:${info.mtimeMs}:${info.size}:${provider === 'claude' && claudePricing}`
-              let entry = fileCache.get(path)
-              if (entry?.version === version) {
-                entry.at = Date.now()
-                fileCache.delete(path)
-                fileCache.set(path, entry)
-              } else {
-                entry = { version, at: Date.now(), answer: readRecords(provider, path, claudePricing) }
-                fileCache.set(path, entry)
-                for (const [cachedPath, cached] of fileCache) {
-                  if (fileCache.size <= 512 && Date.now() - cached.at < 10 * 60_000) break
-                  fileCache.delete(cachedPath)
+          const paths = []
+          for await (const relative of glob(pattern, { cwd: folder })) paths.push(join(folder, relative))
+          const concurrency = 12
+          let cursor = 0
+          await Promise.all(Array.from({ length: Math.min(concurrency, paths.length) }, async () => {
+            while (cursor < paths.length) {
+              const path = paths[cursor++]
+              try {
+                const info = await stat(path)
+                if (!info.isFile() || info.mtimeMs < minModified) continue
+                const version = `${info.ino}:${info.mtimeMs}:${info.size}:${provider === 'claude' && claudePricing}`
+                let entry = fileCache.get(path)
+                if (entry?.version === version) {
+                  entry.at = Date.now()
+                  fileCache.delete(path)
+                  fileCache.set(path, entry)
+                } else {
+                  entry = { version, at: Date.now(), answer: readRecords(provider, path, claudePricing) }
+                  fileCache.set(path, entry)
+                  for (const [cachedPath, cached] of fileCache) {
+                    if (fileCache.size <= 4096 && Date.now() - cached.at < 10 * 60_000) break
+                    fileCache.delete(cachedPath)
+                  }
                 }
-              }
-              let result
-              try { result = await entry.answer }
-              catch (error) {
-                if (fileCache.get(path) === entry) fileCache.delete(path)
-                throw error
-              }
-              source.scannedFiles++
-              source.malformedRecords += result.malformed
-              for (const [id, record] of result.records) {
-                if (record.at >= minModified && (!records.has(id) || total(records.get(id).tokens) < total(record.tokens))) {
-                  records.set(id, record)
+                let result
+                try { result = await entry.answer }
+                catch (error) {
+                  if (fileCache.get(path) === entry) fileCache.delete(path)
+                  throw error
                 }
-              }
-            } catch { source.skippedFiles++ }
-          }
+                source.scannedFiles++
+                source.malformedRecords += result.malformed
+                for (const [id, record] of result.records) {
+                  if (record.at >= minModified && (!records.has(id) || total(records.get(id).tokens) < total(record.tokens))) {
+                    records.set(id, record)
+                  }
+                }
+              } catch { source.skippedFiles++ }
+            }
+          }))
         } catch (error) {
           if (error.code !== 'ENOENT') failed = true
         }
@@ -251,15 +263,21 @@ export function usageSummaryReader({
       for (const record of records.values()) {
         if (!Number.isFinite(record.at) || Math.abs(record.at) > 8.64e15) continue
         if (record.at < sinceTime || record.at > untilTime) continue
-        const parts = Object.fromEntries(format.formatToParts(record.at).map(({ type, value }) => [type, value]))
-        const day = `${parts.year}-${parts.month}-${parts.day}`
+        let year = '', month = '', dayPart = '', minute = '0'
+        for (const part of format.formatToParts(record.at)) {
+          if (part.type === 'year') year = part.value
+          else if (part.type === 'month') month = part.value
+          else if (part.type === 'day') dayPart = part.value
+          else if (part.type === 'minute') minute = part.value
+        }
+        const day = `${year}-${month}-${dayPart}`
         if (day < input.sinceDay || day > input.untilDay) continue
         if (input.modelFilter?.include && !matches(input.modelFilter.include, provider, record.model) ||
           matches(input.modelFilter?.exclude, provider, record.model)) continue
         const hourStart = input.resolution === 'hour'
-          ? new Date(record.at - Number(parts.minute) * 60000 - (record.at % 60000)).toISOString()
+          ? new Date(record.at - Number(minute) * 60000 - (record.at % 60000)).toISOString()
           : undefined
-        const key = JSON.stringify([day, hourStart, record.model, record.costUsd !== undefined])
+        const key = `${day}\0${hourStart ?? ''}\0${record.model}\0${record.costUsd !== undefined}`
         let group = groups.get(key)
         if (!group) {
           group = { day, ...(hourStart ? { hourStart } : {}), provider, model: record.model,

@@ -30,6 +30,13 @@ export function installUsageRoutes(app, { readUsage, usageAccounts, onAccountsRe
       return c.json({ error: detail }, reason === "invalidWindow" ? 400 : 503);
     }
   });
-  app.get("/api/mobilecodex/usage/accounts", async (c) => c.json(await refreshUsageAccounts()));
+  app.get("/api/mobilecodex/usage/accounts", async (c) => {
+    const cached = usageAccounts.cached();
+    if (c.req.query("refresh") !== "1" && cached && Object.keys(cached).length > 0) {
+      void refreshUsageAccounts().catch(() => {});
+      return c.json(cached);
+    }
+    return c.json(await refreshUsageAccounts());
+  });
   return { usageError, refreshUsageAccounts, withUsageLimits };
 }
