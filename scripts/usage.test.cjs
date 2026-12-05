@@ -196,8 +196,11 @@ test('Claude uses the active CC Switch route and shares one actual Go probe with
   const accounts = await reader.refresh()
   assert.equal(accounts.claudeAgent.sharedWith, 'dsh')
   assert.equal(accounts.claudeAgent.externalUsage.label, 'OpenCode Go')
-  assert.equal(accounts.claudeAgent.windows.length, 0)
+  assert.equal(accounts.claudeAgent.windows.length, 1)
+  assert.equal(accounts.claudeAgent.windows[0].usedPercent, 35)
+  assert.equal(accounts.claudeAgent.windows[0].providerIds, undefined)
   assert.equal(accounts.dsh.windows[0].usedPercent, 35)
+  assert.deepEqual(accounts.dsh.windows[0].providerIds, ['opencode-go'])
   assert.equal(fakeFetch.mock.callCount(), 1)
   assert.equal(JSON.stringify(accounts).includes('shared-go-fixture'), false)
   await writeFile(join(root, 'live-state.json'), JSON.stringify({

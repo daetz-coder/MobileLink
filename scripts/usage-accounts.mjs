@@ -217,6 +217,14 @@ export function usageAccountReader({
       if (Date.now() - updated < 60_000) return Promise.resolve(current)
       if (pending) return pending
       const dshCredential = harness || goKey ? readGoCredential(dshHome, goKey) : null
+      const goProbes = new Map()
+      // One key answers for both providers; probe once and tag each caller's windows.
+      const goLimits = (credential, providerIds) => {
+        if (!goProbes.has(credential)) goProbes.set(credential, openCodeGoLimits(credential))
+        return goProbes.get(credential).then(limits => providerIds
+          ? { ...limits, windows: limits.windows.map(item => ({ ...item, providerIds })) }
+          : limits)
+      }
       pending = Promise.all([
         read('codex', async () => {
           const client = openDesktop()
@@ -227,13 +235,10 @@ export function usageAccountReader({
         ...(claude ? [read('claudeAgent', async () => {
           const credential = await claude.goCredential?.()
           if (credential) {
-            if (credential === await dshCredential?.catch(() => undefined)) {
-              return {
-                windows: [], sharedWith: 'dsh', externalUsage: goUsageLink,
-                unavailable: { reason: 'unsupported', message: 'Shares the limits shown under DeepSeek Harness.' },
-              }
-            }
-            return openCodeGoLimits(credential)
+            const limits = await goLimits(credential)
+            return credential === await dshCredential?.catch(() => undefined)
+              ? { ...limits, sharedWith: 'dsh' }
+              : limits
           }
           const windows = claudeLimits(await claude.usageReport?.())
           return windows ? { windows } : { windows: [], unavailable: { reason: 'unsupported' },
@@ -241,7 +246,7 @@ export function usageAccountReader({
         })] : []),
         ...(harness || key || goKey ? [read('dsh', async () => {
           const credential = await dshCredential
-          if (credential) return openCodeGoLimits(credential, ['opencode-go'])
+          if (credential) return goLimits(credential, ['opencode-go'])
           if (key) return { windows: [], balances: await deepSeekBalance(key) }
           return { windows: [], unavailable: { reason: 'unsupported' } }
         })] : []),
