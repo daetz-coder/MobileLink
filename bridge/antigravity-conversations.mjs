@@ -646,7 +646,7 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
 
 export async function loadAntigravityConversations(state, {
   home = process.env.ANTIGRAVITY_HOME || join(homedir(), '.gemini', 'antigravity'),
-  configuredBinary = process.env.MOBILECODEX_ANTIGRAVITY_BIN,
+  configuredBinary = (process.env.MOBILELINK_ANTIGRAVITY_BIN ?? process.env.MOBILECODEX_ANTIGRAVITY_BIN),
   launch = spawn,
 } = {}) {
   const paths = [

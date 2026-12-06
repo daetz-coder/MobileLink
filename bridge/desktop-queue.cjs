@@ -2,7 +2,7 @@
 
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { accessSync, constants } = require("node:fs");
+const { accessSync, constants, existsSync } = require("node:fs");
 const { mkdir, readFile, stat, unlink, writeFile } = require("node:fs/promises");
 const { homedir } = require("node:os");
 const { delimiter, isAbsolute, join } = require("node:path");
@@ -12,9 +12,12 @@ const { createQueueSubmissions, SubmissionConflict } = require("./queue-submissi
 
 const fallbackCodex = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
 function resolveCodexBinary() {
-  const state = process.env.MOBILECODEX_STATE || join(homedir(), ".mobilecodex");
+  const current = join(homedir(), ".mobilelink");
+  const legacy = join(homedir(), ".mobilecodex");
+  const state = process.env.MOBILELINK_STATE || process.env.MOBILECODEX_STATE ||
+    (!existsSync(current) && existsSync(legacy) ? legacy : current);
   const candidates = [
-    process.env.MOBILECODEX_CODEX_BIN,
+    process.env.MOBILELINK_CODEX_BIN ?? process.env.MOBILECODEX_CODEX_BIN,
     join(state, "managed-engines", "bin", "codex"),
     ...(process.env.PATH || "").split(delimiter).filter(isAbsolute).map((dir) => join(dir, "codex")),
     fallbackCodex,

@@ -5785,7 +5785,7 @@
   "3306c02ab751eb2a": "Enter a trusted HTTPS address. For SSH forwarding, use the loopback address.",
   "9723f32eaa71e18c": "Verify the Mac host fingerprint in your phone’s SSH client, forward 127.0.0.1:3773 to the same address on the Mac, then enter the Mac pairing code.",
   "4f467b015df9ce24": "Enter the Mac’s private HTTPS address. With Tailscale, both devices must join the same tailnet. On the same Wi-Fi, an HTTPS proxy with a trusted certificate also works.",
-  "f021a33dd0e21e3b": "Connect to the Mac through Alibaba Cloud HTTPS. The server prefers the frp tunnel. Find the pairing code at ~/.mobilecodex/pairing-key on the Mac.",
+  "f021a33dd0e21e3b": "Connect to the Mac through Alibaba Cloud HTTPS. The server prefers the frp tunnel. Find the pairing code at ~/.mobilelink/pairing-key on the Mac.",
   "6de4093984c41057": "No recently active chats",
   "7342bfc328008926": "Running",
   "4506b84197b2796b": "Running for {duration}",

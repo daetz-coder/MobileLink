@@ -5764,7 +5764,7 @@
   "3306c02ab751eb2a": "请输入受信任的 HTTPS 地址。使用 SSH 转发时，请填写回环地址。",
   "9723f32eaa71e18c": "先在手机的 SSH 客户端验证 Mac 的主机指纹，将手机上的 127.0.0.1:3773 转发到 Mac 上的相同地址，再输入 Mac 配对码。",
   "4f467b015df9ce24": "输入 Mac 的私网 HTTPS 地址。使用 Tailscale 时，两台设备须加入同一私网。同一 Wi-Fi 下也可使用带受信任证书的 HTTPS 代理。",
-  "f021a33dd0e21e3b": "通过阿里云 HTTPS 连接 Mac，服务器优先使用 frp 隧道。配对码位于 Mac 上的 ~/.mobilecodex/pairing-key。",
+  "f021a33dd0e21e3b": "通过阿里云 HTTPS 连接 Mac，服务器优先使用 frp 隧道。配对码位于 Mac 上的 ~/.mobilelink/pairing-key。",
   "6de4093984c41057": "暂无最近活跃的对话",
   "7342bfc328008926": "运行中",
   "4506b84197b2796b": "已运行 {duration}",

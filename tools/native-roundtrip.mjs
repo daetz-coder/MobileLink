@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir, homedir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import { desktopClient } from "../bridge/t3-desktop.mjs";
+import { resolveStateDir } from "../bridge/state-dir.mjs";
 const origin = process.env.CHECK_HOST || "http://127.0.0.1:39773";
-const key = (await readFile(join(homedir(), ".mobilecodex/pairing-key"), "utf8")).trim();
+const key = (await readFile(join(resolveStateDir().dir, "pairing-key"), "utf8")).trim();
 const { token } = await (
   await fetch(origin + "/api/pair", {
     method: "POST",

@@ -66,7 +66,7 @@ To resume your first Codex chat, use a Mac with Node.js 24, npm, and a signed-in
    ```
 
    The bridge listens on `127.0.0.1:3773` by default. Reach it over LAN HTTPS, Tailscale, or an SSH reverse proxy; see [Connecting to the same Mac (Chinese)](docs/setup.md#手机连接同一台-mac). Keep the Mac signed in, awake, and online.
-3. **Pair and open a chat.** In **Settings → Manage environments**, tap **+**, enter the address for your chosen connection route and the pairing code in `~/.mobilecodex/pairing-key` on your Mac. The code grants access to desktop sessions, so enter it only for an address you control. Return to **Chats**, open your project, and check that the latest desktop message is there.
+3. **Pair and open a chat.** In **Settings → Manage environments**, tap **+**, enter the address for your chosen connection route and the pairing code in `~/.mobilelink/pairing-key` (legacy: `~/.mobilecodex/pairing-key`) on your Mac. The code grants access to desktop sessions, so enter it only for an address you control. Return to **Chats**, open your project, and check that the latest desktop message is there.
 
 After pairing, you can add a backup route for the same Mac, check which route is active, or change their order. [Tailscale and SSH setup (Chinese)](docs/setup.md#手机连接同一台-mac)
 
@@ -117,7 +117,7 @@ npm test
 
 Run the local bridge with `npm start`. When the bridge sits behind a reverse proxy, set `PUBLIC_ORIGIN` to the origin users actually reach.
 
-The bridge rate-limits by socket peer by default. Set `MOBILECODEX_TRUST_LOOPBACK_PROXY=1` only when all external traffic reaches it through a local HTTP proxy that overwrites `X-Forwarded-For` or appends the actual client address.
+The bridge rate-limits by socket peer by default. Set `MOBILELINK_TRUST_LOOPBACK_PROXY=1` (the legacy `MOBILECODEX_TRUST_LOOPBACK_PROXY` still works) only when all external traffic reaches it through a local HTTP proxy that overwrites `X-Forwarded-For` or appends the actual client address.
 
 The native client has its own workspace.
 

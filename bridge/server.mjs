@@ -16,12 +16,15 @@ import { loadClaudeConversations } from './claude-conversations.mjs'
 import { loadAntigravityConversations } from './antigravity-conversations.mjs'
 import { discoverHarness } from './harness.mjs'
 import queue from './desktop-queue.cjs'
+import { resolveStateDir } from './state-dir.mjs'
 
 const port = Number(process.env.PORT || 3773)
 const configuredOrigin = process.env.PUBLIC_ORIGIN?.trim().replace(/\/+$/, '') || null
 const requestOrigin = (host, proto) => configuredOrigin ||
   (host ? `${String(proto || 'http').split(',')[0].trim() || 'http'}://${host}` : '')
-const state = process.env.MOBILECODEX_STATE || join(homedir(), '.mobilecodex')
+const resolvedState = resolveStateDir()
+const state = resolvedState.dir
+if (resolvedState.legacy) console.error('MobileLink 正在使用旧状态目录 ~/.mobilecodex；可将该目录重命名为 ~/.mobilelink 完成迁移。')
 process.env.PATH = [join(state, 'managed-engines', 'bin'), process.env.PATH || '/usr/bin:/bin'].join(delimiter)
 mkdirSync(state, { recursive: true, mode: 0o700 })
 const keyFile = join(state, 'pairing-key')

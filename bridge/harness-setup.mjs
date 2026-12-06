@@ -2,8 +2,9 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createHarnessClient, harnessCredentialPath, harnessManagement, loadHarnessClient } from './harness-client.mjs'
+import { resolveStateDir } from './state-dir.mjs'
 
-const state = process.env.MOBILECODEX_STATE || join(homedir(), '.mobilecodex')
+const state = resolveStateDir().dir
 const file = harnessCredentialPath(state)
 
 try {

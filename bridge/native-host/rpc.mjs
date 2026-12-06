@@ -282,7 +282,7 @@ export function createRpcSocket(host) {
         }
         if (r._tag !== "Request") return;
         const { id, tag, payload } = r;
-        if (process.env.MOBILECODEX_TRACE_NATIVE) console.info("T3 RPC", tag);
+        if (process.env.MOBILELINK_TRACE_NATIVE ?? process.env.MOBILECODEX_TRACE_NATIVE) console.info("T3 RPC", tag);
         switch (tag) {
           case "server.getUsageSummary":
             try {
@@ -599,7 +599,7 @@ export function createRpcSocket(host) {
             return result(id, { sequence: nextSequence() });
           }
           default:
-            throw Error("Unsupported MobileCodex RPC: " + tag);
+            throw Error("Unsupported MobileLink RPC: " + tag);
         }
       } catch (e) {
         if (r?.tag === "subscribeServerConfig") {

@@ -14,12 +14,21 @@ else
   echo "找不到桥接服务文件：需要仓库中的 bridge/ 或发行包中的 bridge.mjs。" >&2
   exit 1
 fi
-runtime="$HOME/Library/Application Support/MobileCodex/server"
-label=com.mobilecodex.phone
+runtime="$HOME/Library/Application Support/MobileLink/server"
+label=com.mobilelink.bridge
+legacy_label=com.mobilecodex.phone
+legacy_runtime="$HOME/Library/Application Support/MobileCodex/server"
+legacy_plist="$HOME/Library/LaunchAgents/$legacy_label.plist"
 domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
-mkdir -p "$runtime" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/MobileCodex"
+mkdir -p "$runtime" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/MobileLink"
+# 旧版服务停掉，避免新旧两个桥接同时运行。
+if launchctl print "$domain/$legacy_label" >/dev/null 2>&1; then
+  launchctl bootout "$domain/$legacy_label" || true
+fi
+rm -f "$legacy_plist"
 # 旧版把整个 scripts/ 和 server.mjs 复制进来，升级时一并清掉。
+# 安装成功后移除旧运行目录，避免残留旧代码。
 rm -rf "$runtime/scripts" "$runtime/bridge" "$runtime/server.mjs"
 if [[ "$layout" == source ]]; then
   rsync -a "$root/bridge/" "$runtime/bridge/"
@@ -36,10 +45,14 @@ python3 - "$plist" "$runtime" "$(command -v node)" "$label" "$entry" <<'PY'
 import os, plistlib, sys
 path, root, node, label, entry = sys.argv[1:]
 with open(path, 'wb') as f:
-    plistlib.dump(dict(Label=label, ProgramArguments=[node, entry], WorkingDirectory=root, RunAtLoad=True, KeepAlive=True, StandardErrorPath=os.path.expanduser('~/Library/Logs/MobileCodex/server.err')),f)
+    plistlib.dump(dict(Label=label, ProgramArguments=[node, entry], WorkingDirectory=root, RunAtLoad=True, KeepAlive=True, StandardErrorPath=os.path.expanduser('~/Library/Logs/MobileLink/server.err')),f)
 PY
 if launchctl print "$domain/$label" >/dev/null 2>&1; then
   launchctl kickstart -k "$domain/$label"
 else
   launchctl bootstrap "$domain" "$plist"
+fi
+rm -rf "$legacy_runtime"
+if [[ -d "$HOME/.mobilecodex" && ! -d "$HOME/.mobilelink" ]]; then
+  echo "状态目录仍为 ~/.mobilecodex；重命名为 ~/.mobilelink 即可迁移，服务会继续读取旧目录。" >&2
 fi

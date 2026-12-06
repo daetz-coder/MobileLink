@@ -34,8 +34,11 @@ export function createPrivateEndpoints(port) {
       "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
     ].find(existsSync);
     if (!cli) return [];
-    const socket = join(homedir(), ".mobilecodex/tailscale/socket");
-    const args = existsSync(socket) ? ["--socket=" + socket] : [];
+    const socket = [
+      join(homedir(), ".mobilelink/tailscale/socket"),
+      join(homedir(), ".mobilecodex/tailscale/socket"),
+    ].find(existsSync);
+    const args = socket ? ["--socket=" + socket] : [];
     const json = async (...command) =>
       JSON.parse(
         (await execute(cli, [...args, ...command], { timeout: 1200, maxBuffer: 1024 * 1024 }))

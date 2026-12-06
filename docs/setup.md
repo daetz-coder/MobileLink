@@ -6,7 +6,7 @@
 
 ## T3 Code 原生手机 App
 
-手机 App 源码在 `upstream/t3code/apps/mobile`，移动端源码裁自上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，地址预填为现有阿里云中转，配对码从 Mac 的 `~/.mobilecodex/pairing-key` 取得。配对码仅输入 App，不写入源码或安装包。
+手机 App 源码在 `upstream/t3code/apps/mobile`，移动端源码裁自上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，地址预填为现有阿里云中转，配对码从 Mac 的 `~/.mobilelink/pairing-key` 取得（旧版仍使用 `~/.mobilecodex`）。配对码仅输入 App，不写入源码或安装包。
 
 Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列操作转换为 Codex 桌面接口。会话标识来自 Mac。展开已发送的用户消息，点铅笔，在编辑器里修改并发送更正。队列面板的编辑会更新原队列项，Mac 已经改动或开始执行的条目会拒绝过期编辑。历史消息分批读取。
 
@@ -30,20 +30,20 @@ Mac 服务支持 dsh-mobile 0.8.3 的 FRP 配置，从 `$DSH_HOME/mobile-access/
 
 ### 原生 DSH 对话
 
-先在这台 Mac 的 Harness 中启用「移动访问 → 局域网」。用 Harness 桌面当前的本机服务地址执行配对，然后重启 MobileCodex Mac 服务。原生 App 在「新建对话」中会出现 Codex 和 DeepSeek Harness 两个选项，DSH 会话会进入同一个项目列表和「最近」。
+先在这台 Mac 的 Harness 中启用「移动访问 → 局域网」。用 Harness 桌面当前的本机服务地址执行配对，然后重启 MobileLink Mac 服务。原生 App 在「新建对话」中会出现 Codex 和 DeepSeek Harness 两个选项，DSH 会话会进入同一个项目列表和「最近」。
 
 ```sh
 node bridge/harness-setup.mjs pair http://127.0.0.1:<Harness端口>
 node bridge/harness-setup.mjs status
 ```
 
-用实际端口替换 `<Harness端口>`。可先使用 `check` 验证连接，命令退出时会撤销临时设备。Mac 服务和配对命令共用 `MOBILECODEX_STATE`（默认 `~/.mobilecodex`）。要解除配对，使用 `revoke` 和 Harness 当前的本机地址，再重启 MobileCodex 服务。原生对话通过 Mac 的 Harness 局域网网关连接，支持编辑和撤回待处理的文本消息，以及在手机回答问题和处理单次审批。
+用实际端口替换 `<Harness端口>`。可先使用 `check` 验证连接，命令退出时会撤销临时设备。Mac 服务和配对命令共用 `MOBILELINK_STATE`（默认 `~/.mobilelink`；旧名 `MOBILECODEX_STATE` 和旧目录 `~/.mobilecodex` 仍兼容）。要解除配对，使用 `revoke` 和 Harness 当前的本机地址，再重启 MobileLink 服务。原生对话通过 Mac 的 Harness 局域网网关连接，支持编辑和撤回待处理的文本消息，以及在手机回答问题和处理单次审批。
 
 ## Claude Code 原生对话
 
 在 Mac 安装 Claude Code 并完成登录或配置模型后，更新 Mac 服务与原生 App。在「新建对话」选好项目和 **Claude Code** 即可发首条消息。项目列表与「最近」也会显示 Mac 的 Claude Code 本地会话，可打开历史、继续对话、停止当前轮，以及编辑或撤回排队中的文本。归档、置顶与重命名保存在 MobileLink。
 
-服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILECODEX_CLAUDE_BIN`。手机发起的轮次默认使用 Claude Code 的完全访问（`bypassPermissions`）模式，不逐条询问命令；在对话设置的权限模式里可以切回监督（`manual`）、自动接受编辑（`acceptEdits`）或自动（`auto`），此时待审批工具和提问会出现在原生会话里。桌面终端正在运行同一会话时，先结束该轮再从手机续聊。
+服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILELINK_CLAUDE_BIN`（兼容旧名 `MOBILECODEX_CLAUDE_BIN`）。手机发起的轮次默认使用 Claude Code 的完全访问（`bypassPermissions`）模式，不逐条询问命令；在对话设置的权限模式里可以切回监督（`manual`）、自动接受编辑（`acceptEdits`）或自动（`auto`），此时待审批工具和提问会出现在原生会话里。桌面终端正在运行同一会话时，先结束该轮再从手机续聊。
 
 ## 手机连接同一台 Mac
 
@@ -57,13 +57,13 @@ node bridge/harness-setup.mjs status
 
 ### Mac 上的 Tailscale
 
-已配对的 App 下次连接 Mac 时会获取该设备已启用的私网 HTTPS 路线，优先连接 Tailscale。Mac 仅发布由本机 Serve 明确指向 MobileCodex、且未开启 Funnel 的地址。手动指定过的路线顺序可在环境设置中调整。手机需登录同一私网并获得访问 Mac 的 8443 端口权限。
+已配对的 App 下次连接 Mac 时会获取该设备已启用的私网 HTTPS 路线，优先连接 Tailscale。Mac 仅发布由本机 Serve 明确指向 MobileLink、且未开启 Funnel 的地址。手动指定过的路线顺序可在环境设置中调整。手机需登录同一私网并获得访问 Mac 的 8443 端口权限。
 
 可使用官方 Tailscale App，或在 Mac 安装 `brew install tailscale` 后自行以独立状态目录运行用户态节点，再用 `tailscale serve` 发布服务。若 Mac 已配置本地 HTTP 代理，首次启动专用节点时可传入代理参数。
 
 ## 构建与运行
 
-使用 Node 24 和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support 并启动登录服务；使用桥接包时在解压目录运行 `bash install-mac.sh`。开发时可设置 PORT、PUBLIC_ORIGIN 和 MOBILECODEX_STATE 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
+使用 Node 24 和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support 并启动登录服务；使用桥接包时在解压目录运行 `bash install-mac.sh`。开发时可设置 PORT、PUBLIC_ORIGIN 和 `MOBILELINK_STATE` 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
 
 ## 来源
 
@@ -108,7 +108,7 @@ MOBILELINK_NODE_HEAP_MB=1536 npm run distribution
 
 原生 App 的「设置 → 用量统计」可以查看这台 Mac 上 Codex、Claude Code 和 DeepSeek Harness 记录的 Token。账号额度取决于各引擎的登录方式。
 
-如果 DSH 使用 OpenCode Go，Mac 桥接会使用 DSH 在本机已保存的 `OPENCODE_GO_API_KEY`，显示 5 小时、每周和每月剩余额度及重置时间。Claude Code 经 CC Switch 使用同一个 OpenCode Go 密钥时，额度只显示一组，两个引擎的 Token 各自统计。自定义凭据名称时，可在 Mac 桥接进程中用 `MOBILECODEX_OPENCODE_GO_API_KEY` 指定同一个 Go 密钥。直接使用 DeepSeek 官方 API 的环境仍可用 `MOBILECODEX_DEEPSEEK_API_KEY` 显示余额。
+如果 DSH 使用 OpenCode Go，Mac 桥接会使用 DSH 在本机已保存的 `OPENCODE_GO_API_KEY`，显示 5 小时、每周和每月剩余额度及重置时间。Claude Code 经 CC Switch 使用同一个 OpenCode Go 密钥时，额度只显示一组，两个引擎的 Token 各自统计。自定义凭据名称时，可在 Mac 桥接进程中用 `MOBILELINK_OPENCODE_GO_API_KEY` 指定同一个 Go 密钥。直接使用 DeepSeek 官方 API 的环境仍可用 `MOBILELINK_DEEPSEEK_API_KEY` 显示余额。旧名 `MOBILECODEX_*` 仍兼容。
 
 ### 锁屏任务通知
 
@@ -116,4 +116,4 @@ Android 的「设置 → 通用 → 后台同步」默认关闭。打开后，Ap
 
 兼容的 iOS 和 Android 安装包可接收 Mac 发出的审批、提问和失败推送。打开会话的工作区并点击「关注任务」，可额外接收这条会话的后续完成通知。锁屏通知仅显示事件类型，点开后由已配对的 App 加载详情。Mac 与对应引擎需在线。
 
-构建支持推送的 App 时，设置 `MOBILELINK_EXPO_PROJECT_ID`。在同一 Expo 项目配置 Android FCM v1 和 iOS APNs。Android 构建还需通过 `T3CODE_ANDROID_GOOGLE_SERVICES_FILE` 指向对应包名的 Firebase 配置文件，iOS 构建需要启用推送的签名配置。启用 Expo 推送访问令牌，将令牌存为 Mac 状态目录下的 `expo-push-access-token`（默认 `~/.mobilecodex/expo-push-access-token`，权限 `0600`）后重启桥接。也可在服务进程中设置 `MOBILELINK_EXPO_PUSH_ACCESS_TOKEN`。App 打开并允许系统通知后会登记此设备。
+构建支持推送的 App 时，设置 `MOBILELINK_EXPO_PROJECT_ID`。在同一 Expo 项目配置 Android FCM v1 和 iOS APNs。Android 构建还需通过 `T3CODE_ANDROID_GOOGLE_SERVICES_FILE` 指向对应包名的 Firebase 配置文件，iOS 构建需要启用推送的签名配置。启用 Expo 推送访问令牌，将令牌存为 Mac 状态目录下的 `expo-push-access-token`（默认 `~/.mobilelink/expo-push-access-token`，权限 `0600`；旧目录 `~/.mobilecodex` 仍兼容）后重启桥接。也可在服务进程中设置 `MOBILELINK_EXPO_PUSH_ACCESS_TOKEN`。App 打开并允许系统通知后会登记此设备。

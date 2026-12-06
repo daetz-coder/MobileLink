@@ -255,7 +255,7 @@ function PairingForm({
                         "Enter the Mac’s private HTTPS address. With Tailscale, both devices must join the same tailnet. On the same Wi-Fi, an HTTPS proxy with a trusted certificate also works.",
                       )
                     : gt(
-                        "Connect to the Mac through Alibaba Cloud HTTPS. The server prefers the frp tunnel. Find the pairing code at ~/.mobilecodex/pairing-key on the Mac.",
+                        "Connect to the Mac through Alibaba Cloud HTTPS. The server prefers the frp tunnel. Find the pairing code at ~/.mobilelink/pairing-key on the Mac.",
                       ))}
             </Text>
           </View>

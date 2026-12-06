@@ -189,7 +189,7 @@ async function readSession(path, id, info) {
 
 export async function loadClaudeConversations(state, {
   home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
-  configuredBinary = process.env.MOBILECODEX_CLAUDE_BIN,
+  configuredBinary = (process.env.MOBILELINK_CLAUDE_BIN ?? process.env.MOBILECODEX_CLAUDE_BIN),
   launch = spawn,
 } = {}) {
   const paths = [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH ?? '').split(':')]

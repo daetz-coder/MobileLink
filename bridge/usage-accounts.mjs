@@ -201,8 +201,8 @@ async function deepSeekBalance(key) {
 }
 
 export function usageAccountReader({
-  openDesktop, claude, harness, antigravity, key = process.env.MOBILECODEX_DEEPSEEK_API_KEY,
-  goKey = process.env.MOBILECODEX_OPENCODE_GO_API_KEY,
+  openDesktop, claude, harness, antigravity, key = (process.env.MOBILELINK_DEEPSEEK_API_KEY ?? process.env.MOBILECODEX_DEEPSEEK_API_KEY),
+  goKey = (process.env.MOBILELINK_OPENCODE_GO_API_KEY ?? process.env.MOBILECODEX_OPENCODE_GO_API_KEY),
   dshHome = process.env.DSH_HOME || join(homedir(), '.dsh'),
 }) {
   let current = {}, updated = 0, pending

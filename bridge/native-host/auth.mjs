@@ -14,7 +14,7 @@ export const tokenType = "urn:ietf:params:oauth:token-type:access_token";
 
 function attemptLimiter(limit) {
   const attemptsByAddress = new Map();
-  const trustLoopbackProxy = process.env.MOBILECODEX_TRUST_LOOPBACK_PROXY === "1";
+  const trustLoopbackProxy = (process.env.MOBILELINK_TRUST_LOOPBACK_PROXY ?? process.env.MOBILECODEX_TRUST_LOOPBACK_PROXY) === "1";
   return (c) => {
     const peer = c.env?.incoming?.socket?.remoteAddress;
     const forwarded = trustLoopbackProxy && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer)

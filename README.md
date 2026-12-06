@@ -68,7 +68,7 @@
 
    服务默认监听 `127.0.0.1:3773`。可通过局域网 HTTPS、Tailscale 或 SSH 反向代理访问该地址，具体连接方式见 [手机连接同一台 Mac](docs/setup.md#手机连接同一台-mac)。保持 Mac 登录、唤醒并在线。
 
-3. **配对并打开原会话。** 在手机「设置 → 管理环境」点右上角 **＋**，按所用的连接方式填写地址和 Mac 上 `~/.mobilecodex/pairing-key` 文件里的配对码。配对码授予桌面会话控制权限，只在自己控制的地址使用。回到「聊天」，展开熟悉的项目，看到桌面上的最近一条消息就说明已经连通。
+3. **配对并打开原会话。** 在手机「设置 → 管理环境」点右上角 **＋**，按所用的连接方式填写地址和 Mac 上 `~/.mobilelink/pairing-key`（旧版为 `~/.mobilecodex/pairing-key`） 文件里的配对码。配对码授予桌面会话控制权限，只在自己控制的地址使用。回到「聊天」，展开熟悉的项目，看到桌面上的最近一条消息就说明已经连通。
 
 首次配对后，可在「管理环境」为同一台 Mac 添加备用线路、查看当前线路或调整优先级。[Tailscale 与 SSH 配置](docs/setup.md#手机连接同一台-mac)
 
@@ -119,7 +119,7 @@ npm test
 
 本地服务用 `npm start` 启动；服务位于反向代理之后时，将 `PUBLIC_ORIGIN` 设为实际访问来源。
 
-桥接服务默认按直连地址限流。只有本机 HTTP 代理会覆盖或追加真实客户端地址到 `X-Forwarded-For`，且外部流量只能经过该代理时，才设置 `MOBILECODEX_TRUST_LOOPBACK_PROXY=1`。
+桥接服务默认按直连地址限流。只有本机 HTTP 代理会覆盖或追加真实客户端地址到 `X-Forwarded-For`，且外部流量只能经过该代理时，才设置 `MOBILELINK_TRUST_LOOPBACK_PROXY=1`（兼容旧名 `MOBILECODEX_TRUST_LOOPBACK_PROXY`）。
 
 原生客户端使用独立工作区：
 

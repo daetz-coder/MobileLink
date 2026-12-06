@@ -1,4 +1,4 @@
-# MobileCodex Agent 规范
+# MobileLink Agent 规范
 
 ## Android 真机验证
 
