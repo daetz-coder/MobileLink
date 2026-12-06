@@ -641,7 +641,7 @@
                 <span class="dl-platform">macOS · Node.js 24</span>
               </div>
               <h3 data-i18n="dl_mac_t">Mac 桥接服务</h3>
-              <p data-i18n="dl_mac_d">单文件服务端包，解压后无需 npm install，默认监听本地 127.0.0.1:3773。</p>
+              <p data-i18n="dl_mac_d">可运行一键安装脚本，或解压后安装；无需 npm install，默认监听本地 127.0.0.1:3773。</p>
             </div>
             <div class="dl-footer">
               <span class="file-name">MobileLink-bridge-macos.tar.gz</span>
@@ -759,11 +759,11 @@
             <div>
               <span class="step-index">1</span>
               <h3 data-i18n="qs_1_t">启动 Mac 桥接服务</h3>
-              <p data-i18n="qs_1_d">解开桥接包后进入目录运行安装脚本（源码安装则运行 bash tools/install-mac.sh）。</p>
+              <p data-i18n="qs_1_d">运行一键安装脚本（或解压桥接包后运行 install-mac.sh；源码安装用 bash tools/install-mac.sh）。</p>
             </div>
             <div class="cmd-pill">
-              <code>bash install-mac.sh</code>
-              <button class="copy-btn" type="button" data-copy="bash install-mac.sh">复制</button>
+              <code>curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/install.sh | bash</code>
+              <button class="copy-btn" type="button" data-copy="curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/install.sh | bash">复制</button>
             </div>
           </div>
 
@@ -909,7 +909,7 @@
           qs_title: "三步连上你的 Mac",
           qs_sub: "保持 Mac 登录、唤醒并在线即可。",
           qs_1_t: "启动 Mac 桥接服务",
-          qs_1_d: "解开桥接包后进入目录运行安装脚本（源码安装则运行 bash tools/install-mac.sh）。",
+          qs_1_d: "运行一键安装脚本（或解压桥接包后运行 install-mac.sh；源码安装用 bash tools/install-mac.sh）。",
           qs_2_t: "安装手机端并选线路",
           qs_2_d: "安装 Android APK 或构建 iOS 客户端，配置 Tailscale 私网 HTTPS、局域网或 SSH 隧道。",
           qs_3_t: "输入配对码",
@@ -948,7 +948,7 @@
           dl_android_t: "Android Client",
           dl_android_d: "Signed ARM64 test APK for direct installation, with lock-screen task alerts and route switching.",
           dl_mac_t: "Mac Bridge",
-          dl_mac_d: "Single-bundle service package (requires Node.js 24, no npm install). Listens on 127.0.0.1:3773.",
+          dl_mac_d: "Run the one-line installer or extract and install the bundle (requires Node.js 24, no npm install). Listens on 127.0.0.1:3773.",
           dl_ios_t: "iPhone Client",
           dl_ios_d: "Build from source with Xcode and your Apple signing profile to resume threads and check usage.",
           dl_src_t: "Source & Checksums",
@@ -973,7 +973,7 @@
           qs_title: "Connect in three steps",
           qs_sub: "Keep your Mac signed in, awake, and online.",
           qs_1_t: "Start the Mac bridge",
-          qs_1_d: "Extract the bridge package and run the install script (or bash tools/install-mac.sh from source).",
+          qs_1_d: "Run the one-line installer, or extract the bridge package and run install-mac.sh (bash tools/install-mac.sh from source).",
           qs_2_t: "Install app & pick a route",
           qs_2_d: "Install the Android APK or build iOS with Xcode. Set up Tailscale HTTPS, LAN, or an SSH tunnel.",
           qs_3_t: "Enter pairing key",
