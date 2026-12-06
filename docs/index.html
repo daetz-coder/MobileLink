@@ -486,6 +486,63 @@
     }
     .copy-btn:hover { background: #e8e8ed; }
 
+    /* Changelog */
+    .changelog-list {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .release-card {
+      background: var(--bg-alt);
+      border-radius: var(--radius-lg);
+      padding: 30px 32px;
+      display: grid;
+      grid-template-columns: 200px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+    .release-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .release-date {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .release-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      background: #ffffff;
+      color: var(--ink);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+    }
+    .release-badge.latest {
+      background: var(--blue);
+      color: #ffffff;
+    }
+    .release-body h3 {
+      margin: 0 0 10px;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .release-points {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 14.5px;
+      line-height: 1.7;
+    }
+    .release-points li + li {
+      margin-top: 6px;
+    }
+
     /* Resource Directory */
     .dir-list {
       display: grid;
@@ -493,7 +550,7 @@
       gap: 16px;
     }
     .dir-card {
-      background: var(--bg-alt);
+      background: var(--surface-white);
       border-radius: var(--radius-md);
       padding: 22px 24px;
       display: flex;
@@ -502,7 +559,7 @@
       gap: 14px;
       transition: background 0.18s ease;
     }
-    .dir-card:hover { background: #ebebf0; }
+    .dir-card:hover { background: #ffffff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04); }
     .dir-card strong {
       display: block;
       font-size: 15.5px;
@@ -545,6 +602,7 @@
     @media (max-width: 860px) {
       .dl-grid, .steps, .dir-list { grid-template-columns: 1fr; }
       .bento-tile, .bento-tile.wide { grid-column: span 6; }
+      .release-card { grid-template-columns: 1fr; gap: 14px; padding: 26px 24px; }
     }
     @media (max-width: 640px) {
       .nav-links { display: none; }
@@ -565,6 +623,7 @@
         <a href="#downloads" data-i18n="nav_downloads">下载</a>
         <a href="#engines" data-i18n="nav_engines">引擎</a>
         <a href="#quickstart" data-i18n="nav_quickstart">配置</a>
+        <a href="#changelog" data-i18n="nav_changelog">更新</a>
         <a href="#directory" data-i18n="nav_directory">导航</a>
       </nav>
       <div class="nav-actions">
@@ -802,8 +861,65 @@
       </div>
     </section>
 
+    <!-- Changelog -->
+    <section class="band-white" id="changelog">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="cl_title">更新记录</h2>
+          <p data-i18n="cl_sub">近期版本的核心功能演进、性能提升与分发结构优化。</p>
+        </div>
+
+        <div class="changelog-list">
+          <article class="release-card">
+            <div class="release-meta">
+              <span class="release-badge latest" data-i18n="cl_1_badge">2.4.4 · 最新</span>
+              <span class="release-date">2026-12-06</span>
+            </div>
+            <div class="release-body">
+              <h3 data-i18n="cl_1_t">分发结构升级与一键安装</h3>
+              <ul class="release-points">
+                <li data-i18n="cl_1_p1">Mac 桥接包打成单文件 ESM（MobileLink-bridge-macos.tar.gz），目标机无需再执行 npm ci。</li>
+                <li data-i18n="cl_1_p2">新增 install.sh 一键安装（自动下载、SHA-256 校验与注册登录服务）和 uninstall-mac.sh 一键卸载。</li>
+                <li data-i18n="cl_1_p3">发布产物拆分为桥接包、Android ARM64 APK、SHA256SUMS 与源码归档；对外统一使用 mobilelink 标识并兼容旧配置。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="release-card">
+            <div class="release-meta">
+              <span class="release-badge">2.4.4</span>
+              <span class="release-date">2026-12-05</span>
+            </div>
+            <div class="release-body">
+              <h3 data-i18n="cl_2_t">增量流式同步与构建资源控制</h3>
+              <ul class="release-points">
+                <li data-i18n="cl_2_p1">线程详情流式更新改为增量领域事件推送，400 行窗口单次载荷从约 368 KB 降至约 0.3 KB。</li>
+                <li data-i18n="cl_2_p2">Git 状态与分支读取增加短 TTL 缓存与并发合并，Catalog 变更检测改为深比较。</li>
+                <li data-i18n="cl_2_p3">新增 build-resources.sh 与 npm run deps，统一限制 Gradle、Kotlin 与 Ninja 并发及内存峰值。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="release-card">
+            <div class="release-meta">
+              <span class="release-badge">2.4.x</span>
+              <span class="release-date">2026-12-04</span>
+            </div>
+            <div class="release-body">
+              <h3 data-i18n="cl_3_t">Antigravity 引擎接入与移动端增强</h3>
+              <ul class="release-points">
+                <li data-i18n="cl_3_p1">新增 Antigravity 引擎：支持 IDE 与 CLI 双目录会话索引、ACP 动态发现模型与推理强度、4 档权限模式及手机端审批卡片。</li>
+                <li data-i18n="cl_3_p2">移动端新增会话审查弹窗与结果面板、Mac Admin（设备/定时任务/终端管理）及“全部标为已读”。</li>
+                <li data-i18n="cl_3_p3">用量统计页补齐 Antigravity 数据源，并加固 Android 后台同步与锁屏任务通知。</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- Directory -->
-    <section class="band-white" id="directory">
+    <section class="band-alt" id="directory">
       <div class="container">
         <div class="section-header">
           <h2 data-i18n="dir_title">更多资源与导航</h2>
@@ -858,7 +974,7 @@
     </section>
   </main>
 
-  <footer>
+  <footer style="background: var(--bg);">
     <div class="container footer-inner">
       <div>MobileLink · v2.4.4 · MIT License</div>
       <div class="footer-links">
@@ -877,6 +993,7 @@
           nav_downloads: "下载",
           nav_engines: "引擎",
           nav_quickstart: "配置",
+          nav_changelog: "更新",
           nav_directory: "导航",
           nav_cta: "获取",
           hero_title: "Mac 上的开发 Agent，现在随身同行。",
@@ -924,6 +1041,21 @@
           qs_2_d: "安装 Android APK 或构建 iOS 客户端，配置 Tailscale 私网 HTTPS、局域网或 SSH 隧道。",
           qs_3_t: "输入配对码",
           qs_3_d: "在手机「设置 → 管理环境」点 ＋，填入地址与 Mac 上的配对码即可开始使用。",
+          cl_title: "更新记录",
+          cl_sub: "近期版本的核心功能演进、性能提升与分发结构优化。",
+          cl_1_badge: "2.4.4 · 最新",
+          cl_1_t: "分发结构升级与一键安装",
+          cl_1_p1: "Mac 桥接包打成单文件 ESM（MobileLink-bridge-macos.tar.gz），目标机无需再执行 npm ci。",
+          cl_1_p2: "新增 install.sh 一键安装（自动下载、SHA-256 校验与注册登录服务）和 uninstall-mac.sh 一键卸载。",
+          cl_1_p3: "发布产物拆分为桥接包、Android ARM64 APK、SHA256SUMS 与源码归档；对外统一使用 mobilelink 标识并兼容旧配置。",
+          cl_2_t: "增量流式同步与构建资源控制",
+          cl_2_p1: "线程详情流式更新改为增量领域事件推送，400 行窗口单次载荷从约 368 KB 降至约 0.3 KB。",
+          cl_2_p2: "Git 状态与分支读取增加短 TTL 缓存与并发合并，Catalog 变更检测改为深比较。",
+          cl_2_p3: "新增 build-resources.sh 与 npm run deps，统一限制 Gradle、Kotlin 与 Ninja 并发及内存峰值。",
+          cl_3_t: "Antigravity 引擎接入与移动端增强",
+          cl_3_p1: "新增 Antigravity 引擎：支持 IDE 与 CLI 双目录会话索引、ACP 动态发现模型与推理强度、4 档权限模式及手机端审批卡片。",
+          cl_3_p2: "移动端新增会话审查弹窗与结果面板、Mac Admin（设备/定时任务/终端管理）及“全部标为已读”。",
+          cl_3_p3: "用量统计页补齐 Antigravity 数据源，并加固 Android 后台同步与锁屏任务通知。",
           dir_title: "更多资源与导航",
           dir_sub: "查看完整产品导览、连接配置说明或前往 GitHub 仓库。",
           dir_1_t: "中文产品导览",
@@ -943,6 +1075,7 @@
           nav_downloads: "Downloads",
           nav_engines: "Engines",
           nav_quickstart: "Setup",
+          nav_changelog: "Updates",
           nav_directory: "Directory",
           nav_cta: "Get",
           hero_title: "Your Mac coding agents, now in your pocket.",
@@ -990,6 +1123,21 @@
           qs_2_d: "Install the Android APK or build iOS with Xcode. Set up Tailscale HTTPS, LAN, or an SSH tunnel.",
           qs_3_t: "Enter pairing key",
           qs_3_d: "Open Settings → Environments → + on your phone and enter the address and pairing key.",
+          cl_title: "Release notes",
+          cl_sub: "Recent updates across engines, streaming performance, and distribution.",
+          cl_1_badge: "2.4.4 · Latest",
+          cl_1_t: "Streamlined distribution & one-line installer",
+          cl_1_p1: "Mac bridge now ships as a single-file ESM bundle (MobileLink-bridge-macos.tar.gz), eliminating npm ci on target Macs.",
+          cl_1_p2: "Added one-line install.sh (download, SHA-256 verification, and launchd setup) alongside uninstall-mac.sh.",
+          cl_1_p3: "Split release artifacts into bridge bundle, Android ARM64 APK, SHA256SUMS, and source archive with unified mobilelink naming.",
+          cl_2_t: "Incremental streaming & build resource caps",
+          cl_2_p1: "Switched thread updates to incremental domain events, cutting a 400-line window payload from ~368 KB to ~0.3 KB.",
+          cl_2_p2: "Added short-TTL caching and request coalescing for Git status, plus deep comparison for catalog updates.",
+          cl_2_p3: "Added build-resources.sh and npm run deps to cap Gradle, Kotlin, and Ninja concurrency and peak memory.",
+          cl_3_t: "Antigravity engine & mobile enhancements",
+          cl_3_p1: "Added Antigravity engine with IDE & CLI session indexing, ACP model/reasoning discovery, 4 permission modes, and mobile approval cards.",
+          cl_3_p2: "Added mobile review summary sheets, Mac Admin (devices, cron jobs, and terminal), and Mark All as Read.",
+          cl_3_p3: "Added Antigravity token usage tracking and hardened Android background sync and lock-screen notifications.",
           dir_title: "Resources & navigation",
           dir_sub: "Explore the product tour, setup guide, or GitHub repository.",
           dir_1_t: "中文产品导览",
