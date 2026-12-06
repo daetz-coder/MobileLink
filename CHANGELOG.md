@@ -2,6 +2,25 @@
 
 按日期记录 MobileLink 的版本更新，最新条目在最上方。
 
+## 2026-12-06
+
+**版本：2.4.4（分发结构更新）**
+
+### 分发与目录结构
+
+- Mac 桥接运行时代码独立到 `bridge/`，测试移到 `tests/`，构建与打包脚本移到 `tools/`，移除混杂的 `scripts/` 目录。
+- 安装脚本只部署 `bridge/`，不再把测试、Android 构建和打包脚本复制到用户运行目录。
+- 新增 `MobileLink-bridge-macos.tar.gz`：桥接服务打成单文件 ESM，目标 Mac 无需 `npm ci`。
+- 发布产物拆分为桥接包、`MobileLink-android-arm64.apk`、`SHA256SUMS` 和 `MobileLink-source.tar.gz`；源码归档保留完整源码与许可清单，但排除宣传媒体写入库。
+- CI 拆成 bridge 与 apk 两个 job，桥接包不再依赖 Android 工具链。
+
+### 命名与兼容
+
+- 对外标识统一为 `mobilelink`：包名、默认状态目录 `~/.mobilelink`、LaunchAgent `com.mobilelink.bridge`、日志目录和环境变量 `MOBILELINK_*`。
+- 旧状态目录 `~/.mobilecodex`、旧环境变量和旧 LaunchAgent 保持兼容；安装脚本会停止并移除旧服务。
+- URL Scheme 改为 `mobilelink` / `mobilelink-dev` / `mobilelink-preview`，同时继续接受 `t3code` 系列链接。
+- 清理废弃的 `dist/`、上游残留 app 目录和旧构建产物；宣传图移到 `docs/marketing/`。
+
 ## 2026-12-05
 
 **版本：2.4.4**

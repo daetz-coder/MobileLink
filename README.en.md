@@ -106,7 +106,7 @@ The outputs land in `output/`: `MobileLink-bridge-macos.tar.gz` (a single-file b
 | --- | --- |
 | [bridge/](bridge/) (entry: [server.mjs](bridge/server.mjs)) | Mac pairing, agent adapters, chat subscriptions, and desktop queues |
 | [upstream/t3code/apps/mobile/](upstream/t3code/apps/mobile/) | Native Android and iOS clients |
-| `tools/distribution/` in builds that ship the complete bundle | Packaging, license inventories, and APK verification |
+| `tools/distribution/` | Packaging the bridge, APK, and source archive; license inventories; APK verification |
 
 Test the bridge from the repository root.
 

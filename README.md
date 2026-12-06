@@ -108,7 +108,7 @@ npm run distribution
 | --- | --- |
 | [bridge/](bridge/)（入口 [server.mjs](bridge/server.mjs)） | Mac 端配对、引擎适配、会话订阅和桌面队列 |
 | [upstream/t3code/apps/mobile/](upstream/t3code/apps/mobile/) | Android 与 iOS 原生客户端 |
-| `tools/distribution/`（提供统一打包的版本） | 组装统一包、生成许可清单、校验 APK |
+| `tools/distribution/` | 组装桥接包、APK 与源码归档，生成许可清单并校验 APK |
 
 验证 Mac 服务：
 
