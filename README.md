@@ -5,6 +5,7 @@
   <p><strong>简体中文</strong> · <a href="README.en.md" lang="en">English</a></p>
   <p>
     <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android APK 构建状态" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg?branch=main"></a>
+    <a href="https://github.com/daetz-coder/MobileLink/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?labelColor=263d33"></a>
     <a href="#快速开始"><img alt="Mac 桥接服务" src="https://img.shields.io/badge/Host-macOS-dde8da?labelColor=263d33"></a>
     <a href="#统一分发"><img alt="Android ARM64 测试 APK" src="https://img.shields.io/badge/Android-ARM64-dde8da?labelColor=263d33"></a>
     <a href="#统一分发"><img alt="iOS 源码构建" src="https://img.shields.io/badge/iOS-%E6%BA%90%E7%A0%81%E6%9E%84%E5%BB%BA-e7e9e3?labelColor=263d33"></a>

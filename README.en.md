@@ -5,6 +5,7 @@
   <p><a href="README.md" lang="zh-Hans">简体中文</a> · <strong>English</strong></p>
   <p>
     <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android APK build status" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg?branch=main"></a>
+    <a href="https://github.com/daetz-coder/MobileLink/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?labelColor=263d33"></a>
     <a href="#quick-start"><img alt="macOS bridge" src="https://img.shields.io/badge/Host-macOS-dde8da?labelColor=263d33"></a>
     <a href="#builds-and-distribution"><img alt="Android ARM64 test APK" src="https://img.shields.io/badge/Android-ARM64-dde8da?labelColor=263d33"></a>
     <a href="#builds-and-distribution"><img alt="iOS build from source" src="https://img.shields.io/badge/iOS-source%20build-e7e9e3?labelColor=263d33"></a>
