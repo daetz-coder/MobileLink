@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="MobileLink 把 Mac 上 Codex、Claude Code 和 DeepSeek Harness 的会话、消息和待办队列放到手机上。">
+  <meta name="description" content="MobileLink 把 Mac 上 Codex、Claude Code、Antigravity 和 DeepSeek Harness 的会话、审批和待办队列放到手机上。">
   <title>MobileLink</title>
   <link rel="icon" href="showcase/icon.png">
   <style>
@@ -581,7 +581,7 @@
       <p class="hero-kicker">MobileLink 2.4.4</p>
       <h1 data-i18n="hero_title">Mac 上的开发 Agent，现在随身同行。</h1>
       <p class="hero-sub" data-i18n="hero_sub">
-        将 Mac 上运行的 Codex、Claude Code 与 DeepSeek Harness 会话、审批与待办队列无缝带到手机上。
+        将 Mac 上运行的 Codex、Claude Code、Antigravity 与 DeepSeek Harness 会话、审批与待办队列无缝带到手机上。
       </p>
       <div class="hero-cta">
         <a class="btn btn-blue" href="#downloads" data-i18n="hero_btn_dl">下载安装包</a>
@@ -698,12 +698,12 @@
     <section class="band-white" id="engines">
       <div class="container">
         <div class="section-header">
-          <h2 data-i18n="eng_title">三大引擎，统一体验</h2>
+          <h2 data-i18n="eng_title">四大引擎，统一体验</h2>
           <p data-i18n="eng_sub">所有模型凭证与本地工具链均保留在你自己的 Mac 上。</p>
         </div>
 
         <div class="bento">
-          <article class="bento-tile">
+          <article class="bento-tile wide">
             <div>
               <h3>Codex</h3>
               <p data-i18n="eng_codex">读取桌面会话历史与工具输出，随时发送消息或附件，支持在执行前编辑或撤回已排队指令。</p>
@@ -711,7 +711,7 @@
             <span class="bento-note" data-i18n="eng_codex_note">桌面共享后台直连</span>
           </article>
 
-          <article class="bento-tile">
+          <article class="bento-tile wide">
             <div>
               <h3>Claude Code</h3>
               <p data-i18n="eng_claude">继续本地会话、发送附件并响应交互审批，可在对话设置内切换监督或自动接受编辑模式。</p>
@@ -719,7 +719,15 @@
             <span class="bento-note" data-i18n="eng_claude_note">原生会话与审批支持</span>
           </article>
 
-          <article class="bento-tile">
+          <article class="bento-tile wide">
+            <div>
+              <h3>Antigravity</h3>
+              <p data-i18n="eng_ag">同时索引 IDE 与 CLI 会话历史，通过 ACP 动态发现模型与推理强度，支持 4 档权限模式、手机端工具审批卡片与 Token 用量统计。</p>
+            </div>
+            <span class="bento-note" data-i18n="eng_ag_note">IDE &amp; CLI 双目录 + ACP 实时审批</span>
+          </article>
+
+          <article class="bento-tile wide">
             <div>
               <h3>DeepSeek Harness</h3>
               <p data-i18n="eng_dsh">从同一项目列表新建或继续对话，管理待处理队列并处理单次审批。</p>
@@ -730,15 +738,15 @@
           <article class="bento-tile wide">
             <div>
               <h3 data-i18n="feat_1_t">代码差异与跨 Agent 复核</h3>
-              <p data-i18n="feat_1_d">任务完成后在手机直接查看变更文件的 Git 差异与测试记录，一键带着原分支与报告交给另一个 Agent 复核。</p>
+              <p data-i18n="feat_1_d">任务完成后在手机直接查看变更文件的 Git 差异、测试记录与会话审查结果，一键带着原分支与报告交给另一个 Agent 复核。</p>
             </div>
-            <span class="bento-note" data-i18n="feat_1_n">无需来回复制粘贴上下文</span>
+            <span class="bento-note" data-i18n="feat_1_n">增量流式同步 · 无需复制粘贴上下文</span>
           </article>
 
           <article class="bento-tile wide">
             <div>
-              <h3 data-i18n="feat_2_t">多线路连接、锁屏通知与用量统计</h3>
-              <p data-i18n="feat_2_d">支持 Tailscale 私网 HTTPS、局域网、云服务器中转与 SSH 隧道；有审批或失败时推送提醒，并可按 Agent 查看 Token 用量。</p>
+              <h3 data-i18n="feat_2_t">多线路连接、Mac 管理与锁屏通知</h3>
+              <p data-i18n="feat_2_d">支持 Tailscale 私网 HTTPS、局域网、云服务器中转与 SSH 隧道；内置 Mac Admin 查看设备、定时任务与终端，有审批或失败时推送提醒并统计四大引擎 Token 用量。</p>
             </div>
             <span class="bento-note" data-i18n="feat_2_n">手机锁屏后 Mac 端任务继续运行</span>
           </article>
@@ -872,7 +880,7 @@
           nav_directory: "导航",
           nav_cta: "获取",
           hero_title: "Mac 上的开发 Agent，现在随身同行。",
-          hero_sub: "将 Mac 上运行的 Codex、Claude Code 与 DeepSeek Harness 会话、审批与待办队列无缝带到手机上。",
+          hero_sub: "将 Mac 上运行的 Codex、Claude Code、Antigravity 与 DeepSeek Harness 会话、审批与待办队列无缝带到手机上。",
           hero_btn_dl: "下载安装包",
           hero_btn_video: "观看演示短片 ›",
           tab_1: "项目总览",
@@ -892,19 +900,21 @@
           dl_btn: "下载",
           dl_guide: "构建指南",
           verify_label: "校验下载文件的 SHA-256 完整性",
-          eng_title: "三大引擎，统一体验",
+          eng_title: "四大引擎，统一体验",
           eng_sub: "所有模型凭证与本地工具链均保留在你自己的 Mac 上。",
           eng_codex: "读取桌面会话历史与工具输出，随时发送消息或附件，支持在执行前编辑或撤回已排队指令。",
           eng_codex_note: "桌面共享后台直连",
           eng_claude: "继续本地会话、发送附件并响应交互审批，可在对话设置内切换监督或自动接受编辑模式。",
           eng_claude_note: "原生会话与审批支持",
+          eng_ag: "同时索引 IDE 与 CLI 会话历史，通过 ACP 动态发现模型与推理强度，支持 4 档权限模式、手机端工具审批卡片与 Token 用量统计。",
+          eng_ag_note: "IDE & CLI 双目录 + ACP 实时审批",
           eng_dsh: "从同一项目列表新建或继续对话，管理待处理队列并处理单次审批。",
           eng_dsh_note: "局域网网关适配",
           feat_1_t: "代码差异与跨 Agent 复核",
-          feat_1_d: "任务完成后在手机直接查看变更文件的 Git 差异与测试记录，一键带着原分支与报告交给另一个 Agent 复核。",
-          feat_1_n: "无需来回复制粘贴上下文",
-          feat_2_t: "多线路连接、锁屏通知与用量统计",
-          feat_2_d: "支持 Tailscale 私网 HTTPS、局域网、云服务器中转与 SSH 隧道；有审批或失败时推送提醒，并可按 Agent 查看 Token 用量。",
+          feat_1_d: "任务完成后在手机直接查看变更文件的 Git 差异、测试记录与会话审查结果，一键带着原分支与报告交给另一个 Agent 复核。",
+          feat_1_n: "增量流式同步 · 无需复制粘贴上下文",
+          feat_2_t: "多线路连接、Mac 管理与锁屏通知",
+          feat_2_d: "支持 Tailscale 私网 HTTPS、局域网、云服务器中转与 SSH 隧道；内置 Mac Admin 查看设备、定时任务与终端，有审批或失败时推送提醒并统计四大引擎 Token 用量。",
           feat_2_n: "手机锁屏后 Mac 端任务继续运行",
           qs_title: "三步连上你的 Mac",
           qs_sub: "保持 Mac 登录、唤醒并在线即可。",
@@ -936,7 +946,7 @@
           nav_directory: "Directory",
           nav_cta: "Get",
           hero_title: "Your Mac coding agents, now in your pocket.",
-          hero_sub: "Bring your Mac Codex, Claude Code, and DeepSeek Harness sessions, approvals, and prompt queues to your phone.",
+          hero_sub: "Bring your Mac Codex, Claude Code, Antigravity, and DeepSeek Harness sessions, approvals, and prompt queues to your phone.",
           hero_btn_dl: "Download",
           hero_btn_video: "Watch walkthrough ›",
           tab_1: "Overview",
@@ -956,19 +966,21 @@
           dl_btn: "Download",
           dl_guide: "Build Guide",
           verify_label: "Verify SHA-256 checksums for downloaded files",
-          eng_title: "Three engines, one experience",
+          eng_title: "Four engines, one experience",
           eng_sub: "All model logins and local tools stay on your Mac.",
           eng_codex: "Read desktop history and tool output, send text or attachments, and edit or cancel queued prompts before they run.",
           eng_codex_note: "Desktop shared daemon",
           eng_claude: "Continue local sessions, send attachments, respond to approvals, and switch permission modes from chat settings.",
           eng_claude_note: "Native session & approval support",
+          eng_ag: "Indexes both IDE and CLI sessions, discovers models and reasoning levels via ACP, and supports 4 permission modes, mobile approval cards, and token usage.",
+          eng_ag_note: "IDE & CLI + ACP live approvals",
           eng_dsh: "Start or continue Harness chats from the same project list, manage queues, and handle approvals.",
           eng_dsh_note: "LAN gateway integration",
           feat_1_t: "Git diffs and agent handoff",
-          feat_1_d: "Inspect changed files and test results on your phone, then pass the branch and report to another agent for review.",
-          feat_1_n: "No manual copy-pasting",
-          feat_2_t: "Flexible routes, alerts, and usage",
-          feat_2_d: "Connect over Tailscale HTTPS, LAN, cloud relay, or SSH tunnel. Get lock-screen alerts and track token usage by provider.",
+          feat_1_d: "Inspect changed files, test results, and review summaries on your phone, then pass the branch and report to another agent.",
+          feat_1_n: "Incremental streaming · No copy-pasting",
+          feat_2_t: "Flexible routes, Mac Admin & alerts",
+          feat_2_d: "Connect over Tailscale HTTPS, LAN, cloud relay, or SSH tunnel. Manage Mac devices, scheduled tasks, and terminal, with lock-screen alerts and 4-engine token usage.",
           feat_2_n: "Tasks keep running when locked",
           qs_title: "Connect in three steps",
           qs_sub: "Keep your Mac signed in, awake, and online.",
