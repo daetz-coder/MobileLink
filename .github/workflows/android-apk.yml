@@ -1,8 +1,26 @@
-name: MobileLink Android APK
+name: MobileLink release artifacts
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run bridge:dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MobileLink-bridge-macos
+          path: output/MobileLink-bridge-macos.tar.gz
+          if-no-files-found: error
+
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -31,7 +49,7 @@ jobs:
         run: |
           npm install --global "$(node -p 'require("./package.json").packageManager')"
           pnpm install --frozen-lockfile
-      - name: Build and verify unified distribution
+      - name: Build and verify release artifacts
         working-directory: .
         run: |
           npm ci
@@ -39,14 +57,13 @@ jobs:
           npm run distribution
       - uses: actions/upload-artifact@v4
         with:
-          name: MobileLink-complete-arm64
-          path: output/MobileLink-complete-arm64.tar.gz
+          name: MobileLink-android-arm64
+          path: |
+            output/MobileLink-android-arm64.apk
+            output/SHA256SUMS
           if-no-files-found: error
-      - name: Preserve standalone APK download
-        working-directory: upstream/t3code/apps/mobile/android/app/build/outputs/apk/release
-        run: cp app-release.apk MobileLink-arm64-test.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: MobileLink-Android-arm64-test
-          path: upstream/t3code/apps/mobile/android/app/build/outputs/apk/release/MobileLink-arm64-test.apk
+          name: MobileLink-source
+          path: output/MobileLink-source.tar.gz
           if-no-files-found: error

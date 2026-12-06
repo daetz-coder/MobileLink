@@ -71,7 +71,7 @@ node bridge/harness-setup.mjs status
 
 ### Android 测试版
 
-MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。在本仓库的 GitHub Actions 中手动运行 **MobileLink Android APK**，成功后从该次运行的 Artifacts 下载并解压 `MobileLink-Android-arm64-test`。APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，仅用于内部安装验证。
+MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。在本仓库的 GitHub Actions 中手动运行 **MobileLink release artifacts**，该工作流同时产出 `MobileLink-bridge-macos`、`MobileLink-android-arm64` 和 `MobileLink-source` 三个 Artifact；Android 包内附 `SHA256SUMS`。APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，仅用于内部安装验证。
 
 ### Android 本机构建与调试
 
