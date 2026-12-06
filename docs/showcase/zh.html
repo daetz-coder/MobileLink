@@ -56,7 +56,7 @@
   <section id="setup">
     <div><h2>怎么连上自己的 Mac</h2><p>用配对码连接 Mac。Agent 在 Mac 上运行，沿用你已经配好的模型登录、网络和开发工具。</p></div>
     <ol>
-      <li><h3>在 Mac 上启动桥接服务</h3><p>从 Releases 下载桥接包（或使用源码仓库），运行安装脚本，让 Mac 保持唤醒和在线。</p><code>bash install-mac.sh</code></li>
+      <li><h3>在 Mac 上启动桥接服务</h3><p>运行 Releases 中的一键安装脚本，或解压桥接包后运行安装脚本。让 Mac 保持唤醒和在线。</p><code>curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/install.sh | bash</code></li>
       <li><h3>安装手机客户端，选一条线路</h3><p>Android 提供已签名的 ARM64 APK，iOS 可以用 Xcode 构建。可以走局域网或 Tailscale 私网 HTTPS，也可以用云服务器中转或 SSH 隧道。</p><a href="https://github.com/daetz-coder/MobileLink/releases/latest">下载 Android 安装包</a> · <a href="https://github.com/daetz-coder/MobileLink/tree/HEAD/upstream/t3code/apps/mobile#readme">iOS 构建指南</a></li>
       <li><h3>输入地址和配对码</h3><p>连上后，打开一个项目，选回你要继续的对话。</p><a href="https://github.com/daetz-coder/MobileLink#readme">完整配置说明</a></li>
     </ol>

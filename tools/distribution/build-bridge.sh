@@ -52,4 +52,6 @@ if [[ -f "$sums" ]]; then
 fi
 (cd "$out" && shasum -a 256 MobileLink-bridge-macos.tar.gz) >> "$tmp_sums"
 mv "$tmp_sums" "$sums"
+cp "$root/tools/install.sh" "$out/install.sh"
+cp "$root/tools/uninstall-mac.sh" "$out/uninstall-mac.sh"
 printf '%s\n' "$out/MobileLink-bridge-macos.tar.gz"

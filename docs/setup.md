@@ -18,7 +18,13 @@ Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列�
 
 原生 App 提供简体中文和英文。连接 Mac 时使用该 Mac 的配对码。
 
-从源码安装 Mac 服务使用 `bash tools/install-mac.sh`；使用桥接包时在解压目录运行 `bash install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
+推荐一键安装：
+
+```sh
+curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/install.sh | bash
+```
+
+离线使用或想先检查脚本时，解压 `MobileLink-bridge-macos.tar.gz` 后运行 `bash install-mac.sh`。从源码安装使用 `bash tools/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
 
 安装移动端依赖后，设置 `CHECK_HOST` 为已部署服务地址，运行 `node upstream/t3code/apps/mobile/scripts/check-mobilecodex-host.mjs` 可验证 T3 原版数据格式和分页。运行 `node tools/native-roundtrip.mjs` 会创建临时目录和隔离的桌面会话，验证追加更正、编辑队列及版本冲突，并归档该测试会话。
 
@@ -75,6 +81,12 @@ bash tools/uninstall-mac.sh
 
 # 连同状态目录和日志一起删除
 bash tools/uninstall-mac.sh --purge-state
+```
+
+使用一键安装的用户可以直接运行：
+
+```sh
+curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/uninstall-mac.sh | bash
 ```
 
 使用桥接包时，在解压目录把上面命令中的 `tools/` 换成当前目录，即 `bash uninstall-mac.sh`。

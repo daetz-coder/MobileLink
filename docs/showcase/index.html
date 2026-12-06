@@ -56,7 +56,7 @@
   <section id="setup">
     <div><h2>Get connected</h2><p>Pair directly with your Mac using a code. The Mac runs the agents using the model login, network and development tools you already set up.</p></div>
     <ol>
-      <li><h3>Start the Mac bridge</h3><p>Download the bridge package from Releases (or use a source checkout) and run the install script. Keep the Mac awake and online.</p><code>bash install-mac.sh</code></li>
+      <li><h3>Start the Mac bridge</h3><p>Run the one-line installer from Releases, or extract the bridge package and run its install script. Keep the Mac awake and online.</p><code>curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/install.sh | bash</code></li>
       <li><h3>Install the mobile client and choose a route</h3><p>Android has a signed ARM64 APK on Releases. The iOS client can be built with Xcode. Set up private HTTPS on the same network or over Tailscale, a cloud relay, or an SSH tunnel.</p><a href="https://github.com/daetz-coder/MobileLink/releases/latest">Download for Android</a> · <a href="https://github.com/daetz-coder/MobileLink/tree/HEAD/upstream/t3code/apps/mobile#readme">iOS build guide</a></li>
       <li><h3>Enter the address and pairing code</h3><p>Once connected, open a project and pick a chat to continue.</p><a href="https://github.com/daetz-coder/MobileLink#readme">Full setup instructions</a></li>
     </ol>

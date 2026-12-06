@@ -61,11 +61,13 @@
 
 1. **准备客户端和服务端。** 从 [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest) 下载最新版本；如果还没有发布版本，可按[统一分发](#统一分发)在本地构建。下载 `MobileLink-bridge-macos.tar.gz` 和 `MobileLink-android-arm64.apk`：手机上安装 APK，Mac 上解开桥接包并进入解出的 `MobileLink/`。从源码开始时，在仓库根目录执行 `npm run deps`。
 
-2. **启动 Mac 桥接服务。** 在桥接包目录执行 `bash install-mac.sh`；从源码安装时执行：
+2. **启动 Mac 桥接服务。** 推荐一键安装，脚本会下载最新桥接包、校验 SHA256 并注册登录服务：
 
    ```sh
-   bash tools/install-mac.sh
+   curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/install.sh | bash
    ```
+
+   离线使用或想先检查脚本时，下载 `MobileLink-bridge-macos.tar.gz`，解压后运行 `bash install-mac.sh`；从源码安装时执行 `bash tools/install-mac.sh`。
 
    服务默认监听 `127.0.0.1:3773`。可通过局域网 HTTPS、Tailscale 或 SSH 反向代理访问该地址，具体连接方式见 [手机连接同一台 Mac](docs/setup.md#手机连接同一台-mac)。保持 Mac 登录、唤醒并在线。
 
@@ -91,7 +93,7 @@ Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 
 
 | 你需要什么 | 对应交付物 |
 | --- | --- |
-| 在一台新 Mac 和一部 Android 手机上使用 | `MobileLink-bridge-macos.tar.gz`（Mac 桥接服务，解压后在目录内运行 `bash install-mac.sh`）与 `MobileLink-android-arm64.apk` |
+| 在一台新 Mac 和一部 Android 手机上使用 | Mac 端运行 `install.sh` 一键安装，或下载 `MobileLink-bridge-macos.tar.gz` 离线安装；手机安装 `MobileLink-android-arm64.apk` |
 | 已有 Mac 服务，只更新 Android | `MobileLink-android-arm64.apk` 与 `SHA256SUMS` |
 | 在 iPhone 上使用 | 通过 Xcode 和自己的 Apple 签名配置构建 iOS 源码；iOS 真机安装与运行仍待验证 |
 | 审计、离线构建或合规归档 | `MobileLink-source.tar.gz`，含完整源码、锁文件、许可清单和 APK |
@@ -103,7 +105,7 @@ npm run deps
 npm run distribution
 ```
 
-产物位于 `output/`：`MobileLink-bridge-macos.tar.gz`（单文件桥接服务，目标机无需 npm install）、`MobileLink-android-arm64.apk`、`SHA256SUMS` 和 `MobileLink-source.tar.gz`。生成 APK 需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。只更新桥接包时运行 `npm run bridge:dist`，不需要 Android 工具链。在包含这些文件的目录运行 `shasum -a 256 -c SHA256SUMS` 可同时校验桥接包、APK 和源码归档。仓库内的 Actions 工作流默认停用，需要时可手动启用。[原生客户端开发说明](upstream/t3code/apps/mobile/README.md)
+产物位于 `output/`：`MobileLink-bridge-macos.tar.gz`（单文件桥接服务，目标机无需 npm install）、`MobileLink-android-arm64.apk`、`SHA256SUMS`、`MobileLink-source.tar.gz`，以及供一键安装和卸载使用的 `install.sh`、`uninstall-mac.sh`。生成 APK 需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。只更新桥接包时运行 `npm run bridge:dist`，不需要 Android 工具链。在包含这些文件的目录运行 `shasum -a 256 -c SHA256SUMS` 可同时校验桥接包、APK 和源码归档。仓库内的 Actions 工作流默认停用，需要时可手动启用。[原生客户端开发说明](upstream/t3code/apps/mobile/README.md)
 
 ## 开发与验证
 

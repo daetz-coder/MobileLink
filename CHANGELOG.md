@@ -11,6 +11,7 @@
 - Mac 桥接运行时代码独立到 `bridge/`，测试移到 `tests/`，构建与打包脚本移到 `tools/`，移除混杂的 `scripts/` 目录。
 - 安装脚本只部署 `bridge/`，不再把测试、Android 构建和打包脚本复制到用户运行目录。
 - 新增 `MobileLink-bridge-macos.tar.gz`：桥接服务打成单文件 ESM，目标 Mac 无需 `npm ci`。
+- 新增 `install.sh` 一键安装（下载、SHA256 校验、注册登录服务）和对应的 `uninstall-mac.sh` 一键卸载。
 - 发布产物拆分为桥接包、`MobileLink-android-arm64.apk`、`SHA256SUMS` 和 `MobileLink-source.tar.gz`；源码归档保留完整源码与许可清单，但排除宣传媒体。
 - 仓库保留 bridge 与 apk 两个构建工作流，但默认停用；发布改为本地构建后上传 GitHub Releases，桥接包不再依赖 Android 工具链。
 
