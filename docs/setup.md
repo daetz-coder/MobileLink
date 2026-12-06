@@ -61,6 +61,24 @@ node bridge/harness-setup.mjs status
 
 可使用官方 Tailscale App，或在 Mac 安装 `brew install tailscale` 后自行以独立状态目录运行用户态节点，再用 `tailscale serve` 发布服务。若 Mac 已配置本地 HTTP 代理，首次启动专用节点时可传入代理参数。
 
+## 停止、重启与卸载
+
+```sh
+# 重启桥接服务
+launchctl kickstart -k gui/$(id -u)/com.mobilelink.bridge
+
+# 查看错误日志
+tail -f ~/Library/Logs/MobileLink/server.err
+
+# 停止并移除服务和运行目录，保留配对码、队列状态与日志
+bash tools/uninstall-mac.sh
+
+# 连同状态目录和日志一起删除
+bash tools/uninstall-mac.sh --purge-state
+```
+
+使用桥接包时，在解压目录把上面命令中的 `tools/` 换成当前目录，即 `bash uninstall-mac.sh`。
+
 ## 构建与运行
 
 使用 Node 24 和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support 并启动登录服务；使用桥接包时在解压目录运行 `bash install-mac.sh`。开发时可设置 PORT、PUBLIC_ORIGIN 和 `MOBILELINK_STATE` 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。

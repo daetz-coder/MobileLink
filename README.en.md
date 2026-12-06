@@ -17,6 +17,7 @@
   </p>
   <p>
     <a href="docs/showcase/tour/tour.mp4"><img alt="55.5-second walkthrough" src="https://img.shields.io/badge/Demo-55.5s-dde8da?labelColor=263d33"></a>
+    <a href="LICENSE"><img alt="MobileLink is MIT licensed" src="https://img.shields.io/badge/MobileLink-MIT-e8d9c8?labelColor=54463a"></a>
     <a href="#licenses-and-third-party-notices"><img alt="Upstream T3 Code is MIT licensed" src="https://img.shields.io/badge/T3%20Code%20upstream-MIT-e7e9e3?labelColor=263d33"></a>
     <a href="#issues-and-pull-requests"><img alt="Issues and pull requests" src="https://img.shields.io/badge/Contribute-Issues%20%26%20PRs-dde8da?labelColor=263d33"></a>
   </p>
@@ -58,7 +59,7 @@ The three main screens below were captured on an Android device. Riley and the T
 
 To resume your first Codex chat, use a Mac with Node.js 24, npm, and a signed-in Codex desktop backend, plus an ARM64 Android phone. Join both devices to the same Tailscale network and enable MagicDNS and HTTPS. [Other connection options (Chinese)](docs/setup.md#手机连接同一台-mac)
 
-1. **Prepare the client and bridge.** Download `MobileLink-bridge-macos.tar.gz` and `MobileLink-android-arm64.apk`: install the APK on the phone, and extract the bridge package on the Mac and enter the resulting `MobileLink/` folder. From a source checkout, run `npm run deps` at the repository root. [Builds and distribution](#builds-and-distribution)
+1. **Prepare the client and bridge.** Download `MobileLink-bridge-macos.tar.gz` and `MobileLink-android-arm64.apk` from [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest): install the APK on the phone, and extract the bridge package on the Mac and enter the resulting `MobileLink/` folder. From a source checkout, run `npm run deps` at the repository root. [Builds and distribution](#builds-and-distribution)
 2. **Start the Mac bridge.** In the bridge package folder, run `bash install-mac.sh`. From a source checkout, run this command on your Mac.
 
    ```sh
@@ -83,6 +84,8 @@ This table describes a development build with all three adapters.
 The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, or Harness LAN gateway. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and connection setup (Chinese)](docs/setup.md)
 
 ## Builds and distribution
+
+Stable builds are published on [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest); pushing a `v*` tag builds and attaches the bridge package, APK, `SHA256SUMS`, and source archive.
 
 | What you need | Where to start |
 | --- | --- |
@@ -142,7 +145,7 @@ Use a physical Android device connected over USB. Confirm it is authorized and o
 | Component | Licensing |
 | --- | --- |
 | Upstream T3 Code | MIT. Retain the copyright and license notices when reusing or redistributing covered code. T3 names and marks follow the upstream trademark policy. [MIT license](upstream/t3code/LICENSE) · [Trademark policy](upstream/t3code/TRADEMARK.md) |
-| Original MobileLink code | A top-level open-source license is pending. Reuse, redistribution, and commercial use of that original code depend on permission from its rights holders. [Original code and provenance (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
+| Original MobileLink code | MIT. Retain the copyright and license notice when reusing or redistributing it. [LICENSE](LICENSE) · [Original code and provenance (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
 | Third-party dependencies, fonts, icons, and SDKs | Each component follows its own license, attribution requirements, or service terms. [Third-party notices (Chinese)](THIRD-PARTY-NOTICES.md) |
 
 ## Credits

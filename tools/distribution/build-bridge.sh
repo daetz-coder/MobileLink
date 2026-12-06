@@ -23,10 +23,12 @@ bundle() {
 bundle "$root/bridge/server.mjs" "$pkg/bridge.mjs"
 bundle "$root/bridge/harness-setup.mjs" "$pkg/harness-setup.mjs"
 
-version=$(node -p "require('./package.json').version")
+version="${MOBILELINK_VERSION#v}"
+[[ -n "$version" ]] || version=$(node -p "require('./package.json').version")
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 printf '%s+%s\n' "$version" "$commit" > "$pkg/VERSION"
 cp "$root/tools/install-mac.sh" "$pkg/install-mac.sh"
+cp "$root/tools/uninstall-mac.sh" "$pkg/uninstall-mac.sh"
 cp "$root/THIRD-PARTY-NOTICES.md" "$pkg/THIRD-PARTY-NOTICES.md"
 cat > "$pkg/README.txt" <<'TXT'
 MobileLink Mac bridge
@@ -36,6 +38,7 @@ MobileLink Mac bridge
    并在 ~/Library/LaunchAgents/com.mobilelink.bridge.plist 注册登录启动。
 3. 配对码位于 ~/.mobilelink/pairing-key（旧版 ~/.mobilecodex 目录会自动继续使用）。
 4. Harness 用户可在本目录运行：node harness-setup.mjs pair http://127.0.0.1:<端口>
+5. 卸载：bash uninstall-mac.sh；彻底清理状态：bash uninstall-mac.sh --purge-state
 
 安装与连接说明见 https://github.com/daetz-coder/MobileLink/blob/main/docs/setup.md
 TXT

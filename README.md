@@ -17,6 +17,7 @@
   </p>
   <p>
     <a href="docs/showcase/tour/tour.mp4"><img alt="55.5 秒操作演示" src="https://img.shields.io/badge/Demo-55.5s-dde8da?labelColor=263d33"></a>
+    <a href="LICENSE"><img alt="MobileLink 采用 MIT" src="https://img.shields.io/badge/MobileLink-MIT-e8d9c8?labelColor=54463a"></a>
     <a href="#开源许可与第三方声明"><img alt="T3 Code 上游代码采用 MIT" src="https://img.shields.io/badge/T3%20Code%20%E4%B8%8A%E6%B8%B8-MIT-e7e9e3?labelColor=263d33"></a>
     <a href="#问题反馈与-pr"><img alt="问题反馈和 PR" src="https://img.shields.io/badge/Contribute-Issues%20%26%20PRs-dde8da?labelColor=263d33"></a>
   </p>
@@ -58,7 +59,7 @@
 
 下面用 **Android ARM64 手机、Mac 和 Tailscale 私网** 接续第一条 Codex 会话。Mac 需要 Node.js 24、npm 和已登录的 Codex 桌面共享后台。先让两台设备加入同一个 Tailscale 私网，并启用 MagicDNS 和 HTTPS。其他连接方式见[配置指南](docs/setup.md#手机连接同一台-mac)。
 
-1. **准备客户端和服务端。** 下载 `MobileLink-bridge-macos.tar.gz` 和 `MobileLink-android-arm64.apk`：手机上安装 APK，Mac 上解开桥接包并进入解出的 `MobileLink/`。从源码开始时，在仓库根目录执行 `npm run deps`；生成发行包见[统一分发](#统一分发)。
+1. **准备客户端和服务端。** 从 [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest) 下载 `MobileLink-bridge-macos.tar.gz` 和 `MobileLink-android-arm64.apk`：手机上安装 APK，Mac 上解开桥接包并进入解出的 `MobileLink/`。从源码开始时，在仓库根目录执行 `npm run deps`；生成发行包见[统一分发](#统一分发)。
 
 2. **启动 Mac 桥接服务。** 在桥接包目录执行 `bash install-mac.sh`；从源码安装时执行：
 
@@ -85,6 +86,8 @@
 Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 socket、Claude Code CLI 和 Harness 局域网网关。手机订阅项目与会话更新；打开消息中的文件链接时，服务只读取该会话工作区内的文件。[引擎配对与连接说明](docs/setup.md)
 
 ## 统一分发
+
+稳定版本从 [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest) 下载；推送 `v*` 标签会自动构建并挂载桥接包、APK、`SHA256SUMS` 和源码归档。
 
 | 你需要什么 | 对应交付物 |
 | --- | --- |
@@ -144,7 +147,7 @@ Android 调试使用 USB 真机，先用 `adb devices -l` 确认设备在线且�
 | 内容 | 许可说明 |
 | --- | --- |
 | T3 Code 上游代码 | 采用 MIT，复用及再分发时保留适用的版权声明和许可文本，名称和标识适用上游商标政策。[MIT 许可原文](upstream/t3code/LICENSE) · [商标政策](upstream/t3code/TRADEMARK.md) |
-| MobileLink 原创部分 | 顶层开源协议尚待权利人确定，原创部分的复用、再分发和商业使用以权利人授权为准。[原创部分与来源说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
+| MobileLink 原创部分 | 采用 MIT，复用和再分发时保留版权与许可声明。[LICENSE](LICENSE) · [原创部分与来源说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分) |
 | 第三方依赖、字体、图标和 SDK | 按各自的许可、署名要求或服务条款使用，原文和来源随相应交付物保留。[第三方许可清单](THIRD-PARTY-NOTICES.md) |
 
 ## 相关项目与致谢
