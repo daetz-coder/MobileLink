@@ -27,6 +27,7 @@
       <dict>
         <key>CFBundleURLSchemes</key>
         <array>
+          <string>mobilelink-dev</string>
           <string>t3code-dev</string>
           <string>io.github.daetzcoder.mobilelink.dev</string>
         </array>

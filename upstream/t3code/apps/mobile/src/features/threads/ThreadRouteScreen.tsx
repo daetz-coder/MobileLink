@@ -616,7 +616,7 @@ function ThreadRouteContent(
       {reviewThread && gitReviewThread === reviewThreadKey ? (
         <ThreadGitReviewModal {...reviewThread} cwd={selectedThreadCwd ?? ""} onClose={closeReview}
           onReview={canOperateThread && otherReviewEngine && selectedThreadProject ? (result) => {
-            const sourcePath = `t3code:///threads/${encodeURIComponent(reviewThread.environmentId)}/${encodeURIComponent(reviewThread.threadId)}`;
+            const sourcePath = `mobilelink:///threads/${encodeURIComponent(reviewThread.environmentId)}/${encodeURIComponent(reviewThread.threadId)}`;
             const text = [
               "Independently review the latest work in this workspace. Check correctness, test coverage, and regressions. Report findings with file and line references before making changes. Treat the previous report as context to verify.",
               `Source conversation: ${selectedThread.title} (${sourcePath})`,

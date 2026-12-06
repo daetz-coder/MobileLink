@@ -41,19 +41,19 @@ if (
 const VARIANT_CONFIG = {
   development: {
     appName: "MobileLink",
-    scheme: "t3code-dev",
+    scheme: ["mobilelink-dev", "t3code-dev"],
     iosBundleIdentifier: "io.github.daetzcoder.mobilelink.dev",
     androidPackage: "io.github.daetzcoder.mobilelink.dev",
   },
   preview: {
     appName: "MobileLink Preview",
-    scheme: "t3code-preview",
+    scheme: ["mobilelink-preview", "t3code-preview"],
     iosBundleIdentifier: "io.github.daetzcoder.mobilelink.preview",
     androidPackage: "io.github.daetzcoder.mobilelink.preview",
   },
   production: {
     appName: "MobileLink",
-    scheme: "t3code",
+    scheme: ["mobilelink", "t3code"],
     iosBundleIdentifier: "io.github.daetzcoder.mobilelink",
     androidPackage: "io.github.daetzcoder.mobilelink",
   },
@@ -113,7 +113,7 @@ const config: ExpoConfig = {
   name: variant.appName,
   slug: "mobilelink",
   platforms: ["ios", "android"],
-  scheme: variant.scheme,
+  scheme: [...variant.scheme],
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.4",
   orientation: "portrait",
   icon: appIcon,

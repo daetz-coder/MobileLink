@@ -5,11 +5,11 @@
     <key>AppGroupId</key>
     <string>group.io.github.daetzcoder.mobilelink.dev</string>
     <key>MainTargetUrlScheme</key>
-    <string>t3code-dev</string>
+    <string>mobilelink-dev</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>$(DEVELOPMENT_LANGUAGE)</string>
     <key>CFBundleDisplayName</key>
-    <string>T3 Code Dev</string>
+    <string>MobileLink Dev</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
