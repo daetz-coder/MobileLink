@@ -5,7 +5,6 @@ if [[ -f "$here/../bridge/server.mjs" ]]; then
   root="$(cd "$here/.." && pwd)"
   source "$root/tools/build-resources.sh"
   mobilelink_apply_build_limits
-  npm ci --prefer-offline --no-audit
   layout=source
 elif [[ -f "$here/bridge.mjs" ]]; then
   root="$here"
@@ -38,6 +37,8 @@ if [[ "$layout" == source ]]; then
 else
   cp "$root/bridge.mjs" "$runtime/bridge.mjs"
   printf '{"private":true,"type":"module"}\n' > "$runtime/package.json"
+  rm -f "$runtime/package-lock.json"
+  rm -rf "$runtime/node_modules"
   entry="$runtime/bridge.mjs"
 fi
 [[ -f "$root/VERSION" ]] && cp "$root/VERSION" "$runtime/VERSION"
