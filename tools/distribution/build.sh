@@ -60,3 +60,4 @@ if [[ "$source_digest" != "$(python3 tools/distribution/package.py --fingerprint
   exit 1
 fi
 python3 tools/distribution/package.py "$apk" "$MOBILELINK_INVENTORY"
+bash "$root/tools/distribution/build-bridge.sh"

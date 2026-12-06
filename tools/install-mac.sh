@@ -7,11 +7,11 @@ if [[ -f "$here/../bridge/server.mjs" ]]; then
   mobilelink_apply_build_limits
   npm ci --prefer-offline --no-audit
   layout=source
-elif [[ -f "$here/bridge.cjs" ]]; then
+elif [[ -f "$here/bridge.mjs" ]]; then
   root="$here"
   layout=bundle
 else
-  echo "找不到桥接服务文件：需要仓库中的 bridge/ 或发行包中的 bridge.cjs。" >&2
+  echo "找不到桥接服务文件：需要仓库中的 bridge/ 或发行包中的 bridge.mjs。" >&2
   exit 1
 fi
 runtime="$HOME/Library/Application Support/MobileCodex/server"
@@ -27,9 +27,9 @@ if [[ "$layout" == source ]]; then
   (cd "$runtime" && npm ci --prefer-offline --omit=dev --no-audit)
   entry="$runtime/bridge/server.mjs"
 else
-  cp "$root/bridge.cjs" "$runtime/bridge.cjs"
-  printf '{"private":true,"type":"commonjs"}\n' > "$runtime/package.json"
-  entry="$runtime/bridge.cjs"
+  cp "$root/bridge.mjs" "$runtime/bridge.mjs"
+  printf '{"private":true,"type":"module"}\n' > "$runtime/package.json"
+  entry="$runtime/bridge.mjs"
 fi
 [[ -f "$root/VERSION" ]] && cp "$root/VERSION" "$runtime/VERSION"
 python3 - "$plist" "$runtime" "$(command -v node)" "$label" "$entry" <<'PY'

@@ -58,9 +58,9 @@
 
 下面用 **Android ARM64 手机、Mac 和 Tailscale 私网** 接续第一条 Codex 会话。Mac 需要 Node.js 24、npm 和已登录的 Codex 桌面共享后台。先让两台设备加入同一个 Tailscale 私网，并启用 MagicDNS 和 HTTPS。其他连接方式见[配置指南](docs/setup.md#手机连接同一台-mac)。
 
-1. **准备客户端和服务端。** 如果拿到统一包，解开 `MobileLink-complete-arm64.tar.gz`，在手机上安装 `android/MobileLink-arm64.apk`，在 Mac 上进入解出的 `MobileLink/`。从源码开始时，在仓库根目录操作；需要生成 APK 时见[统一分发](#统一分发)。
+1. **准备客户端和服务端。** 下载 `MobileLink-bridge-macos.tar.gz` 和 `MobileLink-android-arm64.apk`：手机上安装 APK，Mac 上解开桥接包并进入解出的 `MobileLink/`。从源码开始时，在仓库根目录执行 `npm run deps`；生成发行包见[统一分发](#统一分发)。
 
-2. **启动 Mac 桥接服务。** 在 Mac 上执行：
+2. **启动 Mac 桥接服务。** 在桥接包目录执行 `bash install-mac.sh`；从源码安装时执行：
 
    ```sh
    bash tools/install-mac.sh
@@ -88,18 +88,19 @@ Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 
 
 | 你需要什么 | 对应交付物 |
 | --- | --- |
-| 在一台新 Mac 和一部 Android 手机上使用 | `MobileLink-complete-arm64.tar.gz` 含 Mac 服务与适配器、Android 测试 APK、Android / iOS 客户端源码、锁文件、补丁和许可清单 |
-| 已有 Mac 服务，只更新 Android | 安装 ARM64 测试签名 APK。手动构建成功后，工作流可提供独立的 `MobileLink-Android-arm64-test` Artifact |
+| 在一台新 Mac 和一部 Android 手机上使用 | `MobileLink-bridge-macos.tar.gz`（Mac 桥接服务，解压后在目录内运行 `bash install-mac.sh`）与 `MobileLink-android-arm64.apk` |
+| 已有 Mac 服务，只更新 Android | `MobileLink-android-arm64.apk` 与 `SHA256SUMS` |
 | 在 iPhone 上使用 | 通过 Xcode 和自己的 Apple 签名配置构建 iOS 源码；iOS 真机安装与运行仍待验证 |
+| 审计、离线构建或合规归档 | `MobileLink-source.tar.gz`，含完整源码、锁文件、许可清单和 APK |
 
-使用包含 `tools/distribution/` 的开发源码生成统一包时，需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。在仓库根目录运行：
+在仓库根目录运行：
 
 ```sh
 npm run deps
 npm run distribution
 ```
 
-产物位于 `output/MobileLink-complete-arm64.tar.gz`。解包后可在 `android/` 目录执行 `shasum -a 256 -c SHA256SUMS` 校验 APK。安装服务和构建源码需要访问依赖仓库或备有缓存。[构建工作流](.github/workflows/android-apk.yml) · [原生客户端开发说明](upstream/t3code/apps/mobile/README.md)
+产物位于 `output/`：`MobileLink-bridge-macos.tar.gz`（单文件桥接服务，目标机无需 npm install）、`MobileLink-android-arm64.apk`、`SHA256SUMS` 和 `MobileLink-source.tar.gz`。生成 APK 需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。只更新桥接包时运行 `npm run bridge:dist`，不需要 Android 工具链。校验 APK：`shasum -a 256 -c SHA256SUMS`。[构建工作流](.github/workflows/android-apk.yml) · [原生客户端开发说明](upstream/t3code/apps/mobile/README.md)
 
 ## 开发与验证
 

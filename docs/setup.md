@@ -18,7 +18,7 @@ Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列�
 
 原生 App 提供简体中文和英文。连接 Mac 时使用该 Mac 的配对码。
 
-在 Mac 安装服务使用 `bash tools/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
+从源码安装 Mac 服务使用 `bash tools/install-mac.sh`；使用桥接包时在解压目录运行 `bash install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
 
 安装移动端依赖后，设置 `CHECK_HOST` 为已部署服务地址，运行 `node upstream/t3code/apps/mobile/scripts/check-mobilecodex-host.mjs` 可验证 T3 原版数据格式和分页。运行 `node tools/native-roundtrip.mjs` 会创建临时目录和隔离的桌面会话，验证追加更正、编辑队列及版本冲突，并归档该测试会话。
 
@@ -63,7 +63,7 @@ node bridge/harness-setup.mjs status
 
 ## 构建与运行
 
-使用 Node 24 和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support，启动登录服务。开发时可设置 PORT、PUBLIC_ORIGIN 和 MOBILECODEX_STATE 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
+使用 Node 24 和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support 并启动登录服务；使用桥接包时在解压目录运行 `bash install-mac.sh`。开发时可设置 PORT、PUBLIC_ORIGIN 和 MOBILECODEX_STATE 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
 
 ## 来源
 

@@ -58,8 +58,8 @@ The three main screens below were captured on an Android device. Riley and the T
 
 To resume your first Codex chat, use a Mac with Node.js 24, npm, and a signed-in Codex desktop backend, plus an ARM64 Android phone. Join both devices to the same Tailscale network and enable MagicDNS and HTTPS. [Other connection options (Chinese)](docs/setup.md#手机连接同一台-mac)
 
-1. **Prepare the client and bridge.** If you have the complete package, extract `MobileLink-complete-arm64.tar.gz`, install `android/MobileLink-arm64.apk` on the phone, and open the extracted `MobileLink/` folder on the Mac. If you are using a source checkout, start from its root. [Builds and distribution](#builds-and-distribution)
-2. **Start the Mac bridge.** Run this command on your Mac.
+1. **Prepare the client and bridge.** Download `MobileLink-bridge-macos.tar.gz` and `MobileLink-android-arm64.apk`: install the APK on the phone, and extract the bridge package on the Mac and enter the resulting `MobileLink/` folder. From a source checkout, run `npm run deps` at the repository root. [Builds and distribution](#builds-and-distribution)
+2. **Start the Mac bridge.** In the bridge package folder, run `bash install-mac.sh`. From a source checkout, run this command on your Mac.
 
    ```sh
    bash tools/install-mac.sh
@@ -86,18 +86,19 @@ The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex 
 
 | What you need | Where to start |
 | --- | --- |
-| Mac bridge and Android client together | The development bundle `MobileLink-complete-arm64.tar.gz` includes the bridge, an Android test APK, Android and iOS source, lockfiles, patches, and license notices. |
-| Android client for an existing bridge | Install the test-signed ARM64 APK. Successful manual workflow runs provide a `MobileLink-Android-arm64-test` artifact. |
+| A new Mac and an Android phone | `MobileLink-bridge-macos.tar.gz` (the Mac bridge; run `bash install-mac.sh` inside the extracted folder) and `MobileLink-android-arm64.apk` |
+| Android client for an existing bridge | Install `MobileLink-android-arm64.apk` and verify it against `SHA256SUMS`. |
 | iPhone client | Build the iOS source in Xcode with your own Apple signing configuration. Physical iPhone installation and runtime verification are pending. |
+| Auditing, offline builds, or compliance archives | `MobileLink-source.tar.gz` with the full source, lockfiles, license inventories, and APK |
 
-To make the complete bundle from a development checkout that contains `tools/distribution/`, install Python 3.9+, JDK 17, and the Android SDK with Build Tools 37.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, install the workspace Node and pnpm versions, and run these commands from the repository root. [Workspace versions](upstream/t3code/package.json)
+Run these commands from the repository root.
 
 ```sh
 npm run deps
 npm run distribution
 ```
 
-The bundle is written to `output/MobileLink-complete-arm64.tar.gz`. After extracting it, run `shasum -a 256 -c SHA256SUMS` in the `android/` folder to verify the APK. Installing and building requires access to dependency repositories or a populated cache. [Android workflow](.github/workflows/android-apk.yml) · [Native client development](upstream/t3code/apps/mobile/README.md)
+The outputs land in `output/`: `MobileLink-bridge-macos.tar.gz` (a single-file bridge that needs no npm install on the target Mac), `MobileLink-android-arm64.apk`, `SHA256SUMS`, and `MobileLink-source.tar.gz`. Building the APK needs Python 3.9+, JDK 17, and the Android SDK with Build Tools 37.0.0; set `JAVA_HOME` and `ANDROID_HOME`, and install the workspace Node and pnpm versions ([workspace versions](upstream/t3code/package.json)). Run `npm run bridge:dist` to rebuild only the bridge package without the Android toolchain. Verify the APK with `shasum -a 256 -c SHA256SUMS`. [Android workflow](.github/workflows/android-apk.yml) · [Native client development](upstream/t3code/apps/mobile/README.md)
 
 ## Development and testing
 

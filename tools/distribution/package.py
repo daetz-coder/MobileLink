@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -44,6 +45,14 @@ def source_files():
             raise ValueError(f'Expected a source file: {name}')
         files.append(name)
     return files
+
+
+ARCHIVE_EXCLUDES = ('docs/showcase/', 'docs/marketing/')
+
+
+def archive_files(sources):
+    # 宣传媒体不是构建或合规所需源码，放进源码归档只会增大体积。
+    return [name for name in sources if not name.startswith(ARCHIVE_EXCLUDES)]
 
 
 def maven_licenses(artifact):
@@ -142,25 +151,31 @@ def main():
     sources = source_files()
     entries, legal = android_notices(inventory)
     OUTPUT.mkdir(exist_ok=True)
+    digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    apk_out = OUTPUT / 'MobileLink-android-arm64.apk'
+    shutil.copyfile(apk, apk_out)
+    (OUTPUT / 'SHA256SUMS').write_text(f'{digest}  MobileLink-android-arm64.apk\n')
+    kept = archive_files(sources)
+    target = OUTPUT / 'MobileLink-source.tar.gz'
     with tempfile.TemporaryDirectory(dir=OUTPUT) as temp:
-        target = Path(temp) / 'MobileLink-complete-arm64.tar.gz'
-        with tarfile.open(target, 'w:gz', compresslevel=6) as archive:
-            for name in sources:
+        staged = Path(temp) / target.name
+        with tarfile.open(staged, 'w:gz', compresslevel=6) as archive:
+            for name in kept:
                 archive.add(ROOT / name, PREFIX + name, recursive=False)
-            archive.add(apk, PREFIX + 'android/MobileLink-arm64.apk')
-            add_bytes(archive, 'SOURCE-FILES.json', json.dumps(sources, indent=2).encode())
+            archive.add(apk, PREFIX + 'android/MobileLink-android-arm64.apk')
+            add_bytes(archive, 'SOURCE-FILES.json', json.dumps(kept, indent=2).encode())
             add_bytes(archive, 'licenses/mobile-notices.json', json.dumps(manifest, indent=2, ensure_ascii=False).encode())
             add_bytes(archive, 'licenses/android-runtime.json', json.dumps(entries, indent=2).encode())
-            for digest, data in legal.items():
-                add_bytes(archive, 'licenses/android/' + digest + '.txt', data)
-            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
-            add_bytes(archive, 'android/SHA256SUMS', f'{digest}  MobileLink-arm64.apk\n'.encode())
-        os.replace(target, OUTPUT / target.name)
+            for legal_digest, data in legal.items():
+                add_bytes(archive, 'licenses/android/' + legal_digest + '.txt', data)
+            add_bytes(archive, 'android/SHA256SUMS', f'{digest}  MobileLink-android-arm64.apk\n'.encode())
+        os.replace(staged, target)
     print(size_report)
     if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
         with Path(summary).open('a', encoding='utf-8') as report:
             report.write(size_report + '\n')
-    print(f'{OUTPUT / target.name} ({len(sources)} source files, {len(entries)} Android artifacts)')
+    print(f'{target} ({len(kept)} source files, {len(entries)} Android artifacts)')
+    print(f'{apk_out} ({apk.stat().st_size} bytes)')
 
 
 if __name__ == '__main__':
