@@ -154,7 +154,6 @@ def main():
     digest = hashlib.sha256(apk.read_bytes()).hexdigest()
     apk_out = OUTPUT / 'MobileLink-android-arm64.apk'
     shutil.copyfile(apk, apk_out)
-    (OUTPUT / 'SHA256SUMS').write_text(f'{digest}  MobileLink-android-arm64.apk\n')
     kept = archive_files(sources)
     target = OUTPUT / 'MobileLink-source.tar.gz'
     with tempfile.TemporaryDirectory(dir=OUTPUT) as temp:
@@ -170,6 +169,11 @@ def main():
                 add_bytes(archive, 'licenses/android/' + legal_digest + '.txt', data)
             add_bytes(archive, 'android/SHA256SUMS', f'{digest}  MobileLink-android-arm64.apk\n'.encode())
         os.replace(staged, target)
+    source_digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    (OUTPUT / 'SHA256SUMS').write_text(
+        f'{digest}  MobileLink-android-arm64.apk\n'
+        f'{source_digest}  MobileLink-source.tar.gz\n'
+    )
     print(size_report)
     if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
         with Path(summary).open('a', encoding='utf-8') as report:

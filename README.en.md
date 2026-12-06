@@ -4,7 +4,6 @@
   <p><strong>Continue your Mac agent conversations and manage their message queues from your phone.</strong></p>
   <p><a href="README.md" lang="zh-Hans">简体中文</a> · <strong>English</strong></p>
   <p>
-    <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android APK build status" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg?branch=main"></a>
     <a href="https://github.com/daetz-coder/MobileLink/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?labelColor=263d33"></a>
     <a href="#quick-start"><img alt="macOS bridge" src="https://img.shields.io/badge/Host-macOS-dde8da?labelColor=263d33"></a>
     <a href="#builds-and-distribution"><img alt="Android ARM64 test APK" src="https://img.shields.io/badge/Android-ARM64-dde8da?labelColor=263d33"></a>
@@ -44,7 +43,7 @@ Say you leave Codex fixing a bug and Claude Code running tests on your Mac. You 
 9. **Lock your phone and let the task continue.** The agent keeps working on the Mac while it stays awake and online.
 10. **Use an ARM64 Android test APK or build iOS from source.** The iPhone client builds with Xcode and your own signing configuration. [Install and build](#builds-and-distribution)
 
-The screenshots and feature list reflect development builds. Native Claude Code support, task push, and usage tracking require corresponding versions of the Mac bridge and mobile app. The Android APK workflow runs on demand, and the build badge follows its status on `main`. [Android build runs](https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml)
+The screenshots and feature list reflect development builds. Native Claude Code support, task push, and usage tracking require corresponding versions of the Mac bridge and mobile app. The bridge, APK, and source archive are built locally with `npm run distribution` and uploaded to GitHub Releases; the repository's Actions workflows are disabled by default.
 
 ## Android screenshots
 
@@ -58,9 +57,9 @@ The three main screens below were captured on an Android device. Riley and the T
 
 ## Quick start
 
-To resume your first Codex chat, use a Mac with Node.js 24, npm, and a signed-in Codex desktop backend, plus an ARM64 Android phone. Join both devices to the same Tailscale network and enable MagicDNS and HTTPS. [Other connection options (Chinese)](docs/setup.md#手机连接同一台-mac)
+To resume your first Codex chat, use a Mac with Node.js 24 and a signed-in Codex desktop backend (npm is only needed for source installs), plus an ARM64 Android phone. Join both devices to the same Tailscale network and enable MagicDNS and HTTPS. [Other connection options (Chinese)](docs/setup.md#手机连接同一台-mac)
 
-1. **Prepare the client and bridge.** Download `MobileLink-bridge-macos.tar.gz` and `MobileLink-android-arm64.apk` from [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest): install the APK on the phone, and extract the bridge package on the Mac and enter the resulting `MobileLink/` folder. From a source checkout, run `npm run deps` at the repository root. [Builds and distribution](#builds-and-distribution)
+1. **Prepare the client and bridge.** Download the latest build from [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest); before the first release, build locally as described in [Builds and distribution](#builds-and-distribution). Install `MobileLink-android-arm64.apk` on the phone, and extract `MobileLink-bridge-macos.tar.gz` on the Mac into the resulting `MobileLink/` folder. From a source checkout, run `npm run deps` at the repository root.
 2. **Start the Mac bridge.** In the bridge package folder, run `bash install-mac.sh`. From a source checkout, run this command on your Mac.
 
    ```sh
@@ -86,7 +85,7 @@ The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex 
 
 ## Builds and distribution
 
-Stable builds are published on [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest); pushing a `v*` tag builds and attaches the bridge package, APK, `SHA256SUMS`, and source archive.
+Stable builds are published on [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest). Maintainers run `npm run distribution` locally and upload the bridge package, APK, `SHA256SUMS`, and source archive to a release; the repository's release and test workflows are disabled by default and can be enabled when needed.
 
 | What you need | Where to start |
 | --- | --- |
@@ -102,7 +101,7 @@ npm run deps
 npm run distribution
 ```
 
-The outputs land in `output/`: `MobileLink-bridge-macos.tar.gz` (a single-file bridge that needs no npm install on the target Mac), `MobileLink-android-arm64.apk`, `SHA256SUMS`, and `MobileLink-source.tar.gz`. Building the APK needs Python 3.9+, JDK 17, and the Android SDK with Build Tools 37.0.0; set `JAVA_HOME` and `ANDROID_HOME`, and install the workspace Node and pnpm versions ([workspace versions](upstream/t3code/package.json)). Run `npm run bridge:dist` to rebuild only the bridge package without the Android toolchain. Verify the APK with `shasum -a 256 -c SHA256SUMS`. [Android workflow](.github/workflows/android-apk.yml) · [Native client development](upstream/t3code/apps/mobile/README.md)
+The outputs land in `output/`: `MobileLink-bridge-macos.tar.gz` (a single-file bridge that needs no npm install on the target Mac), `MobileLink-android-arm64.apk`, `SHA256SUMS`, and `MobileLink-source.tar.gz`. Building the APK needs Python 3.9+, JDK 17, and the Android SDK with Build Tools 37.0.0; set `JAVA_HOME` and `ANDROID_HOME`, and install the workspace Node and pnpm versions ([workspace versions](upstream/t3code/package.json)). Run `npm run bridge:dist` to rebuild only the bridge package without the Android toolchain. Run `shasum -a 256 -c SHA256SUMS` in the folder that holds the downloaded files to verify the bridge package, APK, and source archive together. The repository's Actions workflows are disabled by default. [Native client development](upstream/t3code/apps/mobile/README.md)
 
 ## Development and testing
 

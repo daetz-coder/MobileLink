@@ -89,11 +89,11 @@ bash tools/uninstall-mac.sh --purge-state
 
 ### Android 测试版
 
-MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。在本仓库的 GitHub Actions 中手动运行 **MobileLink release artifacts**，该工作流同时产出 `MobileLink-bridge-macos`、`MobileLink-android-arm64` 和 `MobileLink-source` 三个 Artifact；Android 包内附 `SHA256SUMS`。APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，仅用于内部安装验证。
+MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。维护者在仓库根目录运行 `npm run distribution` 生成桥接包、APK、`SHA256SUMS` 和源码归档，再把 `output/` 下的文件上传到 GitHub Releases。仓库内的 `MobileLink release artifacts` 和 `Test` 工作流默认停用，需要时可手动启用。Android 产物内含 APK 和 `SHA256SUMS`；APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，未上架应用商店。
 
 ### Android 本机构建与调试
 
-本机构建固定使用 `~/.local/share/mobilecodex/jdk-17`（或显式设置的 `JAVA_HOME`）。不要为单次构建把 JDK 下载或解压到 `/private/tmp`、`/tmp` 等临时目录：不同 JDK 路径会让 Gradle 另起 daemon，旧 daemon 会滞留数小时并占用内存。
+本机构建固定使用 `~/.local/share/mobilecodex/jdk-17`（目录名沿用旧名，仅是本机构建缓存；或使用显式设置的 `JAVA_HOME`）。不要为单次构建把 JDK 下载或解压到 `/private/tmp`、`/tmp` 等临时目录：不同 JDK 路径会让 Gradle 另起 daemon，旧 daemon 会滞留数小时并占用内存。
 
 ```sh
 npm run android:debug    # 日常迭代：增量构建，约 40 秒
@@ -105,7 +105,7 @@ Debug 包不内嵌 JavaScript，真机调试前先做端口反向并启动 Metro
 
 ```sh
 adb -s <序列号> reverse tcp:8081 tcp:8081
-(cd upstream/t3code/apps/mobile && NODE_OPTIONS=--max-old-space-size=2048 pnpm exec expo start --dev-client --scheme t3code)
+(cd upstream/t3code/apps/mobile && NODE_OPTIONS=--max-old-space-size=2048 pnpm exec expo start --dev-client --scheme mobilelink-dev)
 ```
 
 只改 JS 时靠 Metro 热更新；改原生代码才需要重新 `npm run android:debug`。Debug 与 Release 使用同一应用 ID，调试包会覆盖手机上已装的 Release 包。

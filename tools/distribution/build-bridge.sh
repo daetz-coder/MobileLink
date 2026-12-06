@@ -45,4 +45,11 @@ MobileLink Mac bridge
 TXT
 
 tar -C "$temp" -czf "$out/MobileLink-bridge-macos.tar.gz" MobileLink
+sums="$out/SHA256SUMS"
+tmp_sums=$(mktemp)
+if [[ -f "$sums" ]]; then
+  grep -v '  MobileLink-bridge-macos.tar.gz$' "$sums" > "$tmp_sums" || true
+fi
+(cd "$out" && shasum -a 256 MobileLink-bridge-macos.tar.gz) >> "$tmp_sums"
+mv "$tmp_sums" "$sums"
 printf '%s\n' "$out/MobileLink-bridge-macos.tar.gz"

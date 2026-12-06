@@ -4,7 +4,6 @@
   <p><strong>MobileLink 把 Mac 上多个开发 Agent 的会话、消息和待办队列放到手机上。</strong></p>
   <p><strong>简体中文</strong> · <a href="README.en.md" lang="en">English</a></p>
   <p>
-    <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml"><img alt="Android APK 构建状态" src="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml/badge.svg?branch=main"></a>
     <a href="https://github.com/daetz-coder/MobileLink/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?labelColor=263d33"></a>
     <a href="#快速开始"><img alt="Mac 桥接服务" src="https://img.shields.io/badge/Host-macOS-dde8da?labelColor=263d33"></a>
     <a href="#统一分发"><img alt="Android ARM64 测试 APK" src="https://img.shields.io/badge/Android-ARM64-dde8da?labelColor=263d33"></a>
@@ -22,7 +21,7 @@
     <a href="#开源许可与第三方声明"><img alt="T3 Code 上游代码采用 MIT" src="https://img.shields.io/badge/T3%20Code%20%E4%B8%8A%E6%B8%B8-MIT-e7e9e3?labelColor=263d33"></a>
     <a href="#问题反馈与-pr"><img alt="问题反馈和 PR" src="https://img.shields.io/badge/Contribute-Issues%20%26%20PRs-dde8da?labelColor=263d33"></a>
   </p>
-  <p><a href="docs/showcase/index.html">Product tour</a> · <a href="docs/showcase/zh.html">中文介绍</a> · <a href="#快速开始">快速开始</a> · <a href="docs/showcase/tour/tour.mp4">Watch the walkthrough</a> · <a href="docs/setup.md">连接指南</a> · <a href="https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml">Android 构建</a></p>
+  <p><a href="docs/showcase/index.html">Product tour</a> · <a href="docs/showcase/zh.html">中文介绍</a> · <a href="#快速开始">快速开始</a> · <a href="docs/showcase/tour/tour.mp4">Watch the walkthrough</a> · <a href="docs/setup.md">连接指南</a> · <a href="https://github.com/daetz-coder/MobileLink/releases/latest">下载与安装</a></p>
 </div>
 
 [![MobileLink 产品海报。手机中显示独立演示工作区的会话列表，点击观看短片。](docs/showcase/tour/poster.png)](docs/showcase/tour/tour.mp4)
@@ -44,7 +43,7 @@
 9. **手机锁屏后**，只要 Mac 保持唤醒、在线，任务就会在 Mac 上继续跑。
 10. **Android 提供 ARM64 测试 APK**，iPhone 目前可以通过 Xcode 从源码构建。[安装与构建](#统一分发)
 
-上述用法和截图来自开发构建。Claude Code 的原生接入、任务推送和用量统计需要配套的新版 Mac 桥接服务和手机 App。Android APK 工作流由手动触发，构建徽章随 `main` 上的工作流状态更新。[Android 构建记录](https://github.com/daetz-coder/MobileLink/actions/workflows/android-apk.yml)
+上述用法和截图来自开发构建。Claude Code 的原生接入、任务推送和用量统计需要配套的新版 Mac 桥接服务和手机 App。桥接包、APK 和源码归档由维护者在本地运行 `npm run distribution` 构建后上传到 GitHub Releases；仓库内的 Actions 工作流默认停用。
 
 ## Android 真机截图
 
@@ -58,9 +57,9 @@
 
 ## 快速开始
 
-下面用 **Android ARM64 手机、Mac 和 Tailscale 私网** 接续第一条 Codex 会话。Mac 需要 Node.js 24、npm 和已登录的 Codex 桌面共享后台。先让两台设备加入同一个 Tailscale 私网，并启用 MagicDNS 和 HTTPS。其他连接方式见[配置指南](docs/setup.md#手机连接同一台-mac)。
+下面用 **Android ARM64 手机、Mac 和 Tailscale 私网** 接续第一条 Codex 会话。Mac 需要 Node.js 24 和已登录的 Codex 桌面共享后台（从源码安装时才需要 npm）。先让两台设备加入同一个 Tailscale 私网，并启用 MagicDNS 和 HTTPS。其他连接方式见[配置指南](docs/setup.md#手机连接同一台-mac)。
 
-1. **准备客户端和服务端。** 从 [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest) 下载 `MobileLink-bridge-macos.tar.gz` 和 `MobileLink-android-arm64.apk`：手机上安装 APK，Mac 上解开桥接包并进入解出的 `MobileLink/`。从源码开始时，在仓库根目录执行 `npm run deps`；生成发行包见[统一分发](#统一分发)。
+1. **准备客户端和服务端。** 从 [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest) 下载最新版本；如果还没有发布版本，可按[统一分发](#统一分发)在本地构建。下载 `MobileLink-bridge-macos.tar.gz` 和 `MobileLink-android-arm64.apk`：手机上安装 APK，Mac 上解开桥接包并进入解出的 `MobileLink/`。从源码开始时，在仓库根目录执行 `npm run deps`。
 
 2. **启动 Mac 桥接服务。** 在桥接包目录执行 `bash install-mac.sh`；从源码安装时执行：
 
@@ -72,7 +71,7 @@
 
 3. **配对并打开原会话。** 在手机「设置 → 管理环境」点右上角 **＋**，按所用的连接方式填写地址和 Mac 上 `~/.mobilelink/pairing-key`（旧版为 `~/.mobilecodex/pairing-key`） 文件里的配对码。配对码授予桌面会话控制权限，只在自己控制的地址使用。回到「聊天」，展开熟悉的项目，看到桌面上的最近一条消息就说明已经连通。
 
-首次配对后，可在「管理环境」为同一台 Mac 添加备用线路、查看当前线路或调整优先级。[Tailscale 与 SSH 配置](docs/setup.md#手机连接同一台-mac)
+首次配对后，可在「管理环境」为同一台 Mac 添加备用线路、查看当前线路或调整优先级。停止、重启、查看日志和卸载见[配置指南](docs/setup.md#停止重启与卸载)。[Tailscale 与 SSH 配置](docs/setup.md#手机连接同一台-mac)
 
 ## 引擎支持
 
@@ -88,7 +87,7 @@ Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 
 
 ## 统一分发
 
-稳定版本从 [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest) 下载；推送 `v*` 标签会自动构建并挂载桥接包、APK、`SHA256SUMS` 和源码归档。
+稳定版本从 [GitHub Releases](https://github.com/daetz-coder/MobileLink/releases/latest) 下载。维护者在本地运行 `npm run distribution` 生成桥接包、APK、`SHA256SUMS` 和源码归档，再上传到 GitHub Releases；仓库内的发布与测试工作流默认停用，需要时可手动启用。
 
 | 你需要什么 | 对应交付物 |
 | --- | --- |
@@ -104,7 +103,7 @@ npm run deps
 npm run distribution
 ```
 
-产物位于 `output/`：`MobileLink-bridge-macos.tar.gz`（单文件桥接服务，目标机无需 npm install）、`MobileLink-android-arm64.apk`、`SHA256SUMS` 和 `MobileLink-source.tar.gz`。生成 APK 需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。只更新桥接包时运行 `npm run bridge:dist`，不需要 Android 工具链。校验 APK：`shasum -a 256 -c SHA256SUMS`。[构建工作流](.github/workflows/android-apk.yml) · [原生客户端开发说明](upstream/t3code/apps/mobile/README.md)
+产物位于 `output/`：`MobileLink-bridge-macos.tar.gz`（单文件桥接服务，目标机无需 npm install）、`MobileLink-android-arm64.apk`、`SHA256SUMS` 和 `MobileLink-source.tar.gz`。生成 APK 需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。只更新桥接包时运行 `npm run bridge:dist`，不需要 Android 工具链。在包含这些文件的目录运行 `shasum -a 256 -c SHA256SUMS` 可同时校验桥接包、APK 和源码归档。仓库内的 Actions 工作流默认停用，需要时可手动启用。[原生客户端开发说明](upstream/t3code/apps/mobile/README.md)
 
 ## 开发与验证
 
