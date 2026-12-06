@@ -114,7 +114,7 @@ const config: ExpoConfig = {
   slug: "mobilelink",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.3",
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.4",
   orientation: "portrait",
   icon: appIcon,
   userInterfaceStyle: "automatic",
