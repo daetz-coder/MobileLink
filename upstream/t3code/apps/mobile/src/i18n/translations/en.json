@@ -5850,7 +5850,7 @@
   "debbd0ed9e803aa6": "In MobileLink, open Manage environments and pair the Mac using its connection address and pairing key.",
   "63ebb90459ee562b": "Open Chats and select the same project to continue the conversation.",
   "cd84f04525844e28": "On your Mac, open DeepSeek Harness and enable Mobile access → LAN.",
-  "a203d64901affd03": "In the MobileLink project on your Mac, run node scripts/harness-setup.mjs pair followed by the Harness local HTTP address. Restart the bridge.",
+  "a203d64901affd03": "In the MobileLink project on your Mac, run node bridge/harness-setup.mjs pair followed by the Harness local HTTP address. Restart the bridge.",
   "b7a9076473007281": "On your phone, open New chat and select DeepSeek Harness on the paired Mac.",
   "a93707cf5c8aaa39": "On your Mac, open a terminal in your project and run claude.",
   "abdcd28e940cf3ac": "Sign in when prompted and send a message to create a Claude Code session.",

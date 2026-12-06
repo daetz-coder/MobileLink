@@ -18,9 +18,9 @@ Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列�
 
 原生 App 提供简体中文和英文。连接 Mac 时使用该 Mac 的配对码。
 
-在 Mac 安装服务使用 `bash scripts/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
+在 Mac 安装服务使用 `bash tools/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
 
-安装移动端依赖后，设置 `CHECK_HOST` 为已部署服务地址，运行 `node upstream/t3code/apps/mobile/scripts/check-mobilecodex-host.mjs` 可验证 T3 原版数据格式和分页。运行 `node scripts/native-roundtrip.mjs` 会创建临时目录和隔离的桌面会话，验证追加更正、编辑队列及版本冲突，并归档该测试会话。
+安装移动端依赖后，设置 `CHECK_HOST` 为已部署服务地址，运行 `node upstream/t3code/apps/mobile/scripts/check-mobilecodex-host.mjs` 可验证 T3 原版数据格式和分页。运行 `node tools/native-roundtrip.mjs` 会创建临时目录和隔离的桌面会话，验证追加更正、编辑队列及版本冲突，并归档该测试会话。
 
 ## 在同一个 App 使用 DeepSeek Harness
 
@@ -33,8 +33,8 @@ Mac 服务支持 dsh-mobile 0.8.3 的 FRP 配置，从 `$DSH_HOME/mobile-access/
 先在这台 Mac 的 Harness 中启用「移动访问 → 局域网」。用 Harness 桌面当前的本机服务地址执行配对，然后重启 MobileCodex Mac 服务。原生 App 在「新建对话」中会出现 Codex 和 DeepSeek Harness 两个选项，DSH 会话会进入同一个项目列表和「最近」。
 
 ```sh
-node scripts/harness-setup.mjs pair http://127.0.0.1:<Harness端口>
-node scripts/harness-setup.mjs status
+node bridge/harness-setup.mjs pair http://127.0.0.1:<Harness端口>
+node bridge/harness-setup.mjs status
 ```
 
 用实际端口替换 `<Harness端口>`。可先使用 `check` 验证连接，命令退出时会撤销临时设备。Mac 服务和配对命令共用 `MOBILECODEX_STATE`（默认 `~/.mobilecodex`）。要解除配对，使用 `revoke` 和 Harness 当前的本机地址，再重启 MobileCodex 服务。原生对话通过 Mac 的 Harness 局域网网关连接，支持编辑和撤回待处理的文本消息，以及在手机回答问题和处理单次审批。
@@ -63,7 +63,7 @@ node scripts/harness-setup.mjs status
 
 ## 构建与运行
 
-使用 Node 24 和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash scripts/install-mac.sh`，将运行副本安装至用户 Application Support，启动登录服务。开发时可设置 PORT、PUBLIC_ORIGIN 和 MOBILECODEX_STATE 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
+使用 Node 24 和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support，启动登录服务。开发时可设置 PORT、PUBLIC_ORIGIN 和 MOBILECODEX_STATE 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
 
 ## 来源
 
@@ -92,7 +92,7 @@ adb -s <序列号> reverse tcp:8081 tcp:8081
 
 只改 JS 时靠 Metro 热更新；改原生代码才需要重新 `npm run android:debug`。Debug 与 Release 使用同一应用 ID，调试包会覆盖手机上已装的 Release 包。
 
-安装依赖和 Android 构建共用 [`scripts/build-resources.sh`](../scripts/build-resources.sh) 的上限。16 GB 内存的机器默认：Gradle 2 个 worker、JVM 内按 2 个 CPU 计算、Gradle 堆 2.5 GB（Release 3 GB）、Kotlin daemon 1.5 GB、Node / Metro 2 GB、Metro 2 个 worker、CMake/Ninja 2 个任务、pnpm 安装 2 个子进程。CPU 峰值大致控制在 50%–70%，内存峰值不超过约 6–8 GB，不会再占满整台机器。daemon 空闲 15 分钟回收。
+安装依赖和 Android 构建共用 [`tools/build-resources.sh`](../tools/build-resources.sh) 的上限。16 GB 内存的机器默认：Gradle 2 个 worker、JVM 内按 2 个 CPU 计算、Gradle 堆 2.5 GB（Release 3 GB）、Kotlin daemon 1.5 GB、Node / Metro 2 GB、Metro 2 个 worker、CMake/Ninja 2 个任务、pnpm 安装 2 个子进程。CPU 峰值大致控制在 50%–70%，内存峰值不超过约 6–8 GB，不会再占满整台机器。daemon 空闲 15 分钟回收。
 
 需要更低的占用（例如同时开会话或录屏）时，可以进一步降到单线程：
 

@@ -5829,7 +5829,7 @@
   "debbd0ed9e803aa6": "在 MobileLink 的「管理环境」中，输入 Mac 的连接地址和配对码，完成配对。",
   "63ebb90459ee562b": "打开「聊天」，选择同一个项目，即可继续对话。",
   "cd84f04525844e28": "在 Mac 上打开 DeepSeek Harness，开启「移动访问 → 局域网」。",
-  "a203d64901affd03": "在 Mac 的 MobileLink 项目目录运行 node scripts/harness-setup.mjs pair，命令末尾加上 Harness 的本机 HTTP 地址。完成后重启桥接服务。",
+  "a203d64901affd03": "在 Mac 的 MobileLink 项目目录运行 node bridge/harness-setup.mjs pair，命令末尾加上 Harness 的本机 HTTP 地址。完成后重启桥接服务。",
   "b7a9076473007281": "在手机上点「新建对话」，选择已配对 Mac 上的 DeepSeek Harness。",
   "a93707cf5c8aaa39": "在 Mac 上进入项目目录，打开终端并运行 claude。",
   "abdcd28e940cf3ac": "按提示登录，发送一条消息以创建 Claude Code 会话。",

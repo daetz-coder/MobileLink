@@ -1,0 +1,56 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+
+test("rebuilt but equal rows produce no catalog events", async (t) => {
+  const { createShellSync } = await import("../bridge/shell-sync.mjs");
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  let sequence = 10,
+    rows = [{ id: "a", title: "same" }];
+  const next = () => ++sequence;
+  const catalog = createShellSync(
+    async () => ({ snapshotSequence: next(), projects: [], threads: rows }),
+    next,
+  );
+  const initial = await catalog.read();
+  rows = [{ id: "a", title: "same" }];
+  t.mock.timers.tick(400);
+  await catalog.read();
+  assert.deepEqual(catalog.since(initial.snapshotSequence), []);
+});
+
+test("catalog resumes after additions, edits and removals, or replaces an expired cursor", async (t) => {
+  const { createShellSync } = await import("../bridge/shell-sync.mjs");
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  let sequence = 10,
+    reads = 0,
+    rows = [{ id: "a", title: "first" }];
+  const next = () => ++sequence;
+  const catalog = createShellSync(
+    async () => {
+      reads++;
+      return { snapshotSequence: next(), projects: [{ id: "p" }], threads: rows };
+    },
+    next,
+    2,
+  );
+  const [initial, concurrent] = await Promise.all([catalog.read(), catalog.read()]);
+  assert.equal(initial, concurrent);
+  assert.equal(reads, 1);
+  const cursor = initial.snapshotSequence;
+  assert.deepEqual(catalog.since(cursor), []);
+  rows = [{ id: "a", title: "changed" }, { id: "b" }];
+  t.mock.timers.tick(400);
+  const changed = await catalog.read();
+  assert.deepEqual(
+    catalog.since(cursor).map((e) => e.thread),
+    rows,
+  );
+  rows = [rows[1]];
+  t.mock.timers.tick(400);
+  await catalog.read();
+  assert.equal(catalog.since(cursor), null);
+  assert.deepEqual(
+    catalog.since(changed.snapshotSequence).map((e) => [e.kind, e.threadId]),
+    [["thread.removed", "a"]],
+  );
+});

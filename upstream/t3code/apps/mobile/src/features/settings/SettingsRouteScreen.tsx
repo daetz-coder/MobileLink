@@ -119,7 +119,7 @@ const connectionGuides = {
   ],
   dsh: [
     msg("On your Mac, open DeepSeek Harness and enable Mobile access → LAN."),
-    msg("In the MobileLink project on your Mac, run node scripts/harness-setup.mjs pair followed by the Harness local HTTP address. Restart the bridge."),
+    msg("In the MobileLink project on your Mac, run node bridge/harness-setup.mjs pair followed by the Harness local HTTP address. Restart the bridge."),
     msg("On your phone, open New chat and select DeepSeek Harness on the paired Mac."),
   ],
   claudeAgent: [

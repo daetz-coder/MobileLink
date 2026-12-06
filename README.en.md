@@ -62,7 +62,7 @@ To resume your first Codex chat, use a Mac with Node.js 24, npm, and a signed-in
 2. **Start the Mac bridge.** Run this command on your Mac.
 
    ```sh
-   bash scripts/install-mac.sh
+   bash tools/install-mac.sh
    ```
 
    The bridge listens on `127.0.0.1:3773` by default. Reach it over LAN HTTPS, Tailscale, or an SSH reverse proxy; see [Connecting to the same Mac (Chinese)](docs/setup.md#手机连接同一台-mac). Keep the Mac signed in, awake, and online.
@@ -90,7 +90,7 @@ The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex 
 | Android client for an existing bridge | Install the test-signed ARM64 APK. Successful manual workflow runs provide a `MobileLink-Android-arm64-test` artifact. |
 | iPhone client | Build the iOS source in Xcode with your own Apple signing configuration. Physical iPhone installation and runtime verification are pending. |
 
-To make the complete bundle from a development checkout that contains `scripts/distribution/`, install Python 3.9+, JDK 17, and the Android SDK with Build Tools 37.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, install the workspace Node and pnpm versions, and run these commands from the repository root. [Workspace versions](upstream/t3code/package.json)
+To make the complete bundle from a development checkout that contains `tools/distribution/`, install Python 3.9+, JDK 17, and the Android SDK with Build Tools 37.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, install the workspace Node and pnpm versions, and run these commands from the repository root. [Workspace versions](upstream/t3code/package.json)
 
 ```sh
 npm run deps
@@ -103,9 +103,9 @@ The bundle is written to `output/MobileLink-complete-arm64.tar.gz`. After extrac
 
 | Source | Responsibility |
 | --- | --- |
-| [server.mjs](server.mjs) and [scripts/](scripts/) | Mac pairing, agent adapters, chat subscriptions, and desktop queues |
+| [bridge/](bridge/) (entry: [server.mjs](bridge/server.mjs)) | Mac pairing, agent adapters, chat subscriptions, and desktop queues |
 | [upstream/t3code/apps/mobile/](upstream/t3code/apps/mobile/) | Native Android and iOS clients |
-| `scripts/distribution/` in builds that ship the complete bundle | Packaging, license inventories, and APK verification |
+| `tools/distribution/` in builds that ship the complete bundle | Packaging, license inventories, and APK verification |
 
 Test the bridge from the repository root.
 
@@ -146,7 +146,7 @@ Use a physical Android device connected over USB. Confirm it is authorized and o
 
 ## Credits
 
-- Thanks to **T3 Tools and the T3 Code community** for the native client, conversation and connection runtime, WorkLog, and Markdown styling. MobileLink independently maintains its mobile changes and Mac bridge on that foundation. [Upstream baseline](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [Desktop queue integration](scripts/desktop-queue.cjs)
+- Thanks to **T3 Tools and the T3 Code community** for the native client, conversation and connection runtime, WorkLog, and Markdown styling. MobileLink independently maintains its mobile changes and Mac bridge on that foundation. [Upstream baseline](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [Desktop queue integration](bridge/desktop-queue.cjs)
 - Thanks to **Codex, Claude Code, and DeepSeek Harness** for the development tools running on the Mac, and to **Tailscale** for self-hosted connection support. [External integrations (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
 - **Yep Anywhere** is a related project that also helps developers continue conversations away from their desks. [Yep Anywhere](https://github.com/kzahel/yepanywhere#features)
 - Thanks to the maintainers of **markdown-it, Hono, React, React Native, Expo**, and the other dependencies that support message rendering, the bridge, and the mobile UI. [Full notices (Chinese)](THIRD-PARTY-NOTICES.md)

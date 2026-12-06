@@ -1,0 +1,229 @@
+const assert = require("node:assert/strict");
+const { createServer } = require("node:http");
+const { test } = require("node:test");
+const { WebSocket } = require("ws");
+
+async function waitFor(check, timeout = 2000) {
+  const deadline = Date.now() + timeout;
+  while (!check()) {
+    if (Date.now() > deadline) throw Error("Timed out waiting for the RPC stream");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("malformed WebSocket upgrade targets are rejected without throwing", async () => {
+  const { createRpcSocket } = await import("../bridge/native-host/rpc.mjs");
+  const rpc = createRpcSocket({
+    takeTicket: () => false,
+    catalogWatchers: new Set(),
+    detailWatchers: new Map(),
+  });
+  try {
+    const ended = [];
+    const socket = { end: (value) => ended.push(value) };
+    assert.equal(rpc.upgrade({ url: "//", headers: {} }, socket, Buffer.alloc(0)), true);
+    assert.match(ended[0], /400 Bad Request/);
+    assert.equal(rpc.upgrade({ url: "/rpc", headers: {} }, socket, Buffer.alloc(0)), false);
+  } finally {
+    rpc.close();
+  }
+});
+
+test("subscribeThread streams a snapshot and releases its detail watcher", async () => {
+  const { createRpcSocket } = await import("../bridge/native-host/rpc.mjs");
+  const threadId = "11111111-1111-4111-8111-111111111111";
+  const detailWatchers = new Map();
+  const rpc = createRpcSocket({
+    takeTicket: () => true,
+    detailWatchers,
+    catalogWatchers: new Set(),
+    requestSources: new Map(),
+    refreshRequestWatchers: () => {},
+    bridgeFor: () => null,
+    openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
+    detailVersions: new Map(),
+    detailHash: () => "test-hash",
+    rememberDetail: () => {},
+    compactSnapshot: (value) => value,
+    catalog: { since: () => null },
+    detail: async () => ({
+      snapshotSequence: 1,
+      projection: { thread: { id: threadId }, turnItems: [] },
+    }),
+  });
+  const server = createServer();
+  server.on("upgrade", rpc.upgrade);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws?wsTicket=ticket`);
+  const messages = [];
+  ws.on("message", (raw) => messages.push(JSON.parse(raw)));
+  try {
+    await new Promise((resolve, reject) => {
+      ws.once("open", resolve);
+      ws.once("error", reject);
+    });
+    ws.send(JSON.stringify({
+      _tag: "Request",
+      id: "sub",
+      tag: "orchestration.subscribeThread",
+      payload: { threadId, requestCompletionMarker: true },
+    }));
+    await waitFor(() => messages.some((message) =>
+      message._tag === "Chunk" && message.values?.[0]?.kind === "synchronized"));
+    assert.equal(messages.some((message) =>
+      message._tag === "Exit" && message.exit?._tag === "Failure"), false);
+    assert.equal(detailWatchers.get(threadId)?.size, 1);
+    ws.send(JSON.stringify({ _tag: "Interrupt", requestId: "sub" }));
+    await waitFor(() => !detailWatchers.has(threadId));
+  } finally {
+    ws.close();
+    await new Promise((resolve) => server.close(resolve));
+    rpc.close();
+  }
+});
+
+test("subscribeThread sends domain events after the first snapshot", async () => {
+  const { createRpcSocket } = await import("../bridge/native-host/rpc.mjs");
+  const threadId = "22222222-2222-4222-8222-222222222222";
+  const detailWatchers = new Map();
+  let text = "hello";
+  let reads = 0;
+  const projection = () => {
+    const updatedAt = `2026-01-01T00:00:0${reads}.000Z`;
+    const item = {
+      id: "item-1", ordinal: 0, runId: "run-1", type: "assistant_message",
+      text, status: "running",
+    };
+    return {
+      thread: { id: threadId, updatedAt },
+      updatedAt,
+      runs: [{ id: "run-1", ordinal: 1, status: "running" }],
+      attempts: [], nodes: [], subagents: [], providerSessions: [], providerThreads: [],
+      providerTurns: [], runtimeRequests: [], messages: [], plans: [], turnItems: [item],
+      checkpointScopes: [], checkpoints: [], contextHandoffs: [], contextTransfers: [],
+      visibleTurnItems: [{
+        position: 0, visibility: "local", sourceThreadId: threadId,
+        sourceItemId: item.id, item,
+      }],
+    };
+  };
+  const rpc = createRpcSocket({
+    takeTicket: () => true,
+    detailWatchers,
+    catalogWatchers: new Set(),
+    requestSources: new Map(),
+    refreshRequestWatchers: () => {},
+    bridgeFor: () => null,
+    openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
+    detailVersions: new Map(),
+    detailHash: (data) => `hash-${data.snapshotSequence}`,
+    detailFingerprint: (data) => ({ hash: `hash-${data.snapshotSequence}`, snapshot: data }),
+    rememberDetail: () => {},
+    compactSnapshot: (value) => value,
+    catalog: { since: () => null },
+    detail: async () => ({ snapshotSequence: ++reads, projection: projection() }),
+  });
+  const server = createServer();
+  server.on("upgrade", rpc.upgrade);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws?wsTicket=ticket`);
+  const messages = [];
+  ws.on("message", (raw) => messages.push(JSON.parse(raw)));
+  try {
+    await new Promise((resolve, reject) => {
+      ws.once("open", resolve);
+      ws.once("error", reject);
+    });
+    ws.send(JSON.stringify({
+      _tag: "Request",
+      id: "sub",
+      tag: "orchestration.subscribeThread",
+      payload: { threadId, requestCompletionMarker: true },
+    }));
+    await waitFor(() => messages.some((message) =>
+      message._tag === "Chunk" && message.values?.[0]?.kind === "synchronized"));
+    assert.equal(messages.filter((message) =>
+      message._tag === "Chunk" && message.values?.some((value) => value.kind === "snapshot")
+    ).length, 1);
+
+    text = "hello world";
+    for (const schedule of detailWatchers.get(threadId) ?? []) schedule();
+    await waitFor(() => messages.some((message) =>
+      message._tag === "Chunk" && message.values?.some((value) =>
+        value.kind === "event" && value.event?.type === "turn-item.updated" &&
+        value.event.payload?.text === "hello world")));
+    const events = messages
+      .filter((message) => message._tag === "Chunk")
+      .flatMap((message) => message.values)
+      .filter((value) => value.kind === "event");
+    assert.ok(events.every((value) => Number.isInteger(value.sequence) && value.sequence > 1));
+    assert.equal(messages.filter((message) =>
+      message._tag === "Chunk" && message.values?.some((value) => value.kind === "snapshot")
+    ).length, 1);
+    ws.send(JSON.stringify({ _tag: "Interrupt", requestId: "sub" }));
+    await waitFor(() => !detailWatchers.has(threadId));
+  } finally {
+    ws.close();
+    await new Promise((resolve) => server.close(resolve));
+    rpc.close();
+  }
+});
+
+test("the public token endpoint rejects oversized bodies before reading them", async () => {
+  const { Hono } = require("hono");
+  const { installAuthRoutes } = await import("../bridge/native-host/auth.mjs");
+  const app = new Hono();
+  installAuthRoutes(app, {
+    key: "k".repeat(40),
+    matches: () => false,
+    nativeToken: "native-token",
+    environment: { environmentId: "test-environment" },
+  });
+  const oversized = await app.request("/oauth/token", {
+    method: "POST",
+    body: "x".repeat(9000),
+  });
+  assert.equal(oversized.status, 413);
+  const invalid = await app.request("/oauth/token", {
+    method: "POST",
+    body: "grant_type=nope",
+  });
+  assert.equal(invalid.status, 403);
+});
+
+test("token rate limits are per client and the public descriptor hides the hostname", async () => {
+  const { Hono } = require("hono");
+  const { installAuthRoutes } = await import("../bridge/native-host/auth.mjs");
+  const app = new Hono();
+  installAuthRoutes(app, {
+    key: "k".repeat(40),
+    matches: () => false,
+    nativeToken: "native-token",
+    environment: { environmentId: "env-test", label: "secret-hostname", platform: { os: "darwin" } },
+  });
+  const descriptor = await (await app.request("/.well-known/t3/environment")).json();
+  assert.equal(descriptor.label, "Mac");
+  assert.equal(descriptor.environmentId, "env-test");
+  const attempt = (remoteAddress) => app.request("/oauth/token", {
+    method: "POST", body: "grant_type=nope",
+  }, { incoming: { socket: { remoteAddress } } });
+  for (let index = 0; index < 30; index += 1) await attempt("198.51.100.10");
+  assert.equal((await attempt("198.51.100.10")).status, 429);
+  assert.equal((await attempt("203.0.113.20")).status, 403);
+});
+
+test("pairing applies the request limit independently to each socket peer", async () => {
+  const { Hono } = require("hono");
+  const { installPairRoute } = await import("../bridge/native-host/auth.mjs");
+  const app = new Hono();
+  installPairRoute(app, { matches: () => false });
+  const pair = (remoteAddress) => app.request("/api/pair", {
+    method: "POST", headers: { "x-forwarded-for": "198.51.100.1" }, body: "{}",
+  }, { incoming: { socket: { remoteAddress } } });
+
+  for (let index = 0; index < 20; index += 1) {
+    assert.equal((await pair("192.0.2.1")).status, 403);
+  }
+  assert.equal((await pair("192.0.2.1")).status, 429);
+  assert.equal((await pair("192.0.2.2")).status, 403);
+});

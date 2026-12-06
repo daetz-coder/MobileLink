@@ -63,7 +63,7 @@
 2. **启动 Mac 桥接服务。** 在 Mac 上执行：
 
    ```sh
-   bash scripts/install-mac.sh
+   bash tools/install-mac.sh
    ```
 
    服务默认监听 `127.0.0.1:3773`。可通过局域网 HTTPS、Tailscale 或 SSH 反向代理访问该地址，具体连接方式见 [手机连接同一台 Mac](docs/setup.md#手机连接同一台-mac)。保持 Mac 登录、唤醒并在线。
@@ -92,7 +92,7 @@ Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 
 | 已有 Mac 服务，只更新 Android | 安装 ARM64 测试签名 APK。手动构建成功后，工作流可提供独立的 `MobileLink-Android-arm64-test` Artifact |
 | 在 iPhone 上使用 | 通过 Xcode 和自己的 Apple 签名配置构建 iOS 源码；iOS 真机安装与运行仍待验证 |
 
-使用包含 `scripts/distribution/` 的开发源码生成统一包时，需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。在仓库根目录运行：
+使用包含 `tools/distribution/` 的开发源码生成统一包时，需准备 Python 3.9+、JDK 17、Android SDK（含 Build Tools 37.0.0），设置 `JAVA_HOME` 和 `ANDROID_HOME`，并使用[移动工作区指定的 Node 和 pnpm 版本](upstream/t3code/package.json)。在仓库根目录运行：
 
 ```sh
 npm run deps
@@ -105,9 +105,9 @@ npm run distribution
 
 | 代码入口 | 负责什么 |
 | --- | --- |
-| [server.mjs](server.mjs) 和 [scripts/](scripts/) | Mac 端配对、引擎适配、会话订阅和桌面队列 |
+| [bridge/](bridge/)（入口 [server.mjs](bridge/server.mjs)） | Mac 端配对、引擎适配、会话订阅和桌面队列 |
 | [upstream/t3code/apps/mobile/](upstream/t3code/apps/mobile/) | Android 与 iOS 原生客户端 |
-| `scripts/distribution/`（提供统一打包的版本） | 组装统一包、生成许可清单、校验 APK |
+| `tools/distribution/`（提供统一打包的版本） | 组装统一包、生成许可清单、校验 APK |
 
 验证 Mac 服务：
 
@@ -148,7 +148,7 @@ Android 调试使用 USB 真机，先用 `adb devices -l` 确认设备在线且�
 
 ## 相关项目与致谢
 
-- 感谢 **T3 Tools 和 T3 Code 社区**提供原生客户端、会话与连接运行时、WorkLog 和 Markdown 样式，MobileLink 在这个基础上独立维护手机端和 Mac 桥接服务。[上游源码基线](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [MobileLink 桌面队列实现](scripts/desktop-queue.cjs)
+- 感谢 **T3 Tools 和 T3 Code 社区**提供原生客户端、会话与连接运行时、WorkLog 和 Markdown 样式，MobileLink 在这个基础上独立维护手机端和 Mac 桥接服务。[上游源码基线](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [MobileLink 桌面队列实现](bridge/desktop-queue.cjs)
 - 感谢 **Codex、Claude Code 和 DeepSeek Harness** 提供 Mac 上的开发工具，也感谢 **Tailscale** 为自建连接提供支持。[外部集成说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
 - **Yep Anywhere** 是同类项目参考，也关注离开桌面后如何继续开发会话。[Yep Anywhere](https://github.com/kzahel/yepanywhere#features)
 - 感谢 **markdown-it、Hono、React、React Native、Expo** 和其他依赖的维护者与贡献者，为消息渲染、服务端和移动端提供了基础。[完整致谢与许可说明](THIRD-PARTY-NOTICES.md)
