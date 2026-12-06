@@ -29,6 +29,7 @@ commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 printf '%s+%s\n' "$version" "$commit" > "$pkg/VERSION"
 cp "$root/tools/install-mac.sh" "$pkg/install-mac.sh"
 cp "$root/tools/uninstall-mac.sh" "$pkg/uninstall-mac.sh"
+cp "$root/LICENSE" "$pkg/LICENSE"
 cp "$root/THIRD-PARTY-NOTICES.md" "$pkg/THIRD-PARTY-NOTICES.md"
 cat > "$pkg/README.txt" <<'TXT'
 MobileLink Mac bridge
