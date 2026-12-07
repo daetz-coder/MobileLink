@@ -16,7 +16,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
           return;
         }
         void readCatalog().catch(() => {});
-      }, 4_000);
+      }, 2_000);
       catalogPollTimer.unref?.();
     } else if (catalogWatchers.size === 0 && catalogPollTimer) {
       clearInterval(catalogPollTimer);
@@ -101,10 +101,11 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         if (!claudeCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, claudeCatalog)) return;
         claudeCatalog = snapshot;
+        catalog.invalidate?.();
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         claudeRevision = revision;
-        refreshClaudeAfter = Date.now() + refreshDelay(4_000, 30_000);
+        refreshClaudeAfter = Date.now() + refreshDelay(1_800, 30_000);
         claudeCatalogRead = undefined;
       });
     }
@@ -115,10 +116,11 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         if (!antigravityCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, antigravityCatalog)) return;
         antigravityCatalog = snapshot;
+        catalog.invalidate?.();
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         antigravityRevision = revision;
-        refreshAntigravityAfter = Date.now() + refreshDelay(4_000, 30_000);
+        refreshAntigravityAfter = Date.now() + refreshDelay(1_800, 30_000);
         antigravityCatalogRead = undefined;
       });
     }
@@ -128,6 +130,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         if (!harnessCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, harnessCatalog)) return;
         harnessCatalog = snapshot;
+        catalog.invalidate?.();
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         refreshHarnessAfter = Date.now() + refreshDelay(2_000, 15_000);

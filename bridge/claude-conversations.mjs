@@ -333,7 +333,7 @@ export async function loadClaudeConversations(state, {
   }
 
   async function index(force = false) {
-    if (!force && Date.now() - indexedAt < 3000) return sessions
+    if (!force && Date.now() - indexedAt < 1500) return sessions
     indexing ??= (async () => {
       const root = join(home, 'projects')
       const folders = await readdir(root, { withFileTypes: true }).catch(error => {

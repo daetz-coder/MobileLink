@@ -57,6 +57,9 @@ export function createShellSync(load, nextSequence, limit = 512) {
         });
       return pending;
     },
+    invalidate() {
+      refreshedAt = 0;
+    },
     since(cursor) {
       if (!current || (cursor !== floor && !events.some((e) => e.sequence === cursor))) return null;
       return events.filter((e) => e.sequence > cursor);
