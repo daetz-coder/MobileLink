@@ -303,18 +303,24 @@ export async function loadClaudeConversations(state, {
     try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' }
   }
 
-  async function liveSessionRecord(id) {
-    if (process.platform === 'win32') return null
+  async function readLiveSessionRecords() {
+    if (process.platform === 'win32') return []
     const directory = join(home, 'sessions')
     const files = await readdir(directory).catch(() => [])
+    const records = []
     for (const name of files) {
       if (!name.endsWith('.json')) continue
       let record
       try { record = parse(await readFile(join(directory, name), 'utf8')) } catch { continue }
-      if (!record || record.sessionId !== sessionId(id) || !processAlive(record.pid)) continue
-      return record
+      if (!record || typeof record.sessionId !== 'string' || !processAlive(record.pid)) continue
+      records.push(record)
     }
-    return null
+    return records
+  }
+
+  async function liveSessionRecord(id) {
+    const target = sessionId(id)
+    return (await readLiveSessionRecords()).find(record => record.sessionId === target) ?? null
   }
 
   async function deliverNext(id) {
@@ -405,27 +411,30 @@ export async function loadClaudeConversations(state, {
     if (!row) throw Error('Claude Code session is unavailable')
     return row
   }
-  function applySummary(thread, row) {
+  function applySummary(thread, row, liveBusy = false) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     applyRunSummary(thread, row, { activeSubagents: row.running?.activeSubagentCount ?? 0 })
-    if (!row.running && followers.get(row.id)?.busy &&
-        row.latestUserMessageId && row.latestUserMessageId !== row.data?.last?.id) {
-      thread.latestRunId = row.id + ':run:' + row.latestUserMessageId
+    if (!row.running && (liveBusy || followers.get(row.id)?.busy) &&
+        (!row.data?.last || row.latestUserMessageId !== row.data.last.id || row.data.last.status !== 'running')) {
+      thread.latestRunId = row.latestUserMessageId ? row.id + ':run:' + row.latestUserMessageId : row.id + ':run:live'
       thread.activeRunId = thread.latestRunId
-      thread.latestRunStartedAt = row.latestUserMessageAt
+      thread.latestRunStartedAt = row.latestUserMessageAt ?? timestamp()
       thread.latestRunCompletedAt = null
       thread.status = 'running'
     }
   }
   async function catalog(archived = false) {
-    await index()
+    const [, liveRecords] = await Promise.all([index(), readLiveSessionRecords()])
+    const liveBusyIds = new Set(
+      liveRecords.filter(record => record.status && record.status !== 'idle').map(record => prefix + record.sessionId),
+    )
     const threads = [], projects = new Map()
     for (const id of new Set([...sessions.keys(), ...overrides.keys()])) {
       const row = session(id)
       if (Boolean(row.data?.archivedAt) !== archived) continue
       if (!row.path && !row.data?.last && !row.data?.queue.length) continue
       const thread = threadShell(row)
-      applySummary(thread, row)
+      applySummary(thread, row, liveBusyIds.has(id))
       threads.push(thread)
       bridgeProject(projects, thread, row.cwd)
     }

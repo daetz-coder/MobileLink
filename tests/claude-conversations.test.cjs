@@ -569,6 +569,8 @@ test('Claude follow streams desktop-initiated turns back to the phone', async (t
   assert.ok(notifications > 0, 'follow notified on desktop turn start');
   assert.equal(busyDetail.projection.thread.status, 'running');
   assert.equal(busyDetail.projection.thread.activeRunId, threadId + ':run:' + desktopUserId);
+  const busyCatalog = await bridge.catalog();
+  assert.equal(busyCatalog.threads.find(item => item.id === threadId)?.status, 'running');
 
   // Desktop finishes the turn
   const beforeFinish = notifications;
