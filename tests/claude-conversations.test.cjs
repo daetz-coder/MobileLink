@@ -395,10 +395,11 @@ test('Claude desktop sessions inherit the requested model and reasoning effort',
   assert.equal(second.args[second.args.indexOf('--effort') + 1], 'low');
 });
 
-test('Claude phone messages reach a live desktop session inbox', async (t) => {
+test('Claude phone messages resume directly instead of delegating to a desktop inbox socket', async (t) => {
   const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
   const { createServer } = require('node:net');
-  const { appendFile, unlink } = require('node:fs/promises');
+  const { unlink } = require('node:fs/promises');
+  const { spawn } = require('node:child_process');
   const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-live-'));
   const socketPath = join(tmpdir(), 'mlink-' + randomUUID().slice(0, 8) + '.sock');
   t.after(async () => {
@@ -414,103 +415,91 @@ test('Claude phone messages reach a live desktop session inbox', async (t) => {
   const threadId = 'claude:' + sessionId;
   const log = join(logDirectory, sessionId + '.jsonl');
   const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const legacyPeerId = randomUUID();
   await writeFile(log, [
     { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
       permissionMode: 'bypassPermissions', message: { role: 'user', content: 'Earlier question' } },
     { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
       timestamp: new Date(Date.parse(past) + 1000).toISOString(),
       message: { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer' }], stop_reason: 'end_turn' } },
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, isMeta: true,
+      timestamp: new Date(Date.parse(past) + 2000).toISOString(),
+      origin: { kind: 'peer', from: 'bridge:mobilelink', name: 'MobileLink', msg_id: legacyPeerId, body: 'Historical peer' },
+      message: { role: 'user', content: '<cross-session-message>Historical peer</cross-session-message>' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
+      timestamp: new Date(Date.parse(past) + 3000).toISOString(),
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Historical reply' }], stop_reason: 'end_turn' } },
   ].map(row => JSON.stringify(row)).join('\n') + '\n');
   const recordPath = join(sessionsDirectory, process.pid + '.json');
-  const keyPath = join(sessionsDirectory, process.pid + '.' + 'a'.repeat(64) + '.key');
   await writeFile(recordPath, JSON.stringify({
     pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
     status: 'idle', peerProtocol: 1, messagingSocketPath: socketPath,
   }));
-  await writeFile(keyPath, JSON.stringify({ peerToken: 'test-peer-token' }));
 
-  const received = { auth: null, frame: null };
-  let frameResolve;
-  const posted = new Promise(resolve => { frameResolve = resolve; });
-  const server = createServer(socket => {
-    let buffer = '';
-    socket.on('data', chunk => {
-      buffer += chunk;
-      let index;
-      while ((index = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, index).trim();
-        buffer = buffer.slice(index + 1);
-        if (!line) continue;
-        const message = JSON.parse(line);
-        if (message.type === 'auth') { received.auth = message.token; continue; }
-        if (message.type !== 'user') continue;
-        received.frame = message;
-        const startedAt = Date.now();
-        void (async () => {
-          await writeFile(recordPath, JSON.stringify({
-            pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
-            status: 'busy', peerProtocol: 1, messagingSocketPath: socketPath,
-          }));
-          await appendFile(log, [
-            { type: 'user', cwd: root, uuid: randomUUID(), sessionId,
-              timestamp: new Date(startedAt).toISOString(), permissionMode: 'bypassPermissions',
-              origin: { kind: 'peer', from: 'bridge:mobilelink', name: 'MobileLink', fromMode: 'bypass',
-                msg_id: message.msg_id, body: 'From phone' },
-              message: { role: 'user', content: message.message.content } },
-            { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
-              timestamp: new Date(startedAt + 100).toISOString(),
-              message: { role: 'assistant', content: [{ type: 'text', text: 'Phone answer' }], stop_reason: 'end_turn' } },
-          ].map(row => JSON.stringify(row)).join('\n') + '\n');
-          await writeFile(recordPath, JSON.stringify({
-            pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
-            status: 'idle', peerProtocol: 1, messagingSocketPath: socketPath,
-          }));
-          frameResolve();
-        })().catch(() => {});
-      }
-    });
-  });
+  let inboxHit = false;
+  const server = createServer(() => { inboxHit = true; });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(socketPath, resolve);
   });
   t.after(() => new Promise(resolve => server.close(resolve)));
 
-  let launched = false;
+  const script = join(root, 'fake-claude.mjs');
+  await writeFile(script, [
+    "import { createInterface } from 'node:readline';",
+    "import { appendFileSync } from 'node:fs';",
+    `const log = ${JSON.stringify(log)};`,
+    `const sessionId = ${JSON.stringify(sessionId)};`,
+    `const cwd = ${JSON.stringify(root)};`,
+    "const lines = createInterface({ input: process.stdin });",
+    "for await (const line of lines) {",
+    "  const msg = JSON.parse(line);",
+    "  if (msg.type === 'control_request') {",
+    "    console.log(JSON.stringify({ type: 'control_response', response: { request_id: msg.request_id, subtype: 'success' } }));",
+    "  } else if (msg.type === 'user') {",
+    "    const now = new Date().toISOString();",
+    "    appendFileSync(log, JSON.stringify({ type: 'user', cwd, uuid: msg.uuid, sessionId, timestamp: now, message: msg.message }) + '\\n');",
+    "    const assistant = { type: 'assistant', cwd, uuid: '00000000-0000-4000-8000-000000000001', sessionId, timestamp: now, message: { role: 'assistant', content: [{ type: 'text', text: 'Direct reply' }], stop_reason: 'end_turn' } };",
+    "    appendFileSync(log, JSON.stringify(assistant) + '\\n');",
+    "    console.log(JSON.stringify(assistant));",
+    "    console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Direct reply' }));",
+    "  }",
+    "}",
+  ].join('\n'));
+
+  let launchedArgs = null;
   const bridge = await loadClaudeConversations(join(root, 'state'), {
     home, configuredBinary: process.execPath,
-    launch: () => { launched = true; throw Error('the bridge must not spawn a second process'); },
+    launch: (_bin, args, opts) => {
+      launchedArgs = args;
+      return spawn(process.execPath, [script], opts);
+    },
   });
+
   const messageId = randomUUID();
   await bridge.prompt(threadId, messageId, 'From phone');
-  await Promise.race([posted, new Promise((_, reject) => setTimeout(() => reject(Error('no inbox frame')), 5000))]);
-
-  assert.equal(received.auth, 'test-peer-token');
-  assert.equal(received.frame.from, 'bridge:mobilelink');
-  assert.match(received.frame.message.content, /from-mode="bypass"/);
-  assert.match(received.frame.message.content, /\nFrom phone\n<\/cross-session-message>$/);
-  assert.equal(received.frame.msg_id, messageId);
-  assert.equal(launched, false);
 
   let thread;
-  for (let attempt = 0; attempt < 60; attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 200));
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
     thread = (await bridge.detail(threadId)).projection.thread;
     if (thread.status === 'completed') break;
   }
   assert.equal(thread.status, 'completed');
+  assert.equal(inboxHit, false);
+  assert.ok(launchedArgs.includes('--resume'));
+  assert.ok(launchedArgs.includes(sessionId));
   const { projection } = await bridge.detail(threadId);
-  const turn = projection.turnItems.find(item => item.type === 'user_message' && item.id === messageId);
-  assert.ok(turn, 'the delegated turn is in the projection');
-  assert.deepEqual(projection.messages.map(message => message.text), ['Earlier question', 'Earlier answer', 'From phone', 'Phone answer']);
-  assert.equal(projection.thread.latestRunId, threadId + ':run:' + messageId);
+  assert.deepEqual(projection.messages.map(m => m.text), [
+    'Earlier question', 'Earlier answer', 'Historical peer', 'Historical reply', 'From phone', 'Direct reply',
+  ]);
 });
 
-test('Claude live delegation supports acceptEdits, missing permissionMode, and image attachments', async (t) => {
+test('Claude follow streams desktop-initiated turns back to the phone', async (t) => {
   const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
   const { createServer } = require('node:net');
   const { appendFile, unlink } = require('node:fs/promises');
-  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-live-modes-'));
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-follow-'));
   const socketPath = join(tmpdir(), 'mlink-' + randomUUID().slice(0, 8) + '.sock');
   t.after(async () => {
     await rm(root, { recursive: true, force: true });
@@ -521,100 +510,85 @@ test('Claude live delegation supports acceptEdits, missing permissionMode, and i
   const sessionsDirectory = join(home, 'sessions');
   await mkdir(logDirectory, { recursive: true });
   await mkdir(sessionsDirectory, { recursive: true });
+
   const sessionId = randomUUID();
   const threadId = 'claude:' + sessionId;
   const log = join(logDirectory, sessionId + '.jsonl');
-  const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  // No permissionMode recorded yet in the transcript.
+  const past = new Date(Date.now() - 60_000).toISOString();
   await writeFile(log, [
     { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
-      message: { role: 'user', content: 'Initial' } },
+      message: { role: 'user', content: 'Initial question' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
+      timestamp: new Date(Date.parse(past) + 1000).toISOString(),
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Initial answer' }], stop_reason: 'end_turn' } },
   ].map(row => JSON.stringify(row)).join('\n') + '\n');
+
   const recordPath = join(sessionsDirectory, process.pid + '.json');
   await writeFile(recordPath, JSON.stringify({
     pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
     status: 'idle', peerProtocol: 1, messagingSocketPath: socketPath,
   }));
-
-  const frames = [];
-  let nextFrameResolve;
-  let permissionMode = 'acceptEdits';
-  const nextFrame = () => new Promise(resolve => { nextFrameResolve = resolve; });
-  const server = createServer(socket => {
-    let buffer = '';
-    socket.on('data', chunk => {
-      buffer += chunk;
-      let index;
-      while ((index = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, index).trim();
-        buffer = buffer.slice(index + 1);
-        if (!line) continue;
-        const message = JSON.parse(line);
-        if (message.type !== 'user') continue;
-        frames.push(message);
-        const now = Date.now();
-        void (async () => {
-          await appendFile(log, [
-            { type: 'user', cwd: root, uuid: randomUUID(), sessionId,
-              timestamp: new Date(now).toISOString(), permissionMode,
-              origin: { kind: 'peer', from: 'bridge:mobilelink', name: 'MobileLink', fromMode: 'prompting',
-                msg_id: message.msg_id, body: 'Delivered' },
-              message: { role: 'user', content: message.message.content } },
-            { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
-              timestamp: new Date(now + 50).toISOString(),
-              message: { role: 'assistant', content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' } },
-          ].map(row => JSON.stringify(row)).join('\n') + '\n');
-          nextFrameResolve?.();
-        })().catch(() => {});
-      }
-    });
-  });
+  const server = createServer(() => {});
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(socketPath, resolve);
   });
   t.after(() => new Promise(resolve => server.close(resolve)));
 
-  let launched = 0;
   const bridge = await loadClaudeConversations(join(root, 'state'), {
     home, configuredBinary: process.execPath,
-    launch: () => { launched++; throw Error('must not spawn when delegating'); },
   });
+  await bridge.catalog();
 
-  // 1. Missing permissionMode delegates with prompting mode
-  const firstWait = nextFrame();
-  await bridge.prompt(threadId, randomUUID(), 'Missing mode');
-  await Promise.race([firstWait, new Promise((_, reject) => setTimeout(() => reject(Error('no first frame')), 5000))]);
-  assert.equal(frames[0].pass, 'prompting');
-  assert.match(frames[0].message.content, /from-mode="prompting"/);
+  let notifications = 0;
+  const subscription = bridge.follow(threadId, () => { notifications++; });
+  subscription.connect();
+  t.after(() => subscription.stop());
 
-  for (let attempt = 0; attempt < 40; attempt++) {
+  await new Promise(resolve => setTimeout(resolve, 150));
+
+  // Desktop starts a turn: status becomes busy and user message is written
+  const desktopUserId = randomUUID();
+  const now = Date.now();
+  await writeFile(recordPath, JSON.stringify({
+    pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
+    status: 'busy', peerProtocol: 1, messagingSocketPath: socketPath,
+  }));
+  await appendFile(log, JSON.stringify({
+    type: 'user', cwd: root, uuid: desktopUserId, sessionId,
+    timestamp: new Date(now).toISOString(),
+    message: { role: 'user', content: 'Typed on desktop' },
+  }) + '\n');
+
+  for (let attempt = 0; attempt < 25; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 150));
-    if ((await bridge.detail(threadId)).projection.thread.status === 'completed') break;
+    const detail = await bridge.detail(threadId);
+    if (notifications > 0 && detail.projection.thread.status === 'running') break;
   }
+  const busyDetail = await bridge.detail(threadId);
+  assert.ok(notifications > 0, 'follow notified on desktop turn start');
+  assert.equal(busyDetail.projection.thread.status, 'running');
+  assert.equal(busyDetail.projection.thread.activeRunId, threadId + ':run:' + desktopUserId);
 
-  // 2. acceptEdits + image attachment delegates with attachment path
-  const secondWait = nextFrame();
-  const imagePath = join(root, 'screenshot.png');
-  await bridge.prompt(threadId, randomUUID(), 'Check image', [{ name: 'screenshot.png', path: imagePath, mimeType: 'image/png' }]);
-  await Promise.race([secondWait, new Promise((_, reject) => setTimeout(() => reject(Error('no second frame')), 5000))]);
-  assert.equal(frames[1].pass, 'prompting');
-  assert.match(frames[1].message.content, /Files attached from MobileLink:/);
-  assert.ok(frames[1].message.content.includes(JSON.stringify(imagePath)));
-  assert.equal(launched, 0);
+  // Desktop finishes the turn
+  const beforeFinish = notifications;
+  await appendFile(log, JSON.stringify({
+    type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
+    timestamp: new Date(now + 200).toISOString(),
+    message: { role: 'assistant', content: [{ type: 'text', text: 'Desktop reply' }], stop_reason: 'end_turn' },
+  }) + '\n');
+  await writeFile(recordPath, JSON.stringify({
+    pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
+    status: 'idle', peerProtocol: 1, messagingSocketPath: socketPath,
+  }));
 
-  // 3. A desktop session in default/plan mode also delegates; prompts stay on the desktop.
-  permissionMode = 'plan';
-  const thirdWait = nextFrame();
-  await bridge.prompt(threadId, randomUUID(), 'Plan mode');
-  await Promise.race([thirdWait, new Promise((_, reject) => setTimeout(() => reject(Error('no third frame')), 5000))]);
-  assert.equal(frames[2].pass, 'prompting');
-  assert.match(frames[2].message.content, /Plan mode/);
-  assert.equal(launched, 0);
-
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 25; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 150));
-    if ((await bridge.detail(threadId)).projection.thread.status === 'completed') break;
+    if (notifications > beforeFinish && (await bridge.detail(threadId)).projection.thread.status === 'completed') break;
   }
-  assert.equal((await bridge.detail(threadId)).projection.thread.status, 'completed');
+  const doneDetail = await bridge.detail(threadId);
+  assert.equal(doneDetail.projection.thread.status, 'completed');
+  assert.deepEqual(doneDetail.projection.messages.map(m => m.text), [
+    'Initial question', 'Initial answer', 'Typed on desktop', 'Desktop reply',
+  ]);
 });

@@ -58,15 +58,16 @@ function modelSupportsEffort(slug) {
 }
 
 function userText(row) {
-  if (row?.type !== 'user' || row.isMeta || row.isSidechain || row.isCompactSummary || row.isVisibleInTranscriptOnly)
+  if (row?.type !== 'user' || row.isSidechain || row.isCompactSummary || row.isVisibleInTranscriptOnly)
     return ''
+  if (row.origin?.kind === 'peer' && typeof row.origin.body === 'string') return row.origin.body.trim()
   const text = textOf(blocks(row.message)).trim()
   if (/^<(?:local-command-caveat|command-name|local-command-stdout|local-command-stderr|system-reminder|task-notification)>/.test(text))
     return ''
-  if (row.origin?.kind === 'peer' && typeof row.origin.body === 'string') return row.origin.body.trim()
   // Older transcripts record a cross-session message without its origin block.
   const peer = /^Another Claude session sent a message:\s*\n<cross-session-message[^>]*>\n?([\s\S]*?)\n?<\/cross-session-message>/.exec(text)
-  return peer ? peer[1].trim() : text
+  if (peer) return peer[1].trim()
+  return row.isMeta ? '' : text
 }
 
 // A message delivered through a session's inbox keeps the sender's id in its origin.
@@ -279,6 +280,8 @@ export async function loadClaudeConversations(state, {
   const active = new Map()
   const delegatedRuns = new Map()
   const waitingForLive = new Map()
+  const followers = new Map()
+  const watchRefs = new Map()
   const metadata = new Map()
   const histories = new Map()
   let sessions = new Map(), indexedAt = -Infinity, indexing
@@ -343,11 +346,6 @@ export async function loadClaudeConversations(state, {
     if (!row) return
     const queue = row.data?.queue ?? []
     if (!queue.length || row.data.held || row.data.last?.status === 'running') return
-    const live = await liveInbox(id, { idleOnly: false })
-    if (live?.status === 'idle' && canDelegate(row)) return delegateStart(id, live)
-    // A live session that is mid-turn owns this conversation; waiting avoids two
-    // processes writing the same transcript.
-    if (live && live.status !== 'idle') return waitForLive(id)
     return start(id)
   }
 
@@ -536,6 +534,14 @@ export async function loadClaudeConversations(state, {
   function applySummary(thread, row) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     applyRunSummary(thread, row, { activeSubagents: row.running?.activeSubagentCount ?? 0 })
+    if (!row.running && !delegatedRuns.has(row.id) && followers.get(row.id)?.busy &&
+        row.latestUserMessageId && row.latestUserMessageId !== row.data?.last?.id) {
+      thread.latestRunId = row.id + ':run:' + row.latestUserMessageId
+      thread.activeRunId = thread.latestRunId
+      thread.latestRunStartedAt = row.latestUserMessageAt
+      thread.latestRunCompletedAt = null
+      thread.status = 'running'
+    }
   }
   async function catalog(archived = false) {
     await index()
@@ -670,12 +676,98 @@ export async function loadClaudeConversations(state, {
     return queuePrompt({ lookup, session, update, kick }, id, requestId, text, images)
   }
 
+  function startWatching(id) {
+    if (followers.has(id)) return
+    let version = ''
+    let busy = false
+    let checking = false
+    const entry = {
+      busy: false,
+      timer: null,
+      stop() {
+        clearInterval(entry.timer)
+        followers.delete(id)
+      },
+    }
+    const check = async () => {
+      if (checking || active.has(id) || delegatedRuns.has(id)) return
+      checking = true
+      try {
+        let row = session(id)
+        if (!row?.path) {
+          await index(true).catch(() => {})
+          row = session(id)
+        }
+        let changed = false
+        if (row?.path) {
+          const info = await stat(row.path).catch(() => null)
+          if (info) {
+            const next = info.mtimeMs + ':' + info.size + ':' + info.ino
+            if (version && next !== version) {
+              changed = true
+              await index(true).catch(() => {})
+            }
+            version = next
+          }
+        }
+        const live = await liveInbox(id, { idleOnly: false }).catch(() => null)
+        const nextBusy = Boolean(live && live.status !== 'idle')
+        if (nextBusy !== busy) {
+          busy = nextBusy
+          entry.busy = nextBusy
+          changed = true
+        }
+        if (changed) {
+          revision++
+          notify(id, true)
+        }
+      } finally {
+        checking = false
+      }
+    }
+    followers.set(id, entry)
+    void check()
+    entry.timer = setInterval(() => { void check() }, 1000)
+    entry.timer.unref?.()
+  }
+
+  function followThread(id, listener) {
+    const subscription = follow(id, listener)
+    const token = {}
+    let stopped = false
+    return {
+      connect() {
+        if (stopped) return
+        let refs = watchRefs.get(id)
+        if (!refs) {
+          refs = new Set()
+          watchRefs.set(id, refs)
+        }
+        refs.add(token)
+        startWatching(id)
+        subscription.connect()
+      },
+      stop() {
+        stopped = true
+        subscription.stop()
+        const refs = watchRefs.get(id)
+        if (refs) {
+          refs.delete(token)
+          if (!refs.size) {
+            watchRefs.delete(id)
+            followers.get(id)?.stop()
+          }
+        }
+      },
+    }
+  }
+
   return {
     catalog,
     revision: () => revision,
     onCatalogChange,
     async workspaceForThread(id) { return (await lookup(id)).cwd },
-    follow,
+    follow: followThread,
     usageReport: () => claudeUsageReport(binary, home),
     goCredential: () => claudeGoCredential(home),
     providerInfo: () => ({
@@ -741,6 +833,13 @@ export async function loadClaudeConversations(state, {
             completedAt: job.endedAt ? seconds(job.endedAt) : turn.completedAt }
           if (recorded) turns.splice(turns.indexOf(recorded), 1, settled)
           else turns.push(settled)
+        }
+      }
+      if (!running && !delegatedRuns.has(id) && followers.get(id)?.busy && turns.length > 0 &&
+          current.latestUserMessageId && current.latestUserMessageId !== current.data?.last?.id) {
+        const lastTurn = turns.at(-1)
+        if (lastTurn.id === id + ':run:' + current.latestUserMessageId) {
+          turns[turns.length - 1] = { ...lastTurn, status: 'inProgress', completedAt: null }
         }
       }
       return paginateDetail({ id, row: current, turns, running, job, modelSlug: model.slug,
