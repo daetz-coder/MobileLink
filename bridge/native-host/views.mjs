@@ -30,8 +30,11 @@ export function createThreadViews({ openDesktop, queue, pins, harness, claude, a
   }
   function compactSnapshot(snapshot, requested) {
     const p = snapshot.projection;
+    // Bridge engines build every item locally, so clearing turnItems would leave the client
+    // dependent on restoring them from visibleTurnItems. Send the plain snapshot instead.
     if (
       !requested ||
+      isBridgeThread(p.thread?.id) ||
       !p.turnItems.length ||
       p.turnItems.length !== p.visibleTurnItems.length ||
       !p.visibleTurnItems.every(
