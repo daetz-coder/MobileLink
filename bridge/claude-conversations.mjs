@@ -178,13 +178,45 @@ function appendRow(turn, row, calls) {
   }
 }
 
+function applyQueueOperation(queue, row) {
+  if (row?.type !== 'queue-operation') return
+  const op = row.operation
+  if (op === 'enqueue' && typeof row.content === 'string') {
+    const peer = /^<cross-session-message[^>]*>\n?([\s\S]*?)\n?<\/cross-session-message>$/.exec(row.content.trim())
+    const text = (peer ? peer[1] : row.content).trim()
+    if (!text) return
+    const id = `desktop-queue:${row.timestamp}:${queue.length}`
+    queue.push({
+      id,
+      clientUserMessageId: id,
+      text,
+      requestedAt: row.timestamp,
+      editable: false,
+      canSteer: false,
+    })
+  } else if (op === 'dequeue') {
+    queue.shift()
+  } else if (op === 'remove') {
+    if (typeof row.content === 'string') {
+      const target = row.content.trim()
+      const index = queue.findIndex(item => item.text === target)
+      if (index >= 0) queue.splice(index, 1)
+    } else {
+      queue.shift()
+    }
+  } else if (op === 'clear' || op === 'popAll') {
+    queue.length = 0
+  }
+}
+
 async function readTurnsIncremental(path, id, info, previous = null) {
-  if (!path) return { ino: 0, offset: 0, turns: [], calls: new Map() }
+  if (!path) return { ino: 0, offset: 0, turns: [], calls: new Map(), desktopQueue: [] }
   const reuse = previous && previous.ino === info.ino && info.size >= previous.offset
   let offset = reuse ? previous.offset : 0
   const turns = reuse ? previous.turns : []
   const calls = reuse ? previous.calls : new Map()
-  if (reuse && info.size === offset) return { ino: info.ino, offset, turns, calls }
+  const desktopQueue = reuse ? (previous.desktopQueue ?? []) : []
+  if (reuse && info.size === offset) return { ino: info.ino, offset, turns, calls, desktopQueue }
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
     const buffer = Buffer.allocUnsafe(65536)
@@ -193,6 +225,10 @@ async function readTurnsIncremental(path, id, info, previous = null) {
     const processLine = (line) => {
       const row = parse(line)
       if (!row || row.sessionId !== sessionId(id) || !Number.isFinite(Date.parse(row.timestamp))) return
+      if (row.type === 'queue-operation') {
+        applyQueueOperation(desktopQueue, row)
+        return
+      }
       const text = userText(row)
       const itemId = userItemId(row)
       if (text && itemId) turns.push(turnFor(id, itemId, text, row.timestamp))
@@ -226,18 +262,23 @@ async function readTurnsIncremental(path, id, info, previous = null) {
   } finally {
     await handle.close()
   }
-  return { ino: info.ino, offset, turns, calls }
+  return { ino: info.ino, offset, turns, calls, desktopQueue }
 }
 
 async function readSession(path, id, info, wantedId) {
   const input = createReadStream(path, { flags: constants.O_RDONLY | constants.O_NOFOLLOW })
   const lines = createInterface({ input, crlfDelay: Infinity })
   let first, recent, title, result, resultText, detectedModel, detectedEffort, permissionMode, seen = false
+  const desktopQueue = []
   for await (const line of lines) {
     const row = parse(line)
     if (row?.sessionId !== id || row.isSidechain) continue
     if (row.type === 'custom-title' && row.customTitle) title = row.customTitle
     if (!Number.isFinite(Date.parse(row.timestamp))) continue
+    if (row.type === 'queue-operation') {
+      applyQueueOperation(desktopQueue, row)
+      continue
+    }
     if (typeof row.permissionMode === 'string') permissionMode = row.permissionMode
     if (row.type === 'assistant') {
       const model = transcriptModel(row.requestedModel, row.message?.model)
@@ -264,6 +305,7 @@ async function readSession(path, id, info, wantedId) {
     createdAt: seconds(first.timestamp), updatedAt: info.mtimeMs / 1000,
     latestUserMessageAt: recent.timestamp, latestUserMessageId: userItemId(recent),
     branch: first.gitBranch, result, resultText, detectedModel, detectedEffort, permissionMode, seen,
+    desktopQueueCount: desktopQueue.length,
   }
 }
 
@@ -399,6 +441,7 @@ export async function loadClaudeConversations(state, {
       latestUserMessageAt: log?.latestUserMessageAt ?? data?.last?.at ?? null,
       latestUserMessageId: log?.latestUserMessageId,
       permissionMode: log?.permissionMode ?? null,
+      desktopQueueCount: log?.desktopQueueCount ?? 0,
       result: log?.result, data, running: active.get(id),
     }
   }
@@ -414,6 +457,7 @@ export async function loadClaudeConversations(state, {
   function applySummary(thread, row, liveBusy = false) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     applyRunSummary(thread, row, { activeSubagents: row.running?.activeSubagentCount ?? 0 })
+    if (row.desktopQueueCount) thread.queuedMessageCount += row.desktopQueueCount
     if (!row.running && (liveBusy || followers.get(row.id)?.busy) &&
         (!row.data?.last || row.latestUserMessageId !== row.data.last.id || row.data.last.status !== 'running')) {
       thread.latestRunId = row.latestUserMessageId ? row.id + ':run:' + row.latestUserMessageId : row.id + ':run:live'
@@ -660,8 +704,11 @@ export async function loadClaudeConversations(state, {
             if (version && next !== version) {
               changed = true
               const prevUserId = row.latestUserMessageId
+              const prevQueued = row.desktopQueueCount ?? 0
               const updated = await refreshSessionFile(id, row.path, info).catch(() => null)
-              if (updated && updated.latestUserMessageId !== prevUserId) shellChanged = true
+              if (updated && (updated.latestUserMessageId !== prevUserId || (updated.desktopQueueCount ?? 0) !== prevQueued)) {
+                shellChanged = true
+              }
             }
             version = next
           }
@@ -751,6 +798,7 @@ export async function loadClaudeConversations(state, {
       const running = current.running
       const job = running?.job ?? current.data?.last
       let history = []
+      let desktopQueue = []
       if (current.path) {
         const info = await stat(current.path).catch((error) => {
           if (error.code === 'ENOENT') return null
@@ -774,6 +822,7 @@ export async function loadClaudeConversations(state, {
           try {
             const state = await entry.read
             history = state?.turns ?? []
+            desktopQueue = state?.desktopQueue ?? []
           } catch (error) { if (error.code !== 'ENOENT') throw error }
         }
       }
@@ -806,7 +855,10 @@ export async function loadClaudeConversations(state, {
           turns[turns.length - 1] = { ...lastTurn, status: 'inProgress', completedAt: null }
         }
       }
-      return paginateDetail({ id, row: current, turns, running, job, modelSlug: model.slug,
+      const rowForProjection = desktopQueue.length
+        ? { ...current, data: { ...current.data, queue: [...(current.data?.queue ?? []), ...desktopQueue] } }
+        : current
+      return paginateDetail({ id, row: rowForProjection, turns, running, job, modelSlug: model.slug,
         bounded, cursor, label: 'Claude Code', applySummary })
     },
     async dispatch(command, attachments) {

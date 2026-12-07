@@ -636,3 +636,33 @@ test('Claude trims oversized tool inputs and outputs in thread snapshots', async
   assert.equal(writeItem.input.file_path, '/tmp/b.txt');
   assert.ok(bashItem.output.length <= 1601);
 });
+
+test('Claude projects desktop queue-operation records into queued runs', async (t) => {
+  const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-dqueue-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  await mkdir(logDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const past = new Date(Date.now() - 60_000).toISOString();
+  await writeFile(join(logDirectory, sessionId + '.jsonl'), [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'user', content: 'First' } },
+    { type: 'queue-operation', operation: 'enqueue', timestamp: past, sessionId, content: 'Removed msg' },
+    { type: 'queue-operation', operation: 'remove', timestamp: past, sessionId, content: 'Removed msg' },
+    { type: 'queue-operation', operation: 'enqueue', timestamp: past, sessionId, content: 'Dequeued msg' },
+    { type: 'queue-operation', operation: 'dequeue', timestamp: past, sessionId },
+    { type: 'queue-operation', operation: 'enqueue', timestamp: past, sessionId, content: 'Still queued' },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+
+  const bridge = await loadClaudeConversations(join(root, 'state'), { home, configuredBinary: process.execPath });
+  const cat = await bridge.catalog();
+  assert.equal(cat.threads.find(item => item.id === threadId)?.queuedMessageCount, 1);
+  const { projection } = await bridge.detail(threadId);
+  const queuedRun = projection.runs.find(run => run.status === 'queued');
+  assert.ok(queuedRun, 'desktop queued run is projected');
+  assert.equal(queuedRun.queueCanEdit, false);
+  assert.equal(projection.messages.at(-1)?.text, 'Still queued');
+});
