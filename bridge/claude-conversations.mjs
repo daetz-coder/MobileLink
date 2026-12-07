@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, constants } from 'node:fs'
 import { access, readFile, readdir, stat } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -59,9 +60,68 @@ function modelSupportsEffort(slug) {
 function userText(row) {
   if (row?.type !== 'user' || row.isMeta || row.isSidechain || row.isCompactSummary || row.isVisibleInTranscriptOnly)
     return ''
-  const text = textOf(blocks(row.message))
-  return /^<(?:local-command-caveat|command-name|local-command-stdout|local-command-stderr|system-reminder|task-notification)>/.test(text.trim())
-    ? '' : text
+  const text = textOf(blocks(row.message)).trim()
+  if (/^<(?:local-command-caveat|command-name|local-command-stdout|local-command-stderr|system-reminder|task-notification)>/.test(text))
+    return ''
+  if (row.origin?.kind === 'peer' && typeof row.origin.body === 'string') return row.origin.body.trim()
+  // Older transcripts record a cross-session message without its origin block.
+  const peer = /^Another Claude session sent a message:\s*\n<cross-session-message[^>]*>\n?([\s\S]*?)\n?<\/cross-session-message>/.exec(text)
+  return peer ? peer[1].trim() : text
+}
+
+// A message delivered through a session's inbox keeps the sender's id in its origin.
+function userItemId(row) {
+  const origin = row?.origin
+  return origin?.kind === 'peer' && typeof origin.msg_id === 'string' && uuid.test(origin.msg_id)
+    ? origin.msg_id
+    : row.uuid
+}
+
+// Claude Code accepts a user message on a live session's inbox socket in this
+// shape; the envelope is what the running session parses as a cross-session
+// message. Escaping the closing tag keeps the receiver's re-serialization check
+// passing for message text that contains it.
+function peerFrame(text, requestId, fromMode) {
+  const body = String(text).replace(/<\/cross-session-message/gi, tag => '<\\' + tag.slice(1))
+  const mode = fromMode ? ` from-mode="${fromMode}"` : ''
+  return {
+    msgV: 1, msg_id: requestId, type: 'user', priority: 'next', from: 'bridge:mobilelink',
+    message: {
+      role: 'user',
+      content: `<cross-session-message from="bridge:mobilelink" from-name="MobileLink"${mode}>\n${body}\n</cross-session-message>`,
+    },
+    ...(fromMode ? { pass: fromMode } : {}),
+  }
+}
+
+export function postPeerMessage(live, frame) {
+  return new Promise((resolve, reject) => {
+    const socket = connect(live.messagingSocketPath)
+    let settled = false
+    const finish = error => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error) {
+        socket.destroy()
+        reject(error)
+        return
+      }
+      setTimeout(() => socket.destroy(), 500).unref?.()
+      resolve()
+    }
+    const timer = setTimeout(() => finish(Error('The desktop Claude session did not accept the message')), 8000)
+    timer.unref?.()
+    socket.once('error', finish)
+    socket.once('connect', () => {
+      try {
+        if (live.peerToken) socket.write(JSON.stringify({ type: 'auth', token: live.peerToken }) + '\n')
+        socket.write(JSON.stringify(frame) + '\n', () => finish())
+      } catch (error) {
+        finish(error)
+      }
+    })
+  })
 }
 
 const turnItemIds = new WeakMap()
@@ -140,7 +200,8 @@ async function readTurns(path, id) {
     const row = parse(line)
     if (!row || row.sessionId !== sessionId(id) || !Number.isFinite(Date.parse(row.timestamp))) continue
     const text = userText(row)
-    if (text && typeof row.uuid === 'string') turns.push(turnFor(id, row.uuid, text, row.timestamp))
+    const itemId = userItemId(row)
+    if (text && itemId) turns.push(turnFor(id, itemId, text, row.timestamp))
     const turn = turns.at(-1)
     if (!turn) continue
     appendRow(turn, row, calls)
@@ -152,22 +213,24 @@ async function readTurns(path, id) {
   return turns
 }
 
-async function readSession(path, id, info) {
+async function readSession(path, id, info, wantedId) {
   const input = createReadStream(path, { flags: constants.O_RDONLY | constants.O_NOFOLLOW })
   const lines = createInterface({ input, crlfDelay: Infinity })
-  let first, recent, title, result, detectedModel, detectedEffort
+  let first, recent, title, result, resultText, detectedModel, detectedEffort, permissionMode, seen = false
   for await (const line of lines) {
     const row = parse(line)
     if (row?.sessionId !== id || row.isSidechain) continue
     if (row.type === 'custom-title' && row.customTitle) title = row.customTitle
     if (!Number.isFinite(Date.parse(row.timestamp))) continue
+    if (typeof row.permissionMode === 'string') permissionMode = row.permissionMode
     if (row.type === 'assistant') {
       const model = transcriptModel(row.requestedModel, row.message?.model)
       if (model) detectedModel = model
       const effort = transcriptEffort(row)
       if (effort) detectedEffort = effort
     }
-    if (row.type === 'user' && userText(row) && typeof row.uuid === 'string') {
+    if (row.type === 'user' && userText(row) && userItemId(row)) {
+      if (wantedId !== undefined && userItemId(row) === wantedId) seen = true
       if (!first && typeof row.cwd === 'string' && isAbsolute(row.cwd)) first = row
       recent = row
       result = null
@@ -175,6 +238,7 @@ async function readSession(path, id, info) {
       const reason = row.message?.stop_reason
       if (row.isApiErrorMessage || ['end_turn', 'stop_sequence', 'max_tokens', 'refusal'].includes(reason)) {
         result = { completedAt: row.timestamp, status: row.isApiErrorMessage ? 'failed' : 'completed' }
+        resultText = textOf(blocks(row.message))
       }
     }
   }
@@ -182,8 +246,8 @@ async function readSession(path, id, info) {
   return {
     path, cwd: first.cwd, title: title || userText(first).trim().replace(/\s+/g, ' ').slice(0, 120),
     createdAt: seconds(first.timestamp), updatedAt: info.mtimeMs / 1000,
-    latestUserMessageAt: recent.timestamp, latestUserMessageId: recent.uuid,
-    branch: first.gitBranch, result, detectedModel, detectedEffort,
+    latestUserMessageAt: recent.timestamp, latestUserMessageId: userItemId(recent),
+    branch: first.gitBranch, result, resultText, detectedModel, detectedEffort, permissionMode, seen,
   }
 }
 
@@ -191,6 +255,7 @@ export async function loadClaudeConversations(state, {
   home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
   configuredBinary = (process.env.MOBILELINK_CLAUDE_BIN ?? process.env.MOBILECODEX_CLAUDE_BIN),
   launch = spawn,
+  postPeer = postPeerMessage,
 } = {}) {
   const paths = [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH ?? '').split(':')]
   const candidates = (configuredBinary ? [configuredBinary] : paths.filter(isAbsolute).map(dir => join(dir, 'claude')))
@@ -212,9 +277,165 @@ export async function loadClaudeConversations(state, {
   const overrides = store.overrides
   const { notify, follow, onCatalogChange } = createBridgeSubscriptions()
   const active = new Map()
+  const delegatedRuns = new Map()
+  const waitingForLive = new Map()
   const metadata = new Map()
   const histories = new Map()
   let sessions = new Map(), indexedAt = -Infinity, indexing
+
+  function processAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) return false
+    try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' }
+  }
+
+  // A session that is open in the desktop app (or another live process) keeps its
+  // own inbox socket. Matching that record lets the phone deliver into the running
+  // session instead of appending to its transcript from a second process.
+  async function liveInbox(id, { idleOnly = true } = {}) {
+    if (process.platform === 'win32') return null
+    const directory = join(home, 'sessions')
+    const files = await readdir(directory).catch(() => [])
+    for (const name of files) {
+      if (!name.endsWith('.json')) continue
+      let record
+      try { record = parse(await readFile(join(directory, name), 'utf8')) } catch { continue }
+      if (!record || record.sessionId !== sessionId(id) || !record.messagingSocketPath) continue
+      if (idleOnly && record.status !== 'idle') continue
+      if (!processAlive(record.pid)) continue
+      const socket = await stat(record.messagingSocketPath).catch(() => null)
+      if (!socket?.isSocket()) continue
+      const keyFile = files.find(file => file.startsWith(record.pid + '.') && file.endsWith('.key'))
+      let peerToken
+      if (keyFile) {
+        try { peerToken = parse(await readFile(join(directory, keyFile), 'utf8'))?.peerToken } catch {}
+      }
+      return { ...record, peerToken, recordPath: join(directory, name) }
+    }
+    return null
+  }
+
+  function canDelegate(row) {
+    // The desktop session must run without prompts, because the phone declares the
+    // same permission class and the desktop app cannot show a cross-session approval.
+    return row?.runtimeMode === 'full-access' && row.permissionMode === 'bypassPermissions'
+  }
+
+  async function deliverNext(id) {
+    if (active.has(id)) return
+    const row = session(id)
+    if (!row) return
+    const queue = row.data?.queue ?? []
+    if (!queue.length || row.data.held || row.data.last?.status === 'running') return
+    if (canDelegate(row) && !queue[0].images?.length) {
+      const live = await liveInbox(id, { idleOnly: false })
+      if (live?.status === 'idle') return delegateStart(id, live)
+      // A live session that is mid-turn owns this conversation; waiting avoids
+      // two processes writing the same transcript.
+      if (live) return waitForLive(id)
+    }
+    return start(id)
+  }
+
+  function waitForLive(id) {
+    if (waitingForLive.has(id)) return
+    const timer = setTimeout(() => {
+      waitingForLive.delete(id)
+      kick(id)
+    }, 1500)
+    timer.unref?.()
+    waitingForLive.set(id, timer)
+  }
+
+  async function delegateStart(id, live) {
+    const row = session(id)
+    if (!row) return
+    const queue = row.data?.queue ?? []
+    const [next, ...rest] = queue
+    if (!next || row.data.held || row.data.last?.status === 'running' || active.has(id)) return
+    if (next.images?.length || !canDelegate(row)) return start(id)
+    const job = { ...next, at: timestamp(), status: 'running', delegated: true }
+    delegatedRuns.set(id, job.id)
+    update(id, row, { queue: rest, last: job })
+    try {
+      await postPeer(live, peerFrame(job.text, job.id, 'bypass'))
+    } catch {
+      update(id, session(id), { queue: [next, ...rest], last: row.data?.last ?? null })
+      delegatedRuns.delete(id)
+      return start(id)
+    }
+    revision++
+    notify(id, true)
+    void watchDelegated(id, job, row.path, live)
+      .finally(() => { if (delegatedRuns.get(id) === job.id) delegatedRuns.delete(id) })
+  }
+
+  async function watchDelegated(id, job, path, live) {
+    const startedAt = Date.parse(job.at)
+    let version = ''
+    let idle = 0
+    let missing = 0
+    let quiet = 0
+    const deadline = Date.now() + 2 * 60 * 60 * 1000
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 700))
+      if (session(id)?.data?.last?.id !== job.id) return
+      let record
+      try { record = parse(await readFile(live.recordPath, 'utf8')) } catch { record = null }
+      if (record) {
+        missing = 0
+        idle = record.status === 'idle' ? idle + 1 : 0
+      } else {
+        missing++
+      }
+      let info
+      if (path) {
+        info = await stat(path).catch(() => null)
+        if (info) {
+          const next = info.mtimeMs + ':' + info.size + ':' + info.ino
+          if (next !== version) {
+            version = next
+            quiet = 0
+            revision++
+            notify(id, true)
+          } else {
+            quiet++
+          }
+        }
+      }
+      const gone = missing >= 3 || (record && !processAlive(record.pid))
+      if (gone) {
+        const read = path && info ? await readSession(path, sessionId(id), info, job.id).catch(() => null) : null
+        const ended = read?.seen && read.result && Date.parse(read.result.completedAt) >= startedAt - 2000
+        return finishDelegated(id, job, ended ? read.result.status : read?.seen ? 'interrupted' : 'failed',
+          ended ? read.resultText : read?.seen ? null : 'The desktop Claude session did not accept the message')
+      }
+      if (idle >= 2 && path && info) {
+        const read = await readSession(path, sessionId(id), info, job.id).catch(() => null)
+        if (read?.seen && read.result && Date.parse(read.result.completedAt) >= startedAt - 2000)
+          return finishDelegated(id, job, read.result.status, read.resultText)
+        // A turn can end without a terminal stop_reason; an idle, quiet session is done.
+        if (quiet >= 15) return finishDelegated(id, job, read?.seen ? 'completed' : 'failed',
+          read?.seen ? (read.resultText ?? null) : 'The desktop Claude session did not accept the message')
+      }
+    }
+    return finishDelegated(id, job, 'interrupted', null)
+  }
+
+  async function finishDelegated(id, job, status, text) {
+    await index(true)
+    const row = session(id)
+    if (!row) return
+    const error = status === 'failed'
+      ? (typeof text === 'string' && text.slice(0, 500)) || 'Claude Code failed to respond. Check the Mac Claude Code login and workspace.'
+      : null
+    try {
+      update(id, row, { held: status !== 'completed', last: { ...job, status, endedAt: timestamp(), error } })
+    } finally {
+      revision++
+      notify(id, true)
+    }
+    if (status === 'completed') kick(id)
+  }
 
   async function index(force = false) {
     if (!force && Date.now() - indexedAt < 3000) return sessions
@@ -264,7 +485,11 @@ export async function loadClaudeConversations(state, {
   function session(id) {
     if (!isClaudeThread(id) || !uuid.test(sessionId(id))) return null
     const log = sessions.get(id)
-    const data = overrides.get(id)
+    let data = overrides.get(id)
+    // A delegated turn has no child process to recover: after a bridge restart its
+    // last run is treated as interrupted instead of running forever.
+    if (data?.last?.delegated && data.last.status === 'running' && delegatedRuns.get(id) !== data.last.id)
+      data = { ...data, last: { ...data.last, status: 'interrupted' } }
     if (!log && !data) return null
     const detectedModel = log?.detectedModel ?? null
     const chosenModel = data?.model ?? detectedModel ?? model.slug
@@ -280,6 +505,7 @@ export async function loadClaudeConversations(state, {
       gitInfo: { branch: log?.branch },
       latestUserMessageAt: log?.latestUserMessageAt ?? data?.last?.at ?? null,
       latestUserMessageId: log?.latestUserMessageId,
+      permissionMode: log?.permissionMode ?? null,
       result: log?.result, data, running: active.get(id),
     }
   }
@@ -423,7 +649,7 @@ export async function loadClaudeConversations(state, {
     if (status === 'completed') kick(id)
   }
   function kick(id) {
-    void start(id).catch(error => console.error('Claude Code bridge:', error.code ?? error.name))
+    void deliverNext(id).catch(error => console.error('Claude Code bridge:', error.code ?? error.name))
   }
   async function prompt(id, requestId, text, images = []) {
     return queuePrompt({ lookup, session, update, kick }, id, requestId, text, images)
@@ -490,6 +716,11 @@ export async function loadClaudeConversations(state, {
           if (running.partial) live.items.push({ type: 'agentMessage', id: id + ':stream', text: running.partial, streaming: true })
           if (recorded) turns.splice(turns.indexOf(recorded), 1, live)
           else turns.push(live)
+        } else if (job.delegated && job.status === 'running') {
+          // The running desktop session owns this turn; its transcript is the stream.
+          const live = { ...turn, status: 'inProgress', completedAt: null }
+          if (recorded) turns.splice(turns.indexOf(recorded), 1, live)
+          else turns.push(live)
         } else {
           const settled = { ...turn, status: job.status === 'running' ? 'interrupted' : job.status,
             completedAt: job.endedAt ? seconds(job.endedAt) : turn.completedAt }
@@ -504,6 +735,9 @@ export async function loadClaudeConversations(state, {
       const id = command.threadId
       await lookup(id)
       const row = session(id)
+      if ((command.type === 'thread.stop' || command.type === 'run.interrupt') &&
+          row?.data?.last?.delegated && row.data.last.status === 'running' && !row.running)
+        throw Error('This turn is running in the desktop Claude session; stop it there')
       if (dispatchBridgeCommand(command, {
         id, row, update, kick, label: 'Claude Code',
         touch: () => { revision++; notify(id, true) },

@@ -394,3 +394,114 @@ test('Claude desktop sessions inherit the requested model and reasoning effort',
   assert.equal(second.args[second.args.indexOf('--model') + 1], 'opus');
   assert.equal(second.args[second.args.indexOf('--effort') + 1], 'low');
 });
+
+test('Claude phone messages reach a live desktop session inbox', async (t) => {
+  const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
+  const { createServer } = require('node:net');
+  const { appendFile, unlink } = require('node:fs/promises');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-live-'));
+  const socketPath = join(tmpdir(), 'mlink-' + randomUUID().slice(0, 8) + '.sock');
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+    await unlink(socketPath).catch(() => {});
+  });
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  const sessionsDirectory = join(home, 'sessions');
+  await mkdir(logDirectory, { recursive: true });
+  await mkdir(sessionsDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const log = join(logDirectory, sessionId + '.jsonl');
+  const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  await writeFile(log, [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      permissionMode: 'bypassPermissions', message: { role: 'user', content: 'Earlier question' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
+      timestamp: new Date(Date.parse(past) + 1000).toISOString(),
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer' }], stop_reason: 'end_turn' } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+  const recordPath = join(sessionsDirectory, process.pid + '.json');
+  const keyPath = join(sessionsDirectory, process.pid + '.' + 'a'.repeat(64) + '.key');
+  await writeFile(recordPath, JSON.stringify({
+    pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
+    status: 'idle', peerProtocol: 1, messagingSocketPath: socketPath,
+  }));
+  await writeFile(keyPath, JSON.stringify({ peerToken: 'test-peer-token' }));
+
+  const received = { auth: null, frame: null };
+  let frameResolve;
+  const posted = new Promise(resolve => { frameResolve = resolve; });
+  const server = createServer(socket => {
+    let buffer = '';
+    socket.on('data', chunk => {
+      buffer += chunk;
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (!line) continue;
+        const message = JSON.parse(line);
+        if (message.type === 'auth') { received.auth = message.token; continue; }
+        if (message.type !== 'user') continue;
+        received.frame = message;
+        const startedAt = Date.now();
+        void (async () => {
+          await writeFile(recordPath, JSON.stringify({
+            pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
+            status: 'busy', peerProtocol: 1, messagingSocketPath: socketPath,
+          }));
+          await appendFile(log, [
+            { type: 'user', cwd: root, uuid: randomUUID(), sessionId,
+              timestamp: new Date(startedAt).toISOString(), permissionMode: 'bypassPermissions',
+              origin: { kind: 'peer', from: 'bridge:mobilelink', name: 'MobileLink', fromMode: 'bypass',
+                msg_id: message.msg_id, body: 'From phone' },
+              message: { role: 'user', content: message.message.content } },
+            { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
+              timestamp: new Date(startedAt + 100).toISOString(),
+              message: { role: 'assistant', content: [{ type: 'text', text: 'Phone answer' }], stop_reason: 'end_turn' } },
+          ].map(row => JSON.stringify(row)).join('\n') + '\n');
+          await writeFile(recordPath, JSON.stringify({
+            pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
+            status: 'idle', peerProtocol: 1, messagingSocketPath: socketPath,
+          }));
+          frameResolve();
+        })().catch(() => {});
+      }
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, resolve);
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  let launched = false;
+  const bridge = await loadClaudeConversations(join(root, 'state'), {
+    home, configuredBinary: process.execPath,
+    launch: () => { launched = true; throw Error('the bridge must not spawn a second process'); },
+  });
+  const messageId = randomUUID();
+  await bridge.prompt(threadId, messageId, 'From phone');
+  await Promise.race([posted, new Promise((_, reject) => setTimeout(() => reject(Error('no inbox frame')), 5000))]);
+
+  assert.equal(received.auth, 'test-peer-token');
+  assert.equal(received.frame.from, 'bridge:mobilelink');
+  assert.match(received.frame.message.content, /from-mode="bypass"/);
+  assert.match(received.frame.message.content, /\nFrom phone\n<\/cross-session-message>$/);
+  assert.equal(received.frame.msg_id, messageId);
+  assert.equal(launched, false);
+
+  let thread;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 200));
+    thread = (await bridge.detail(threadId)).projection.thread;
+    if (thread.status === 'completed') break;
+  }
+  assert.equal(thread.status, 'completed');
+  const { projection } = await bridge.detail(threadId);
+  const turn = projection.turnItems.find(item => item.type === 'user_message' && item.id === messageId);
+  assert.ok(turn, 'the delegated turn is in the projection');
+  assert.deepEqual(projection.messages.map(message => message.text), ['Earlier question', 'Earlier answer', 'From phone', 'Phone answer']);
+  assert.equal(projection.thread.latestRunId, threadId + ':run:' + messageId);
+});

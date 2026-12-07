@@ -120,11 +120,11 @@ export function applyRunSummary(thread, row, { activeSubagents = 0, resultFallba
   }
   const run = conversationTurn(row.id, job.id, job.text, job.at).id
   thread.latestRunId = run
-  thread.activeRunId = row.running ? run : null
+  thread.activeRunId = row.running || (job.delegated && job.status === 'running') ? run : null
   thread.pendingRuntimeRequest = row.running?.permissions?.summary() ?? null
   thread.latestRunStartedAt = job.at
   thread.latestRunCompletedAt = job.endedAt ?? null
-  thread.status = row.running ? 'running' : job.status === 'running' ? 'interrupted' : job.status
+  thread.status = row.running ? 'running' : job.status === 'running' ? (job.delegated ? 'running' : 'interrupted') : job.status
   thread.lastError = job.error ?? null
 }
 
