@@ -131,7 +131,7 @@ export function createRpcSocket(host) {
           if (threadId) {
             // Streaming updates reuse the client's projection reducer: unchanged reads send
             // nothing, same-entity changes send domain events, structural changes fall back to a
-            // compacted snapshot. Bridge threads stay on snapshots.
+            // compacted snapshot.
             if (!detailFingerprint) {
               const held = first ? detailVersions.get(cursor) : previous;
               const hash = detailHash(data);
@@ -224,7 +224,6 @@ export function createRpcSocket(host) {
       try {
         const bridge = bridgeFor(threadId);
         if (bridge) {
-          deltaEnabled = false;
           follow = bridge.follow(threadId, (shellChanged) => {
             schedule();
             if (shellChanged) {

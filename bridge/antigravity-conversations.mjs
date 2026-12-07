@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, constants, existsSync, mkdirSync, readFileSync, watch as watchFs, writeFileSync } from 'node:fs'
 import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -1212,6 +1212,126 @@ export async function loadAntigravityConversations(state, {
     return queuePrompt({ lookup, session, update, kick }, id, requestId, text, images)
   }
 
+  const followers = new Map()
+  const watchRefs = new Map()
+
+  function startWatching(id) {
+    if (followers.has(id)) return
+    let version = ''
+    let checking = false
+    let dirty = false
+    let debounce = null
+    let watchedDir = null
+    let dirWatcher = null
+    const entry = {
+      timer: null,
+      stop() {
+        clearInterval(entry.timer)
+        clearTimeout(debounce)
+        try { dirWatcher?.close() } catch {}
+        followers.delete(id)
+      },
+    }
+    const triggerCheck = () => {
+      if (debounce) return
+      debounce = setTimeout(() => {
+        debounce = null
+        void check()
+      }, 120)
+      debounce.unref?.()
+    }
+    const ensureWatcher = (convDir) => {
+      if (!convDir || convDir === watchedDir) return
+      try { dirWatcher?.close() } catch {}
+      watchedDir = convDir
+      try {
+        dirWatcher = watchFs(convDir, { persistent: false }, (_event, filename) => {
+          const cid = session(id)?.conversationId
+          if (!filename || !cid || String(filename).startsWith(cid)) triggerCheck()
+        })
+        dirWatcher.on('error', () => {
+          try { dirWatcher?.close() } catch {}
+          dirWatcher = null
+          watchedDir = null
+        })
+      } catch {
+        dirWatcher = null
+        watchedDir = null
+      }
+    }
+    const check = async () => {
+      if (active.has(id)) return
+      if (checking) {
+        dirty = true
+        return
+      }
+      checking = true
+      try {
+        let row = session(id)
+        if (!row) {
+          await index().catch(() => {})
+          row = session(id)
+        }
+        if (!row?.conversationId) return
+        const convDir = join(dirname(home), row.appDataDir || 'antigravity', 'conversations')
+        ensureWatcher(convDir)
+        const cid = row.conversationId
+        const [dbInfo, walInfo, pbInfo] = await Promise.all([
+          stat(join(convDir, `${cid}.db`)).catch(() => null),
+          stat(join(convDir, `${cid}.db-wal`)).catch(() => null),
+          stat(join(convDir, `${cid}.pb`)).catch(() => null),
+        ])
+        const next = `${dbInfo?.mtimeMs ?? 0}:${dbInfo?.size ?? 0}:${walInfo?.mtimeMs ?? 0}:${walInfo?.size ?? 0}:${pbInfo?.mtimeMs ?? 0}:${pbInfo?.size ?? 0}`
+        if (version && next !== version) {
+          await index(true).catch(() => {})
+          notify(id, false)
+        }
+        version = next
+      } finally {
+        checking = false
+        if (dirty) {
+          dirty = false
+          triggerCheck()
+        }
+      }
+    }
+    followers.set(id, entry)
+    void check()
+    entry.timer = setInterval(() => { void check() }, 2500)
+    entry.timer.unref?.()
+  }
+
+  function followThread(id, listener) {
+    const subscription = follow(id, listener)
+    const token = {}
+    let stopped = false
+    return {
+      connect() {
+        if (stopped) return
+        let refs = watchRefs.get(id)
+        if (!refs) {
+          refs = new Set()
+          watchRefs.set(id, refs)
+        }
+        refs.add(token)
+        startWatching(id)
+        subscription.connect()
+      },
+      stop() {
+        stopped = true
+        subscription.stop()
+        const refs = watchRefs.get(id)
+        if (refs) {
+          refs.delete(token)
+          if (!refs.size) {
+            watchRefs.delete(id)
+            followers.get(id)?.stop()
+          }
+        }
+      },
+    }
+  }
+
   return {
     catalog,
     revision: () => revision,
@@ -1221,7 +1341,7 @@ export async function loadAntigravityConversations(state, {
       return () => providerListeners.delete(listener)
     },
     async workspaceForThread(id) { return (await lookup(id)).cwd },
-    follow,
+    follow: followThread,
     async providerInfo(refresh = false) {
       if (refresh) await refreshModels(true)
       else refreshModels(false)

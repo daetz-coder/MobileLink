@@ -23,6 +23,7 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import { WorkspaceListInsets } from "../layout/workspace/WorkspaceListInsets";
 import { HomeScreen } from "./HomeScreen";
+import { useShellPullToRefresh } from "./useShellPullToRefresh";
 import { useHomeListOptions } from "./home-list-options";
 import {
   runWhenHomeCovered,
@@ -112,6 +113,7 @@ function ProjectChats() {
     useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),
   );
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
+  const { refreshing, onRefresh: handleRefresh } = useShellPullToRefresh();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
@@ -276,6 +278,8 @@ function ProjectChats() {
           onProjectChange={setSelectedProjectKey}
           onOpenSettings={() => selectTab("settings")}
           onSearchQueryChange={setSearchQuery}
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
           onSelectThread={handleSelectThread}
           onSelectPendingTask={openPendingTask}
           onDeletePendingTask={confirmDeletePendingTask}

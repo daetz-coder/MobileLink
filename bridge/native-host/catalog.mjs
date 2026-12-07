@@ -6,7 +6,32 @@ import { nextSequence } from "../t3-desktop.mjs";
 
 // Merges the Codex desktop, Harness, Claude Code, and Antigravity catalogs behind one snapshot.
 export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, harness, claude, antigravity, configWatchers }) {
+  let catalogPollTimer = null;
+  function syncCatalogPolling() {
+    if (catalogWatchers.size > 0 && !catalogPollTimer) {
+      catalogPollTimer = setInterval(() => {
+        if (catalogWatchers.size === 0) {
+          clearInterval(catalogPollTimer);
+          catalogPollTimer = null;
+          return;
+        }
+        void readCatalog().catch(() => {});
+      }, 4_000);
+      catalogPollTimer.unref?.();
+    } else if (catalogWatchers.size === 0 && catalogPollTimer) {
+      clearInterval(catalogPollTimer);
+      catalogPollTimer = null;
+    }
+  }
   const catalogWatchers = new Set();
+  for (const method of ["add", "delete", "clear"]) {
+    const original = catalogWatchers[method].bind(catalogWatchers);
+    catalogWatchers[method] = (...args) => {
+      const result = original(...args);
+      syncCatalogPolling();
+      return result;
+    };
+  }
   const detailWatchers = new Map();
   // Engine scans are expensive; only keep the short interval while a client actually watches.
   const refreshDelay = (active, idle) =>
@@ -79,7 +104,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         claudeRevision = revision;
-        refreshClaudeAfter = Date.now() + refreshDelay(5_000, 30_000);
+        refreshClaudeAfter = Date.now() + refreshDelay(4_000, 30_000);
         claudeCatalogRead = undefined;
       });
     }
@@ -93,7 +118,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         antigravityRevision = revision;
-        refreshAntigravityAfter = Date.now() + refreshDelay(5_000, 30_000);
+        refreshAntigravityAfter = Date.now() + refreshDelay(4_000, 30_000);
         antigravityCatalogRead = undefined;
       });
     }

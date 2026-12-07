@@ -592,3 +592,45 @@ test('Claude follow streams desktop-initiated turns back to the phone', async (t
     'Initial question', 'Initial answer', 'Typed on desktop', 'Desktop reply',
   ]);
 });
+
+test('Claude trims oversized tool inputs and outputs in thread snapshots', async (t) => {
+  const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-trim-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  await mkdir(logDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const hugeText = 'x'.repeat(10_000);
+  await writeFile(join(logDirectory, sessionId + '.jsonl'), [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'user', content: 'Trim tools' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'assistant', content: [
+        { type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: '/tmp/a.txt' } },
+        { type: 'tool_use', id: 'write-1', name: 'Write', input: { file_path: '/tmp/b.txt', content: hugeText } },
+        { type: 'tool_use', id: 'bash-1', name: 'Bash', input: { command: 'cat /tmp/a.txt' } },
+      ] } },
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'read-1', content: hugeText },
+        { type: 'tool_result', tool_use_id: 'write-1', content: 'ok' },
+        { type: 'tool_result', tool_use_id: 'bash-1', content: hugeText },
+      ] } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Done' }], stop_reason: 'end_turn' } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+
+  const bridge = await loadClaudeConversations(join(root, 'state'), { home, configuredBinary: process.execPath });
+  const { projection } = await bridge.detail(threadId);
+  const items = projection.turnItems;
+  const readItem = items.find(i => i.type === 'dynamic_tool' && i.toolName === 'Read');
+  const writeItem = items.find(i => i.type === 'dynamic_tool' && i.toolName === 'Write');
+  const bashItem = items.find(i => i.type === 'command_execution');
+  assert.ok(readItem.output.length <= 401);
+  assert.ok(writeItem.input.content.length <= 401);
+  assert.equal(writeItem.input.file_path, '/tmp/b.txt');
+  assert.ok(bashItem.output.length <= 1601);
+});

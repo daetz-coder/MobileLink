@@ -5,6 +5,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
@@ -122,6 +123,8 @@ interface HomeScreenProps {
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
+  readonly refreshing?: boolean | undefined;
+  readonly onRefresh?: (() => void) | undefined;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
@@ -856,6 +859,14 @@ export function HomeScreen(props: HomeScreenProps) {
                   ) : null
                 }
                 ListEmptyComponent={v2ListEmpty}
+                refreshControl={
+                  props.onRefresh ? (
+                    <RefreshControl
+                      refreshing={props.refreshing ?? false}
+                      onRefresh={props.onRefresh}
+                    />
+                  ) : undefined
+                }
                 style={{ flex: 1 }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                 contentInsetAdjustmentBehavior="never"
