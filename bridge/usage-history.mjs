@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { glob, stat } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createZstdDecompress } from 'node:zlib'
 import { claudeSettingsEnv } from './usage-accounts.mjs'
@@ -107,17 +107,33 @@ export function usageRecords(provider, rows, file = '', priceClaude = true) {
       lastAttempt = { step, key }
       record = { at: timestamp(row.time), model, session, tokens }
     } else if (provider === 'antigravity') {
-      const usage = row.usage
-      if (!usage) continue
-      const tokens = {
-        uncachedInputTokens: count(usage.input_tokens),
-        cachedInputTokens: count(usage.cache_read_tokens),
-        cacheCreationTokens: 0,
-        outputTokens: count(usage.output_tokens),
-        reasoningTokens: count(usage.thinking_tokens),
+      const conversation = row.session ?? (
+        file.endsWith(join('.system_generated', 'logs', 'transcript.jsonl'))
+          ? basename(dirname(dirname(dirname(file))))
+          : session
+      )
+      if (row.usage) {
+        const usage = row.usage
+        const tokens = {
+          uncachedInputTokens: count(usage.input_tokens),
+          cachedInputTokens: count(usage.cache_read_tokens),
+          cacheCreationTokens: 0,
+          outputTokens: count(usage.output_tokens),
+          reasoningTokens: count(usage.thinking_tokens),
+        }
+        key = `${conversation}:${row.timestamp}`
+        record = { at: timestamp(row.timestamp), model: modelName(row.model), session: conversation, tokens }
+      } else if (row.created_at) {
+        const tokens = {
+          uncachedInputTokens: count(row.input_tokens),
+          cachedInputTokens: count(row.cache_read_tokens),
+          cacheCreationTokens: 0,
+          outputTokens: count(row.output_tokens),
+          reasoningTokens: count(row.thinking_tokens),
+        }
+        key = `${conversation}:${row.step_index ?? row.created_at}`
+        record = { at: timestamp(row.created_at), model: modelName(row.model), session: conversation, tokens }
       }
-      key = `${row.session ?? session}:${row.timestamp}`
-      record = { at: timestamp(row.timestamp), model: modelName(row.model), session: row.session ?? session, tokens }
     }
     if (record && Number.isFinite(record.at) && total(record.tokens) > 0) records.set(key, record)
   }
@@ -139,14 +155,16 @@ async function readRecords(provider, path, priceClaude) {
       if (
         provider === 'claude' ? !line.includes('"assistant"') :
         provider === 'codex' ? !line.includes('"token_count"') && !line.includes('"session_meta"') && !line.includes('"turn_context"') :
-        provider === 'antigravity' ? !line.includes('"usage"') || !line.includes('"timestamp"') :
+        provider === 'antigravity' ? !(line.includes('"usage"') && line.includes('"timestamp"')) &&
+          !(line.includes('"created_at"') && (line.includes('"input_tokens"') || line.includes('"output_tokens"') ||
+            line.includes('"cache_read_tokens"') || line.includes('"thinking_tokens"'))) :
         !line.includes('"session') && !line.includes('"request/') && !line.includes('"subagent/') && !line.includes('"assistant/') && !line.includes('"llm/retry-started"')
       ) continue
       try {
         const row = JSON.parse(line)
         const relevant = provider === 'claude' ? row.type === 'assistant' :
           provider === 'codex' ? row.type === 'session_meta' || row.type === 'turn_context' || row.payload?.type === 'token_count' :
-          provider === 'antigravity' ? Boolean(row.usage && row.timestamp) :
+          provider === 'antigravity' ? Boolean((row.usage && row.timestamp) || (row.created_at && (row.input_tokens !== undefined || row.output_tokens !== undefined || row.cache_read_tokens !== undefined || row.thinking_tokens !== undefined))) :
           /^(session(?:\/end-seed)?|request\/header|subagent\/descriptor|assistant\/(?:message|attempt)|llm\/retry-started)$/.test(row.type)
         if (!relevant) continue
         // Keep only usage metadata while reading transcripts, even for very large tool outputs.
@@ -157,7 +175,20 @@ async function readRecords(provider, path, priceClaude) {
           const { type, info, id, model } = row.payload ?? {}
           rows.push({ type: row.type, timestamp: row.timestamp, payload: { type, info, id, model } })
         } else if (provider === 'antigravity') {
-          rows.push(row)
+          // Keep only usage metadata: brain transcripts also carry full prompts and
+          // tool output, which must not stay resident for every scanned file.
+          if (row.usage) rows.push({
+            session: row.session, timestamp: row.timestamp, model: row.model,
+            usage: {
+              input_tokens: row.usage.input_tokens, cache_read_tokens: row.usage.cache_read_tokens,
+              output_tokens: row.usage.output_tokens, thinking_tokens: row.usage.thinking_tokens,
+            },
+          })
+          else rows.push({
+            created_at: row.created_at, step_index: row.step_index, model: row.model,
+            input_tokens: row.input_tokens, cache_read_tokens: row.cache_read_tokens,
+            output_tokens: row.output_tokens, thinking_tokens: row.thinking_tokens,
+          })
         } else if (provider === 'dsh') {
           const { turn, step, usage, header, agentModel, stream } = row.data ?? {}
           const chunk = Array.isArray(stream) ? stream.findLast(part => part.chunk?.type === 'usage')?.chunk : null
@@ -182,6 +213,7 @@ export function usageSummaryReader({
   codexHome = process.env.CODEX_HOME || join(homedir(), '.codex'),
   claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
   dshHome = process.env.DSH_HOME || join(homedir(), '.dsh'),
+  antigravityHome = process.env.ANTIGRAVITY_HOME || join(homedir(), '.gemini/antigravity'),
   antigravityState,
   priceClaude = !process.env.ANTHROPIC_BASE_URL && !process.env.CLAUDE_CODE_USE_BEDROCK &&
     !process.env.CLAUDE_CODE_USE_VERTEX && !process.env.CLAUDE_CODE_USE_FOUNDRY,
@@ -190,7 +222,10 @@ export function usageSummaryReader({
     codex: [[join(codexHome, 'sessions'), '**/rollout-*.jsonl'], [join(codexHome, 'archived_sessions'), 'rollout-*.jsonl']],
     claude: [[join(claudeHome, 'projects'), '**/*.jsonl']],
     dsh: [[join(dshHome, 'sessions'), '**/session.v4.jsonl.zstd']],
-    ...(antigravityState ? { antigravity: [[join(antigravityState, 'antigravity'), 'usage.jsonl']] } : {}),
+    antigravity: [
+      [join(antigravityHome, 'brain'), '*/.system_generated/logs/transcript.jsonl'],
+      ...(antigravityState ? [[join(antigravityState, 'antigravity'), 'usage.jsonl']] : []),
+    ],
   }
   const recent = new Map()
   const fileCache = new Map()

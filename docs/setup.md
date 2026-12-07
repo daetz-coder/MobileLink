@@ -49,7 +49,7 @@ node bridge/harness-setup.mjs status
 
 在 Mac 安装 Claude Code 并完成登录或配置模型后，更新 Mac 服务与原生 App。在「新建对话」选好项目和 **Claude Code** 即可发首条消息。项目列表与「最近」也会显示 Mac 的 Claude Code 本地会话，可打开历史、继续对话、停止当前轮，以及编辑或撤回排队中的文本。归档、置顶与重命名保存在 MobileLink。
 
-服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILELINK_CLAUDE_BIN`（兼容旧名 `MOBILECODEX_CLAUDE_BIN`）。手机发起的轮次默认使用 Claude Code 的完全访问（`bypassPermissions`）模式，不逐条询问命令；在对话设置的权限模式里可以切回监督（`manual`）、自动接受编辑（`acceptEdits`）或自动（`auto`），此时待审批工具和提问会出现在原生会话里。桌面 App 或终端里正在运行的同一会话会实时接收手机消息：会话空闲时，消息直接送入该会话执行，桌面端显示为来自 MobileLink 的跨会话消息；会话正在执行时，手机会先排队，等这一轮结束后再送入。桌面会话使用非完全访问模式时，仍按独立进程续聊。
+服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILELINK_CLAUDE_BIN`（兼容旧名 `MOBILECODEX_CLAUDE_BIN`）。手机发起的轮次默认使用 Claude Code 的完全访问（`bypassPermissions`）模式，不逐条询问命令；在对话设置的权限模式里可以切回监督（`manual`）、自动接受编辑（`acceptEdits`）或自动（`auto`），此时待审批工具和提问会出现在原生会话里。桌面 App 或终端里正在运行的同一会话会实时接收手机消息：会话空闲时，消息直接送入该会话执行，桌面端显示为来自 MobileLink 的跨会话消息；会话正在执行时，手机会先排队，等这一轮结束后再送入。只有对话设置里选「监督」（`approval-required`）的会话仍按独立进程续聊，以便在手机上逐条审批；其余模式的桌面会话（包括 `default`、`plan`）都直接接收消息，产生的审批提示出现在桌面端。
 
 ## 手机连接同一台 Mac
 

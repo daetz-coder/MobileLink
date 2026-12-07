@@ -505,3 +505,116 @@ test('Claude phone messages reach a live desktop session inbox', async (t) => {
   assert.deepEqual(projection.messages.map(message => message.text), ['Earlier question', 'Earlier answer', 'From phone', 'Phone answer']);
   assert.equal(projection.thread.latestRunId, threadId + ':run:' + messageId);
 });
+
+test('Claude live delegation supports acceptEdits, missing permissionMode, and image attachments', async (t) => {
+  const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
+  const { createServer } = require('node:net');
+  const { appendFile, unlink } = require('node:fs/promises');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-live-modes-'));
+  const socketPath = join(tmpdir(), 'mlink-' + randomUUID().slice(0, 8) + '.sock');
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+    await unlink(socketPath).catch(() => {});
+  });
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  const sessionsDirectory = join(home, 'sessions');
+  await mkdir(logDirectory, { recursive: true });
+  await mkdir(sessionsDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const log = join(logDirectory, sessionId + '.jsonl');
+  const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  // No permissionMode recorded yet in the transcript.
+  await writeFile(log, [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'user', content: 'Initial' } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+  const recordPath = join(sessionsDirectory, process.pid + '.json');
+  await writeFile(recordPath, JSON.stringify({
+    pid: process.pid, sessionId, cwd: root, kind: 'interactive', entrypoint: 'claude-desktop-3p',
+    status: 'idle', peerProtocol: 1, messagingSocketPath: socketPath,
+  }));
+
+  const frames = [];
+  let nextFrameResolve;
+  let permissionMode = 'acceptEdits';
+  const nextFrame = () => new Promise(resolve => { nextFrameResolve = resolve; });
+  const server = createServer(socket => {
+    let buffer = '';
+    socket.on('data', chunk => {
+      buffer += chunk;
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (!line) continue;
+        const message = JSON.parse(line);
+        if (message.type !== 'user') continue;
+        frames.push(message);
+        const now = Date.now();
+        void (async () => {
+          await appendFile(log, [
+            { type: 'user', cwd: root, uuid: randomUUID(), sessionId,
+              timestamp: new Date(now).toISOString(), permissionMode,
+              origin: { kind: 'peer', from: 'bridge:mobilelink', name: 'MobileLink', fromMode: 'prompting',
+                msg_id: message.msg_id, body: 'Delivered' },
+              message: { role: 'user', content: message.message.content } },
+            { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
+              timestamp: new Date(now + 50).toISOString(),
+              message: { role: 'assistant', content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' } },
+          ].map(row => JSON.stringify(row)).join('\n') + '\n');
+          nextFrameResolve?.();
+        })().catch(() => {});
+      }
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, resolve);
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  let launched = 0;
+  const bridge = await loadClaudeConversations(join(root, 'state'), {
+    home, configuredBinary: process.execPath,
+    launch: () => { launched++; throw Error('must not spawn when delegating'); },
+  });
+
+  // 1. Missing permissionMode delegates with prompting mode
+  const firstWait = nextFrame();
+  await bridge.prompt(threadId, randomUUID(), 'Missing mode');
+  await Promise.race([firstWait, new Promise((_, reject) => setTimeout(() => reject(Error('no first frame')), 5000))]);
+  assert.equal(frames[0].pass, 'prompting');
+  assert.match(frames[0].message.content, /from-mode="prompting"/);
+
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 150));
+    if ((await bridge.detail(threadId)).projection.thread.status === 'completed') break;
+  }
+
+  // 2. acceptEdits + image attachment delegates with attachment path
+  const secondWait = nextFrame();
+  const imagePath = join(root, 'screenshot.png');
+  await bridge.prompt(threadId, randomUUID(), 'Check image', [{ name: 'screenshot.png', path: imagePath, mimeType: 'image/png' }]);
+  await Promise.race([secondWait, new Promise((_, reject) => setTimeout(() => reject(Error('no second frame')), 5000))]);
+  assert.equal(frames[1].pass, 'prompting');
+  assert.match(frames[1].message.content, /Files attached from MobileLink:/);
+  assert.ok(frames[1].message.content.includes(JSON.stringify(imagePath)));
+  assert.equal(launched, 0);
+
+  // 3. A desktop session in default/plan mode also delegates; prompts stay on the desktop.
+  permissionMode = 'plan';
+  const thirdWait = nextFrame();
+  await bridge.prompt(threadId, randomUUID(), 'Plan mode');
+  await Promise.race([thirdWait, new Promise((_, reject) => setTimeout(() => reject(Error('no third frame')), 5000))]);
+  assert.equal(frames[2].pass, 'prompting');
+  assert.match(frames[2].message.content, /Plan mode/);
+  assert.equal(launched, 0);
+
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 150));
+    if ((await bridge.detail(threadId)).projection.thread.status === 'completed') break;
+  }
+  assert.equal((await bridge.detail(threadId)).projection.thread.status, 'completed');
+});

@@ -15,7 +15,7 @@ test('usage groups three engines in local time and counts retries, cache traffic
   const { usageSummaryReader } = await import('../bridge/usage-history.mjs')
   const root = await mkdtemp(join(tmpdir(), 'mobilecodex-usage-test-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const homes = Object.fromEntries(['codex', 'claude', 'dsh'].map(provider => [provider + 'Home', join(root, provider)]))
+  const homes = Object.fromEntries(['codex', 'claude', 'dsh', 'antigravity'].map(provider => [provider + 'Home', join(root, provider)]))
   async function transcript(file, entries) {
     const path = join(root, file)
     await mkdir(join(path, '..'), { recursive: true })
@@ -53,7 +53,9 @@ test('usage groups three engines in local time and counts retries, cache traffic
   ])
   const read = usageSummaryReader(homes)
   const result = await read({ sinceDay: '2026-12-02', untilDay: '2026-12-02', timeZone: 'Asia/Shanghai', resolution: 'hour' })
-  assert.equal(result.sources.every(source => source.status === 'ok' && source.distinctSessions === 1), true)
+  assert.equal(result.sources.filter(source => source.fingerprint.provider !== 'antigravity').every(source => source.status === 'ok' && source.distinctSessions === 1), true)
+  // The antigravity home is absent in this fixture; it must report missing, not pass silently.
+  assert.equal(result.sources.find(source => source.fingerprint.provider === 'antigravity').status, 'missing')
   const reports = Object.fromEntries(result.buckets.map(row => [row.provider, row]))
   assert.deepEqual(reports.codex.totals, { uncachedInputTokens: 7, cachedInputTokens: 5, cacheCreationTokens: 0, outputTokens: 7, reasoningTokens: 4 })
   assert.equal(reports.codex.records, 1)
@@ -226,6 +228,7 @@ test('antigravity quota windows map remaining fractions and reset times', async 
             name: 'Claude and GPT models',
             buckets: [
               { id: '3p-5h', window: '5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+              { id: '3p-5h-disabled', window: '5h', disabled: true, remaining_fraction: 1 },
             ],
           },
         ],
@@ -252,4 +255,37 @@ test('antigravity quota windows map remaining fractions and reset times', async 
   })
   const accounts = await reader.refresh()
   assert.equal(Math.round(accounts.antigravity.windows[0].usedPercent), 20)
+})
+
+test('antigravity usage history reads native brain transcript.jsonl files and deduplicates by step_index', async t => {
+  const { usageSummaryReader } = await import('../bridge/usage-history.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-agy-usage-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const homes = Object.fromEntries(['codex', 'claude', 'dsh', 'antigravity'].map(provider => [provider + 'Home', join(root, provider)]))
+  const transcriptPath = join(homes.antigravityHome, 'brain', 'conv-123', '.system_generated', 'logs', 'transcript.jsonl')
+  await mkdir(join(transcriptPath, '..'), { recursive: true })
+  await writeFile(transcriptPath, [
+    { step_index: 1, type: 'USER_INPUT', created_at: '2026-12-07T02:00:00Z' },
+    { step_index: 2, type: 'PLANNER_RESPONSE', created_at: '2026-12-07T02:05:00Z', model: 'gemini-4-hydrogen-medium',
+      input_tokens: 1000, cache_read_tokens: 2000, output_tokens: 150 },
+    // Duplicate step_index with updated counts should replace rather than double-count.
+    { step_index: 2, type: 'PLANNER_RESPONSE', created_at: '2026-12-07T02:05:05Z', model: 'gemini-4-hydrogen-medium',
+      input_tokens: 1200, cache_read_tokens: 2000, output_tokens: 200 },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n')
+
+  const read = usageSummaryReader(homes)
+  const result = await read({ sinceDay: '2026-12-07', untilDay: '2026-12-07', timeZone: 'Asia/Shanghai', resolution: 'day' })
+  const agyBucket = result.buckets.find(row => row.provider === 'antigravity')
+  assert.ok(agyBucket)
+  assert.equal(agyBucket.records, 1)
+  assert.equal(agyBucket.model, 'gemini-4-hydrogen-medium')
+  assert.deepEqual(agyBucket.totals, {
+    uncachedInputTokens: 1200,
+    cachedInputTokens: 2000,
+    cacheCreationTokens: 0,
+    outputTokens: 200,
+    reasoningTokens: 0,
+  })
+  const agySource = result.sources.find(source => source.fingerprint.provider === 'antigravity')
+  assert.equal(agySource.distinctSessions, 1)
 })

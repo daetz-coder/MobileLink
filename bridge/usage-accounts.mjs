@@ -39,13 +39,16 @@ export function antigravityLimits(report) {
   const groups = report?.command?.data?.groups
   if (!Array.isArray(groups)) return null
   return groups.flatMap(group => (Array.isArray(group?.buckets) ? group.buckets : []).flatMap((bucket, index) => {
+    if (bucket?.disabled) return []
     const remaining = Number(bucket?.remaining_fraction)
     if (!Number.isFinite(remaining)) return []
     const used = (1 - Math.max(0, Math.min(remaining, 1))) * 100
     const kind = bucket.window === '5h' ? 'session' : bucket.window === 'weekly' ? 'weekly' : 'other'
     const period = bucket.window === '5h' ? '5h' : bucket.window === 'weekly' ? '7d' : (bucket.name || bucket.window || 'Usage')
     const label = group.name ? `${group.name} · ${period}` : period
-    const reset = typeof bucket.reset_time === 'string' && !bucket.reset_time.startsWith('1970-') ? bucket.reset_time : undefined
+    // Versions report "no reset" as 0, null, "" or the Unix epoch; all mean absent.
+    const resetMs = typeof bucket.reset_time === 'number' ? bucket.reset_time * 1000 : Date.parse(bucket.reset_time)
+    const reset = Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs).toISOString() : undefined
     const minutes = bucket.window === '5h' ? fiveHours : bucket.window === 'weekly' ? week : undefined
     const entry = window(bucket.id || `${group.name || 'antigravity'}:${period}:${index}`, kind, label, used, reset, minutes)
     return entry ? [entry] : []

@@ -315,9 +315,26 @@ export async function loadClaudeConversations(state, {
   }
 
   function canDelegate(row) {
-    // The desktop session must run without prompts, because the phone declares the
-    // same permission class and the desktop app cannot show a cross-session approval.
-    return row?.runtimeMode === 'full-access' && row.permissionMode === 'bypassPermissions'
+    // The inbox turn runs under the desktop session's own permission handling, and any
+    // prompts it raises go to the desktop, not the phone. Only approve-from-phone turns
+    // stay on the resume path; every other mode (including the default/plan modes the
+    // transcript records) delegates so a live desktop session never races a second
+    // process writing the same transcript.
+    return Boolean(row) && row.runtimeMode !== 'approval-required'
+  }
+
+  function delegatedFromMode(row) {
+    return row?.runtimeMode === 'full-access' && row?.permissionMode === 'bypassPermissions'
+      ? 'bypass'
+      : 'prompting'
+  }
+
+  function delegatedText(job) {
+    if (!job.images?.length) return job.text
+    return withAttachmentPaths(job.text, job.images.map((image, index) => ({
+      name: image.name ?? `image-${index + 1}`,
+      path: image.path,
+    })))
   }
 
   async function deliverNext(id) {
@@ -326,13 +343,11 @@ export async function loadClaudeConversations(state, {
     if (!row) return
     const queue = row.data?.queue ?? []
     if (!queue.length || row.data.held || row.data.last?.status === 'running') return
-    if (canDelegate(row) && !queue[0].images?.length) {
-      const live = await liveInbox(id, { idleOnly: false })
-      if (live?.status === 'idle') return delegateStart(id, live)
-      // A live session that is mid-turn owns this conversation; waiting avoids
-      // two processes writing the same transcript.
-      if (live) return waitForLive(id)
-    }
+    const live = await liveInbox(id, { idleOnly: false })
+    if (live?.status === 'idle' && canDelegate(row)) return delegateStart(id, live)
+    // A live session that is mid-turn owns this conversation; waiting avoids two
+    // processes writing the same transcript.
+    if (live && live.status !== 'idle') return waitForLive(id)
     return start(id)
   }
 
@@ -352,12 +367,12 @@ export async function loadClaudeConversations(state, {
     const queue = row.data?.queue ?? []
     const [next, ...rest] = queue
     if (!next || row.data.held || row.data.last?.status === 'running' || active.has(id)) return
-    if (next.images?.length || !canDelegate(row)) return start(id)
+    if (!canDelegate(row)) return start(id)
     const job = { ...next, at: timestamp(), status: 'running', delegated: true }
     delegatedRuns.set(id, job.id)
     update(id, row, { queue: rest, last: job })
     try {
-      await postPeer(live, peerFrame(job.text, job.id, 'bypass'))
+      await postPeer(live, peerFrame(delegatedText(job), job.id, delegatedFromMode(row)))
     } catch {
       update(id, session(id), { queue: [next, ...rest], last: row.data?.last ?? null })
       delegatedRuns.delete(id)
