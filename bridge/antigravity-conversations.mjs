@@ -776,6 +776,15 @@ export async function loadAntigravityConversations(state, {
     } catch {}
     return null
   }
+  // First paint uses the previous load even when the stored conversation moved on; the
+  // authoritative replay finishes in the background and pushes an update.
+  async function readHistoryCacheAny(conversationId) {
+    try {
+      const parsed = JSON.parse(await readFile(join(historyCacheDir, `${conversationId}.json`), 'utf8'))
+      if (Array.isArray(parsed?.turns) && parsed.turns.length > 0) return parsed
+    } catch {}
+    return null
+  }
   async function writeHistoryCache(conversationId, version, turns, modelSelection = null) {
     if (!Array.isArray(turns) || turns.length === 0) return
     try {
@@ -1360,7 +1369,7 @@ export async function loadAntigravityConversations(state, {
       })
     },
     prompt,
-    async detail(id, { bounded, cursor } = {}) {
+    async detail(id, { bounded, cursor, allowStale } = {}) {
       let current = await lookup(id)
       const running = current.running
       const job = running?.job ?? current.data?.last
@@ -1377,7 +1386,8 @@ export async function loadAntigravityConversations(state, {
           : pbInfo?.isFile()
             ? `pb:${pbInfo.ino}:${pbInfo.mtimeMs}:${pbInfo.size}`
             : `ts:${current.updatedAt}`
-        let cached = acpHistories.get(current.conversationId)
+        const previous = acpHistories.get(current.conversationId)
+        let cached = previous
         if (cached?.version !== version) {
           cached?.controller?.abort()
           const controller = new AbortController()
@@ -1385,7 +1395,10 @@ export async function loadAntigravityConversations(state, {
           const next = {
             version,
             controller,
-            read: (async () => {
+            turns: null,
+            read: null,
+          }
+          next.read = (async () => {
               const diskCache = await readHistoryCache(convId, version)
               if (diskCache) {
                 if (diskCache.modelSelection) acpSessionModels.set(convId, diskCache.modelSelection)
@@ -1414,8 +1427,10 @@ export async function loadAntigravityConversations(state, {
                 void writeHistoryCache(convId, version, loaded, detectedModel)
               }
               return loaded
-            })(),
-          }
+          })().then((loaded) => {
+            if (Array.isArray(loaded) && loaded.length > 0) next.turns = loaded
+            return loaded
+          })
           acpHistories.delete(current.conversationId)
           acpHistories.set(current.conversationId, next)
           if (acpHistories.size > 16) {
@@ -1425,9 +1440,17 @@ export async function loadAntigravityConversations(state, {
           }
           cached = next
         }
-        const loaded = await cached.read
-        if (Array.isArray(loaded) && loaded.length > 0) {
-          turns = loaded
+        const stale = allowStale && !cursor && cached !== previous
+          ? previous?.turns ?? (previous ? null : (await readHistoryCacheAny(current.conversationId))?.turns ?? null)
+          : null
+        if (Array.isArray(stale) && stale.length > 0) {
+          turns = stale
+          void cached.read.then(() => notify(id, false)).catch(() => {})
+        } else {
+          const loaded = await cached.read
+          if (Array.isArray(loaded) && loaded.length > 0) {
+            turns = loaded
+          }
         }
         current = session(id) ?? current
       }
@@ -1463,7 +1486,7 @@ export async function loadAntigravityConversations(state, {
         }
       }
       return paginateDetail({ id, row: current, turns, running, job, modelSlug: defaultModel.slug,
-        bounded, cursor, label: 'Antigravity', applySummary })
+        bounded, cursor, label: 'Antigravity', applySummary, boundedTurns: 4 })
     },
     async dispatch(command, attachments) {
       const id = command.threadId

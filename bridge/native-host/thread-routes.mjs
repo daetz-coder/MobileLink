@@ -188,11 +188,14 @@ export function installThreadRoutes(app, host) {
     app.get("/api/orchestration/threads/:threadId" + suffix, (c) =>
       withDesktop(c, async (client) => {
         const bounded = suffix === "/bounded";
+        const compact = bounded && c.req.query("compactTurnItems") === "1";
         const s = await detail(client, c.req.param("threadId"), {
           bounded,
           deferMedia: bounded && c.req.query("deferWork") === "1",
+          // The app's first paint already asks for the compacted shape, so it can take a
+          // slightly stale history while the bridge replays the current one.
+          allowStale: compact,
         });
-        const compact = bounded && c.req.query("compactTurnItems") === "1";
         if (suffix === "/transcript") {
           return {
             threadId: s.projection.thread.id,

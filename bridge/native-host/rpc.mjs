@@ -502,6 +502,8 @@ export function createRpcSocket(host) {
                     live,
                     bounded: payload.acceptBoundedSnapshot === true,
                     deferMedia: payload.acceptDeferredWork === true,
+                    allowStale: payload.acceptCompactTurnItems === true &&
+                      payload.acceptBoundedSnapshot === true,
                   }),
                 ),
               payload.requestCompletionMarker,

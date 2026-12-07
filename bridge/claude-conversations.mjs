@@ -858,7 +858,7 @@ export async function loadClaudeConversations(state, {
       const rowForProjection = desktopQueue.length
         ? { ...current, data: { ...current.data, queue: [...(current.data?.queue ?? []), ...desktopQueue] } }
         : current
-      return paginateDetail({ id, row: rowForProjection, turns, running, job, modelSlug: model.slug,
+      return paginateDetail({ id, row: rowForProjection, turns, running, job, modelSlug: model.slug, boundedTurns: 4,
         bounded, cursor, label: 'Claude Code', applySummary })
     },
     async dispatch(command, attachments) {

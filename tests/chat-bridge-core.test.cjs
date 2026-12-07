@@ -46,3 +46,32 @@ test("createSessionStore ignores unusable files and persists new sessions atomic
   const reloaded = createSessionStore(options);
   assert.equal(reloaded.overrides.get("test:" + broken).cwd, "/workspace");
 });
+
+test("bounded detail pages keep only the requested turns and page back by cursor", async () => {
+  const { paginateDetail } = await import("../bridge/chat-bridge-core.mjs");
+  const turns = Array.from({ length: 10 }, (_, index) => ({
+    id: `thread:run:${index}`,
+    startedAt: index,
+    completedAt: index,
+    status: "completed",
+    items: [{ type: "userMessage", id: `m${index}`, content: [{ type: "text", text: `turn ${index}` }] }],
+  }));
+  const row = { id: "thread", data: {}, cwd: "/workspace" };
+  const page = (options) => paginateDetail({
+    id: "thread", row, turns, running: null, job: null, modelSlug: "default",
+    label: "Test", applySummary: () => {}, ...options,
+  });
+
+  const first = page({ bounded: true, boundedTurns: 4 });
+  assert.equal(first.projection.runs.length, 4);
+  assert.equal(first.projection.runs[0].id, "thread:run:6");
+  assert.equal(first.historyCursor, "thread:run:6");
+  assert.equal(first.hasMoreHistory, true);
+
+  const older = page({ bounded: true, boundedTurns: 4, cursor: first.historyCursor });
+  assert.equal(older.projection.runs.length, 4);
+  assert.equal(older.projection.runs[0].id, "thread:run:2");
+
+  assert.equal(page({ bounded: false }).projection.runs.length, 10);
+  assert.equal(page({ bounded: true }).projection.runs.length, 10);
+});

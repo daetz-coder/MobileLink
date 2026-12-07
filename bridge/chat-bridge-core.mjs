@@ -238,10 +238,10 @@ export function dispatchBridgeCommand(command, { id, row, update, kick, touch, l
 }
 
 // Last page of a thread snapshot: pagination, projection, and pending approvals.
-export function paginateDetail({ id, row, turns, running, job, modelSlug, bounded, cursor, label, applySummary }) {
+export function paginateDetail({ id, row, turns, running, job, modelSlug, bounded, cursor, label, applySummary, boundedTurns = 12 }) {
   const end = cursor ? turns.findIndex(turn => turn.id === cursor) : turns.length
   if (end < 0) throw Error(`Invalid ${label} history cursor`)
-  const start = bounded ? Math.max(0, end - 12) : 0
+  const start = bounded ? Math.max(0, end - boundedTurns) : 0
   const projection = projectTurns(row, turns.slice(start, end), cursor ? [] : row.data?.queue ?? [], modelSlug)
   applySummary(projection.thread, row)
   if (!running && (row.data?.held || job?.status === 'running')) {
