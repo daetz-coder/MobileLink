@@ -637,7 +637,7 @@
     <!-- Hero -->
     <section class="container hero">
       <img class="hero-icon" src="showcase/icon.png" width="64" height="64" alt="MobileLink">
-      <p class="hero-kicker">MobileLink 2.4.4</p>
+      <p class="hero-kicker">MobileLink 2.4.6</p>
       <h1 data-i18n="hero_title">Mac 上的开发 Agent，现在随身同行。</h1>
       <p class="hero-sub" data-i18n="hero_sub">
         将 Mac 上运行的 Codex、Claude Code、Antigravity 与 DeepSeek Harness 会话、审批与待办队列无缝带到手机上。
@@ -872,15 +872,45 @@
         <div class="changelog-list">
           <article class="release-card">
             <div class="release-meta">
-              <span class="release-badge latest" data-i18n="cl_1_badge">2.4.4 · 最新</span>
+              <span class="release-badge latest" data-i18n="cl_1_badge">2.4.6 · 最新</span>
+              <span class="release-date">2026-12-08</span>
+            </div>
+            <div class="release-body">
+              <h3 data-i18n="cl_1_t">桥接层稳定性与流式增强</h3>
+              <ul class="release-points">
+                <li data-i18n="cl_1_p1">Claude 与 Antigravity 会话在 Print 模式下实时推送思考过程、工具调用与子代理进度，中断或报错时保留已产生的思考内容。</li>
+                <li data-i18n="cl_1_p2">会话列表变化即时刷新，归档会话也可预览文件与 Git 状态；VCS 轮询退订后自动停止，增量序号不再与快照撞号。</li>
+                <li data-i18n="cl_1_p3">桥接退出时回收文件监听、定时器与子进程，已发送附件按 7 天自动清理，并加固 CSRF Origin 校验。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="release-card">
+            <div class="release-meta">
+              <span class="release-badge" data-i18n="cl_2_badge">2.4.5</span>
+              <span class="release-date">2026-12-07</span>
+            </div>
+            <div class="release-body">
+              <h3 data-i18n="cl_2_t">Claude Code 实时同步与用量统计</h3>
+              <ul class="release-points">
+                <li data-i18n="cl_2_p1">手机消息直接送入正在运行的 Claude 桌面或终端会话，桌面执行时自动排队，桥接重启后未完成的转发标记为已中断。</li>
+                <li data-i18n="cl_2_p2">Antigravity 用量历史改读原生 transcript 日志并计入思考 token，配额窗口过滤已停用的 bucket。</li>
+                <li data-i18n="cl_2_p3">桌面端活跃会话同步显示子代理数量，思考过程在手机端实时流式显示。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="release-card">
+            <div class="release-meta">
+              <span class="release-badge" data-i18n="cl_3_badge">2.4.4</span>
               <span class="release-date">2026-12-06</span>
             </div>
             <div class="release-body">
-              <h3 data-i18n="cl_1_t">分发结构升级与一键安装</h3>
+              <h3 data-i18n="cl_3_t">分发结构升级与一键安装</h3>
               <ul class="release-points">
-                <li data-i18n="cl_1_p1">Mac 桥接包打成单文件 ESM（MobileLink-bridge-macos.tar.gz），目标机无需再执行 npm ci。</li>
-                <li data-i18n="cl_1_p2">新增 install.sh 一键安装（自动下载、SHA-256 校验与注册登录服务）和 uninstall-mac.sh 一键卸载。</li>
-                <li data-i18n="cl_1_p3">发布产物拆分为桥接包、Android ARM64 APK、SHA256SUMS 与源码归档；对外统一使用 mobilelink 标识并兼容旧配置。</li>
+                <li data-i18n="cl_3_p1">Mac 桥接包打成单文件 ESM（MobileLink-bridge-macos.tar.gz），目标机无需再执行 npm ci。</li>
+                <li data-i18n="cl_3_p2">新增 install.sh 一键安装（自动下载、SHA-256 校验与注册登录服务）和 uninstall-mac.sh 一键卸载。</li>
+                <li data-i18n="cl_3_p3">发布产物拆分为桥接包、Android ARM64 APK、SHA256SUMS 与源码归档；对外统一使用 mobilelink 标识并兼容旧配置。</li>
               </ul>
             </div>
           </article>
@@ -891,11 +921,11 @@
               <span class="release-date">2026-12-05</span>
             </div>
             <div class="release-body">
-              <h3 data-i18n="cl_2_t">增量流式同步与构建资源控制</h3>
+              <h3 data-i18n="cl_4_t">增量流式同步与构建资源控制</h3>
               <ul class="release-points">
-                <li data-i18n="cl_2_p1">线程详情流式更新改为增量领域事件推送，400 行窗口单次载荷从约 368 KB 降至约 0.3 KB。</li>
-                <li data-i18n="cl_2_p2">Git 状态与分支读取增加短 TTL 缓存与并发合并，Catalog 变更检测改为深比较。</li>
-                <li data-i18n="cl_2_p3">新增 build-resources.sh 与 npm run deps，统一限制 Gradle、Kotlin 与 Ninja 并发及内存峰值。</li>
+                <li data-i18n="cl_4_p1">线程详情流式更新改为增量领域事件推送，400 行窗口单次载荷从约 368 KB 降至约 0.3 KB。</li>
+                <li data-i18n="cl_4_p2">Git 状态与分支读取增加短 TTL 缓存与并发合并，Catalog 变更检测改为深比较。</li>
+                <li data-i18n="cl_4_p3">新增 build-resources.sh 与 npm run deps，统一限制 Gradle、Kotlin 与 Ninja 并发及内存峰值。</li>
               </ul>
             </div>
           </article>
@@ -906,11 +936,11 @@
               <span class="release-date">2026-12-04</span>
             </div>
             <div class="release-body">
-              <h3 data-i18n="cl_3_t">Antigravity 引擎接入与移动端增强</h3>
+              <h3 data-i18n="cl_5_t">Antigravity 引擎接入与移动端增强</h3>
               <ul class="release-points">
-                <li data-i18n="cl_3_p1">新增 Antigravity 引擎：支持 IDE 与 CLI 双目录会话索引、ACP 动态发现模型与推理强度、4 档权限模式及手机端审批卡片。</li>
-                <li data-i18n="cl_3_p2">移动端新增会话审查弹窗与结果面板、Mac Admin（设备/定时任务/终端管理）及“全部标为已读”。</li>
-                <li data-i18n="cl_3_p3">用量统计页补齐 Antigravity 数据源，并加固 Android 后台同步与锁屏任务通知。</li>
+                <li data-i18n="cl_5_p1">新增 Antigravity 引擎：支持 IDE 与 CLI 双目录会话索引、ACP 动态发现模型与推理强度、4 档权限模式及手机端审批卡片。</li>
+                <li data-i18n="cl_5_p2">移动端新增会话审查弹窗与结果面板、Mac Admin（设备/定时任务/终端管理）及“全部标为已读”。</li>
+                <li data-i18n="cl_5_p3">用量统计页补齐 Antigravity 数据源，并加固 Android 后台同步与锁屏任务通知。</li>
               </ul>
             </div>
           </article>
@@ -976,7 +1006,7 @@
 
   <footer style="background: var(--bg);">
     <div class="container footer-inner">
-      <div>MobileLink · v2.4.4 · MIT License</div>
+      <div>MobileLink · v2.4.6 · MIT License</div>
       <div class="footer-links">
         <a href="https://github.com/daetz-coder/MobileLink">GitHub</a>
         <a href="https://github.com/daetz-coder/MobileLink/releases/latest">Releases</a>
@@ -1043,19 +1073,29 @@
           qs_3_d: "在手机「设置 → 管理环境」点 ＋，填入地址与 Mac 上的配对码即可开始使用。",
           cl_title: "更新记录",
           cl_sub: "近期版本的核心功能演进、性能提升与分发结构优化。",
-          cl_1_badge: "2.4.4 · 最新",
-          cl_1_t: "分发结构升级与一键安装",
-          cl_1_p1: "Mac 桥接包打成单文件 ESM（MobileLink-bridge-macos.tar.gz），目标机无需再执行 npm ci。",
-          cl_1_p2: "新增 install.sh 一键安装（自动下载、SHA-256 校验与注册登录服务）和 uninstall-mac.sh 一键卸载。",
-          cl_1_p3: "发布产物拆分为桥接包、Android ARM64 APK、SHA256SUMS 与源码归档；对外统一使用 mobilelink 标识并兼容旧配置。",
-          cl_2_t: "增量流式同步与构建资源控制",
-          cl_2_p1: "线程详情流式更新改为增量领域事件推送，400 行窗口单次载荷从约 368 KB 降至约 0.3 KB。",
-          cl_2_p2: "Git 状态与分支读取增加短 TTL 缓存与并发合并，Catalog 变更检测改为深比较。",
-          cl_2_p3: "新增 build-resources.sh 与 npm run deps，统一限制 Gradle、Kotlin 与 Ninja 并发及内存峰值。",
-          cl_3_t: "Antigravity 引擎接入与移动端增强",
-          cl_3_p1: "新增 Antigravity 引擎：支持 IDE 与 CLI 双目录会话索引、ACP 动态发现模型与推理强度、4 档权限模式及手机端审批卡片。",
-          cl_3_p2: "移动端新增会话审查弹窗与结果面板、Mac Admin（设备/定时任务/终端管理）及“全部标为已读”。",
-          cl_3_p3: "用量统计页补齐 Antigravity 数据源，并加固 Android 后台同步与锁屏任务通知。",
+          cl_1_badge: "2.4.6 · 最新",
+          cl_1_t: "桥接层稳定性与流式增强",
+          cl_1_p1: "Claude 与 Antigravity 会话在 Print 模式下实时推送思考过程、工具调用与子代理进度，中断或报错时保留已产生的思考内容。",
+          cl_1_p2: "会话列表变化即时刷新，归档会话也可预览文件与 Git 状态；VCS 轮询退订后自动停止，增量序号不再与快照撞号。",
+          cl_1_p3: "桥接退出时回收文件监听、定时器与子进程，已发送附件按 7 天自动清理，并加固 CSRF Origin 校验。",
+          cl_2_badge: "2.4.5",
+          cl_2_t: "Claude Code 实时同步与用量统计",
+          cl_2_p1: "手机消息直接送入正在运行的 Claude 桌面或终端会话，桌面执行时自动排队，桥接重启后未完成的转发标记为已中断。",
+          cl_2_p2: "Antigravity 用量历史改读原生 transcript 日志并计入思考 token，配额窗口过滤已停用的 bucket。",
+          cl_2_p3: "桌面端活跃会话同步显示子代理数量，思考过程在手机端实时流式显示。",
+          cl_3_badge: "2.4.4",
+          cl_3_t: "分发结构升级与一键安装",
+          cl_3_p1: "Mac 桥接包打成单文件 ESM（MobileLink-bridge-macos.tar.gz），目标机无需再执行 npm ci。",
+          cl_3_p2: "新增 install.sh 一键安装（自动下载、SHA-256 校验与注册登录服务）和 uninstall-mac.sh 一键卸载。",
+          cl_3_p3: "发布产物拆分为桥接包、Android ARM64 APK、SHA256SUMS 与源码归档；对外统一使用 mobilelink 标识并兼容旧配置。",
+          cl_4_t: "增量流式同步与构建资源控制",
+          cl_4_p1: "线程详情流式更新改为增量领域事件推送，400 行窗口单次载荷从约 368 KB 降至约 0.3 KB。",
+          cl_4_p2: "Git 状态与分支读取增加短 TTL 缓存与并发合并，Catalog 变更检测改为深比较。",
+          cl_4_p3: "新增 build-resources.sh 与 npm run deps，统一限制 Gradle、Kotlin 与 Ninja 并发及内存峰值。",
+          cl_5_t: "Antigravity 引擎接入与移动端增强",
+          cl_5_p1: "新增 Antigravity 引擎：支持 IDE 与 CLI 双目录会话索引、ACP 动态发现模型与推理强度、4 档权限模式及手机端审批卡片。",
+          cl_5_p2: "移动端新增会话审查弹窗与结果面板、Mac Admin（设备/定时任务/终端管理）及“全部标为已读”。",
+          cl_5_p3: "用量统计页补齐 Antigravity 数据源，并加固 Android 后台同步与锁屏任务通知。",
           dir_title: "更多资源与导航",
           dir_sub: "查看完整产品导览、连接配置说明或前往 GitHub 仓库。",
           dir_1_t: "中文产品导览",
@@ -1125,19 +1165,29 @@
           qs_3_d: "Open Settings → Environments → + on your phone and enter the address and pairing key.",
           cl_title: "Release notes",
           cl_sub: "Recent updates across engines, streaming performance, and distribution.",
-          cl_1_badge: "2.4.4 · Latest",
-          cl_1_t: "Streamlined distribution & one-line installer",
-          cl_1_p1: "Mac bridge now ships as a single-file ESM bundle (MobileLink-bridge-macos.tar.gz), eliminating npm ci on target Macs.",
-          cl_1_p2: "Added one-line install.sh (download, SHA-256 verification, and launchd setup) alongside uninstall-mac.sh.",
-          cl_1_p3: "Split release artifacts into bridge bundle, Android ARM64 APK, SHA256SUMS, and source archive with unified mobilelink naming.",
-          cl_2_t: "Incremental streaming & build resource caps",
-          cl_2_p1: "Switched thread updates to incremental domain events, cutting a 400-line window payload from ~368 KB to ~0.3 KB.",
-          cl_2_p2: "Added short-TTL caching and request coalescing for Git status, plus deep comparison for catalog updates.",
-          cl_2_p3: "Added build-resources.sh and npm run deps to cap Gradle, Kotlin, and Ninja concurrency and peak memory.",
-          cl_3_t: "Antigravity engine & mobile enhancements",
-          cl_3_p1: "Added Antigravity engine with IDE & CLI session indexing, ACP model/reasoning discovery, 4 permission modes, and mobile approval cards.",
-          cl_3_p2: "Added mobile review summary sheets, Mac Admin (devices, cron jobs, and terminal), and Mark All as Read.",
-          cl_3_p3: "Added Antigravity token usage tracking and hardened Android background sync and lock-screen notifications.",
+          cl_1_badge: "2.4.6 · Latest",
+          cl_1_t: "Bridge reliability & live streaming",
+          cl_1_p1: "Claude and Antigravity sessions now stream thinking, tool calls, and subagent progress in print mode, and keep generated reasoning when a turn is interrupted or fails.",
+          cl_1_p2: "Catalog changes refresh immediately and archived sessions can preview files and Git status. VCS polls stop after unsubscribe, and delta sequence numbers no longer collide with snapshots.",
+          cl_1_p3: "Shutdown releases file watchers, timers, and child processes; sent attachments expire after 7 days; CSRF origin validation is stricter.",
+          cl_2_badge: "2.4.5",
+          cl_2_t: "Live Claude Code sync & usage stats",
+          cl_2_p1: "Phone messages go straight into running Claude desktop or terminal sessions, queue while the desktop is busy, and unfinished handoffs are marked interrupted after a bridge restart.",
+          cl_2_p2: "Antigravity usage history reads native transcript logs with thinking tokens and ignores disabled quota buckets.",
+          cl_2_p3: "Active desktop sessions report subagent counts, and thinking streams in real time on the phone.",
+          cl_3_badge: "2.4.4",
+          cl_3_t: "Streamlined distribution & one-line installer",
+          cl_3_p1: "Mac bridge now ships as a single-file ESM bundle (MobileLink-bridge-macos.tar.gz), eliminating npm ci on target Macs.",
+          cl_3_p2: "Added one-line install.sh (download, SHA-256 verification, and launchd setup) alongside uninstall-mac.sh.",
+          cl_3_p3: "Split release artifacts into bridge bundle, Android ARM64 APK, SHA256SUMS, and source archive with unified mobilelink naming.",
+          cl_4_t: "Incremental streaming & build resource caps",
+          cl_4_p1: "Switched thread updates to incremental domain events, cutting a 400-line window payload from ~368 KB to ~0.3 KB.",
+          cl_4_p2: "Added short-TTL caching and request coalescing for Git status, plus deep comparison for catalog updates.",
+          cl_4_p3: "Added build-resources.sh and npm run deps to cap Gradle, Kotlin, and Ninja concurrency and peak memory.",
+          cl_5_t: "Antigravity engine & mobile enhancements",
+          cl_5_p1: "Added Antigravity engine with IDE & CLI session indexing, ACP model/reasoning discovery, 4 permission modes, and mobile approval cards.",
+          cl_5_p2: "Added mobile review summary sheets, Mac Admin (devices, cron jobs, and terminal), and Mark All as Read.",
+          cl_5_p3: "Added Antigravity token usage tracking and hardened Android background sync and lock-screen notifications.",
           dir_title: "Resources & navigation",
           dir_sub: "Explore the product tour, setup guide, or GitHub repository.",
           dir_1_t: "中文产品导览",
