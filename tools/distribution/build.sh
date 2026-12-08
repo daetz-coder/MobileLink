@@ -31,10 +31,56 @@ export MOBILELINK_INVENTORY="$temp_dir/runtime.json"
 export APP_VARIANT=production NODE_ENV=production CI=1
 mobilelink_apply_build_limits
 max_workers="$MOBILELINK_GRADLE_WORKERS"
-# Use seconds since 2025-01-01 UTC so local and CI releases share a version sequence.
-export MOBILELINK_ANDROID_VERSION_CODE="${MOBILELINK_ANDROID_VERSION_CODE:-$(( $(date +%s) - 1735689600 ))}"
+# Use seconds since 2025-01-01 UTC in CI or when bumping; reuse local versionCode to preserve Gradle cache.
+version_code_file="$android_dir/.mobilelink-version-code"
+if [[ -z "${MOBILELINK_ANDROID_VERSION_CODE:-}" ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" == "true" || "${MOBILELINK_BUMP_VERSION_CODE:-0}" == "1" || ! -f "$version_code_file" ]]; then
+    MOBILELINK_ANDROID_VERSION_CODE="$(( $(date +%s) - 1735689600 ))"
+  else
+    MOBILELINK_ANDROID_VERSION_CODE="$(tr -d '[:space:]' < "$version_code_file")"
+  fi
+fi
+export MOBILELINK_ANDROID_VERSION_CODE
 source_digest=$(python3 tools/distribution/package.py --fingerprint)
-(cd "$mobile" && node_modules/.bin/expo prebuild --platform android --no-install)
+prebuild_fingerprint=$(python3 - "$mobile" "$root/upstream/t3code/pnpm-lock.yaml" <<'PY'
+import hashlib, os, sys
+mobile, lockfile = sys.argv[1:]
+h = hashlib.sha256()
+for rel in ("app.config.ts", "package.json", "eas.json"):
+    p = os.path.join(mobile, rel)
+    if os.path.isfile(p):
+        h.update(rel.encode())
+        with open(p, "rb") as f:
+            h.update(f.read())
+if os.path.isfile(lockfile):
+    h.update(b"pnpm-lock.yaml")
+    with open(lockfile, "rb") as f:
+        h.update(f.read())
+for folder in ("assets", "modules"):
+    base = os.path.join(mobile, folder)
+    if not os.path.isdir(base):
+        continue
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames.sort()
+        for name in sorted(filenames):
+            if name == ".DS_Store":
+                continue
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, mobile)
+            h.update(rel.encode())
+            with open(full, "rb") as f:
+                h.update(f.read())
+print(h.hexdigest())
+PY
+)
+prebuild_stamp="$android_dir/.mobilelink-prebuild-fingerprint"
+if [[ "${MOBILELINK_FORCE_PREBUILD:-0}" == "1" || ! -f "$android_dir/app/build.gradle" || ! -f "$prebuild_stamp" || "$(cat "$prebuild_stamp")" != "$prebuild_fingerprint" ]]; then
+  (cd "$mobile" && node_modules/.bin/expo prebuild --platform android --no-install)
+  printf '%s\n' "$prebuild_fingerprint" > "$prebuild_stamp"
+else
+  echo "Skipping expo prebuild (native config unchanged; set MOBILELINK_FORCE_PREBUILD=1 to force)"
+fi
+printf '%s\n' "$MOBILELINK_ANDROID_VERSION_CODE" > "$version_code_file"
 mobilelink_apply_gradle_limits "$android_dir" release
 mobilelink_prepare_ninja_wrapper "$android_dir"
 (cd "$mobile/android" && ./gradlew :app:assembleRelease :app:mobileLinkRuntimeInventory \

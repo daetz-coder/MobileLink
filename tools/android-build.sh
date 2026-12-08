@@ -2,6 +2,7 @@
 # MobileLink Android 本机构建。
 #   npm run android:debug    日常增量构建，配合 Metro 调试（不含 JS 包）
 #   npm run android:release  自包含 Release APK（R8 + Hermes），出包/真机验证用
+#   npm run android:metro    自动配置 adb reverse 并启动 Metro 热更新服务
 #   npm run android:stop     回收后台 Gradle daemon
 set -euo pipefail
 
@@ -41,9 +42,37 @@ case "$mode" in
     [[ -d "$android_dir" ]] && (cd "$android_dir" && ./gradlew --stop)
     exit 0
     ;;
+  metro)
+    adb="${ADB:-}"
+    if [[ -z "$adb" ]]; then
+      if command -v adb >/dev/null 2>&1; then
+        adb="$(command -v adb)"
+      else
+        sdk="$(mobilelink_android_sdk "$android_dir" 2>/dev/null || true)"
+        [[ -n "$sdk" && -x "$sdk/platform-tools/adb" ]] && adb="$sdk/platform-tools/adb"
+      fi
+    fi
+    if [[ -n "$adb" ]]; then
+      serial="${ANDROID_SERIAL:-}"
+      if [[ -z "$serial" ]]; then
+        online=()
+        while IFS= read -r line; do
+          [[ -n "$line" ]] && online+=("$line")
+        done < <("$adb" devices | awk 'NR>1 && $2=="device" {print $1}')
+        if [[ "${#online[@]}" == "1" ]]; then
+          serial="${online[0]}"
+        fi
+      fi
+      if [[ -n "$serial" ]]; then
+        "$adb" -s "$serial" reverse tcp:8081 tcp:8081 || true
+      fi
+    fi
+    cd "$mobile"
+    exec env NODE_OPTIONS=--max-old-space-size=2048 pnpm exec expo start --dev-client --scheme mobilelink
+    ;;
   debug|release) ;;
   *)
-    echo "用法: npm run android:{debug|release|stop} -- [--install] [gradle 参数...]" >&2
+    echo "用法: npm run android:{debug|release|metro|stop} -- [--install] [gradle 参数...]" >&2
     exit 2
     ;;
 esac

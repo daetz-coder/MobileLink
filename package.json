@@ -10,6 +10,7 @@
     "distribution": "bash tools/distribution/build.sh",
     "android:debug": "bash tools/android-build.sh debug",
     "android:release": "bash tools/android-build.sh release",
+    "android:metro": "bash tools/android-build.sh metro",
     "android:stop": "bash tools/android-build.sh stop",
     "bridge:dist": "bash tools/distribution/build-bridge.sh"
   },
