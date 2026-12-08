@@ -867,6 +867,7 @@ export async function loadAntigravityConversations(state, {
       cwd: dbRow?.cwd ?? data.cwd,
       name: data?.title ?? dbRow?.title ?? data?.last?.text?.trim().replace(/\s+/g, ' ').slice(0, 120) ?? 'Antigravity',
       preview: dbRow?.preview ?? '',
+      ideRunning: Boolean(dbRow?.ideRunning),
       providerInstanceId: driver,
       model,
       reasoningEffort,
