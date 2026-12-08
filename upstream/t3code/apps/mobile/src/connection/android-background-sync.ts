@@ -12,6 +12,7 @@ const native = Platform.OS === "android"
   : null;
 const shells = environmentThreadShells.threadShellsAtom;
 const recoveryWindow = 90_000;
+const startupGrace = 30_000;
 let session: { id: string; cancel: () => void } | undefined;
 let serial = 0;
 
@@ -24,6 +25,8 @@ function activeRuns() {
 
 async function syncTask({ session: id }: { session: string }) {
   if (session?.id !== id) return;
+  const startedAt = Date.now();
+  let everHeld = false;
   const held = new Map<string, { release: () => void; lastActive: number }>();
   await new Promise<void>((resolve) => {
     if (!session || session.id !== id) return resolve();
@@ -56,10 +59,13 @@ async function syncTask({ session: id }: { session: string }) {
         }
         const existing = held.get(key);
         if (existing) existing.lastActive = now;
-        else held.set(key, {
-          release: registry.mount(environmentThreads.stateAtom(thread.environmentId, thread.id)),
-          lastActive: now,
-        });
+        else {
+          held.set(key, {
+            release: registry.mount(environmentThreads.stateAtom(thread.environmentId, thread.id)),
+            lastActive: now,
+          });
+          everHeld = true;
+        }
       }
       for (const [key, item] of held) {
         if (active.has(key)) continue;
@@ -69,7 +75,10 @@ async function syncTask({ session: id }: { session: string }) {
         held.delete(key);
         backgroundSyncRuns.delete(key);
       }
-      if (!held.size) finish();
+      // The run may still be reconnecting when Android delivers this task; keep the
+      // service alive briefly so it can mount once the connection settles.
+      console.log("[bg-debug] " + JSON.stringify({ now, startedAt, held: held.size, active: active.size, everHeld, entries: [...held.values()].map((entry) => entry.lastActive), saved: [...backgroundSyncRuns.values()].map((entry) => entry.savedTerminal) }));
+      if (!held.size && (everHeld || Date.now() - startedAt >= startupGrace)) finish();
     }
     const timer = setInterval(reconcile, 2_000);
     reconcile();
@@ -95,10 +104,25 @@ export function installAndroidBackgroundSync() {
       retryAfter = Date.now() + 30_000;
       stop();
     };
-    const timeout = setTimeout(resetFailedStart, 10_000);
-    session = { id, cancel: () => clearTimeout(timeout) };
+    const startTimeout = setTimeout(resetFailedStart, 10_000);
+    let deliveryTimeout: ReturnType<typeof setTimeout> | undefined;
+    session = {
+      id,
+      cancel: () => {
+        clearTimeout(startTimeout);
+        clearTimeout(deliveryTimeout);
+      },
+    };
     void native!.startBackgroundSync!(id).then((accepted) => {
-      if (!accepted) resetFailedStart();
+      if (session?.id !== id) return;
+      if (!accepted) {
+        resetFailedStart();
+        return;
+      }
+      // The native service accepted the start; the headless task may still arrive
+      // late on a busy JS thread, so stop watching the start call itself.
+      clearTimeout(startTimeout);
+      deliveryTimeout = setTimeout(resetFailedStart, 45_000);
     }).catch(resetFailedStart);
   }
   const updatePreference = () => {
