@@ -215,6 +215,9 @@ export function usageSummaryReader({
   dshHome = process.env.DSH_HOME || join(homedir(), '.dsh'),
   antigravityHome = process.env.ANTIGRAVITY_HOME || join(homedir(), '.gemini/antigravity'),
   antigravityState,
+  // Distinguishes Macs that share a hostname and username, so the phone does not
+  // treat one machine's usage as a duplicate source of the other.
+  machineId = '',
   priceClaude = !process.env.ANTHROPIC_BASE_URL && !process.env.CLAUDE_CODE_USE_BEDROCK &&
     !process.env.CLAUDE_CODE_USE_VERTEX && !process.env.CLAUDE_CODE_USE_FOUNDRY,
 } = {}) {
@@ -242,7 +245,7 @@ export function usageSummaryReader({
     const minModified = Date.parse(input.sinceDay) - dayMs * 2
     const matches = (rules, provider, model) => rules?.some(rule => rule.model === model && (!rule.provider || rule.provider === provider))
     await Promise.all(Object.entries(locations).map(async ([provider, folders]) => {
-      const fingerprint = { hostId: hostname(), provider, resolvedHomePath: digest(folders[0][0]), volumeId: '' }
+      const fingerprint = { hostId: hostname(), provider, resolvedHomePath: digest(folders[0][0]), volumeId: machineId }
       const source = { fingerprint, status: 'missing', scannedFiles: 0, skippedFiles: 0, malformedRecords: 0, distinctSessions: 0, message: null }
       const records = new Map()
       let available = false, failed = false

@@ -26,7 +26,7 @@ import { createThreadViews } from "./native-host/views.mjs";
 
 export function installNativeHost(app, { key, matches, nativeToken, queue, harness, claude, antigravity, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
   uploads, state,
-  readUsage = usageSummaryReader({ ...(state ? { antigravityState: state } : {}) }), usageAccounts = usageAccountReader({ openDesktop, claude, harness, antigravity }),
+  readUsage: providedReadUsage, usageAccounts = usageAccountReader({ openDesktop, claude, harness, antigravity }),
 }) {
   const bridgeFor = (id) =>
     isHarnessThread(id) ? harness
@@ -53,6 +53,12 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
       ...(antigravity ? { antigravityChats: true } : {}),
     },
   };
+  // The pairing-derived environment id is stable per Mac and differs between Macs
+  // that report the same hostname, so usage sources merge instead of collapsing.
+  const readUsage = providedReadUsage ?? usageSummaryReader({
+    ...(state ? { antigravityState: state } : {}),
+    machineId: environment.environmentId,
+  });
   app.use("/api/orchestration/*", compress());
   const privateEndpoints = createPrivateEndpoints(Number(process.env.PORT || 3773));
   const { takeTicket } = installAuthRoutes(app, { key, matches, nativeToken, environment });
