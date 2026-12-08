@@ -453,6 +453,7 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
           (typeof row.preview === 'string' && row.preview.trim().replace(/\s+/g, ' ').slice(0, 120)) ||
           'Antigravity',
         preview: typeof row.preview === 'string' ? row.preview.trim() : '',
+        ideRunning: typeof row.status === 'string' && row.status.toUpperCase().includes('RUNNING'),
         createdAt: Math.min(createdAtMs, updatedAtMs) / 1000,
         updatedAt: updatedAtMs / 1000,
         latestUserMessageAt: Number.isFinite(userInputMs) && userInputMs > 0
@@ -799,7 +800,7 @@ export async function loadAntigravityConversations(state, {
   let dbSessions = new Map(), dbVersion = '', indexedAt = -Infinity, indexing
 
   async function index(force = false) {
-    if (!force && Date.now() - indexedAt < 3000) return dbSessions
+    if (!force && Date.now() - indexedAt < 1500) return dbSessions
     indexing ??= (async () => {
       const base = dirname(home)
       const dbPaths = [join(home, 'conversation_summaries.db'), join(base, 'antigravity-cli', 'conversation_summaries.db')]
@@ -876,12 +877,18 @@ export async function loadAntigravityConversations(state, {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     applyRunSummary(thread, row, { resultFallback: false })
     const lastAt = row.data?.last ? seconds(row.data.last.endedAt ?? row.data.last.at) : 0
-    if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2)) {
+    if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2 || row.ideRunning)) {
       const at = new Date(row.updatedAt * 1000).toISOString()
       thread.latestRunId = `${row.id}:ide:${Math.floor(row.updatedAt)}`
       thread.latestRunStartedAt = at
-      thread.latestRunCompletedAt = at
-      thread.status = 'completed'
+      if (row.ideRunning) {
+        thread.activeRunId = thread.latestRunId
+        thread.latestRunCompletedAt = null
+        thread.status = 'running'
+      } else {
+        thread.latestRunCompletedAt = at
+        thread.status = 'completed'
+      }
     }
   }
   async function catalog(archived = false) {
@@ -1396,8 +1403,7 @@ export async function loadAntigravityConversations(state, {
             : `ts:${current.updatedAt}`
         const previous = acpHistories.get(current.conversationId)
         let cached = previous
-        if (cached?.version !== version) {
-          cached?.controller?.abort()
+        if (cached?.version !== version && (!cached || cached.turns !== null)) {
           const controller = new AbortController()
           const convId = current.conversationId
           const next = {
