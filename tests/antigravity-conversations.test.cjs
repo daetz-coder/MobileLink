@@ -680,6 +680,36 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   assert.equal(detail.projection.turnItems.some(item => item.text === 'Cached answer'), true)
 })
 
+test('antigravity history replay runs on a disposable copy of the conversation state', async t => {
+  const { createHistorySandbox } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-history-sandbox-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const gemini = join(root, '.gemini')
+  const home = join(gemini, 'antigravity')
+  const convDir = join(home, 'conversations')
+  const convId = 'c0ffee00-0000-4000-8000-000000000003'
+  mkdirSync(convDir, { recursive: true })
+  writeFileSync(join(convDir, `${convId}.db`), 'summary=IDLE')
+  writeFileSync(join(convDir, `${convId}.db-wal`), 'wal')
+  writeFileSync(join(convDir, `${convId}.pb`), 'pb')
+  writeFileSync(join(gemini, 'oauth_creds.json'), '{"token":"real"}')
+  writeFileSync(join(home, 'antigravity_state.pbtxt'), 'state')
+
+  const sandbox = createHistorySandbox(convId, 'antigravity', convDir)
+  assert.ok(sandbox)
+  t.after(() => rmSync(sandbox.root, { recursive: true, force: true }))
+  assert.equal(sandbox.geminiDir, join(sandbox.root, '.gemini'))
+
+  const copiedConv = join(sandbox.geminiDir, 'antigravity', 'conversations', `${convId}.db`)
+  assert.equal(readFileSync(copiedConv, 'utf8'), 'summary=IDLE')
+  assert.notEqual(statSync(copiedConv).ino, statSync(join(convDir, `${convId}.db`)).ino)
+  assert.equal(readFileSync(join(sandbox.geminiDir, 'oauth_creds.json'), 'utf8'), '{"token":"real"}')
+
+  // Whatever session/load writes stays in the copy, so a running summary row survives.
+  writeFileSync(copiedConv, 'summary=RUNNING')
+  assert.equal(readFileSync(join(convDir, `${convId}.db`), 'utf8'), 'summary=IDLE')
+})
+
 test('antigravity IDE run timer does not jump when CASCADE_RUN_STATUS_RUNNING flips before last_user_input_time updates', async t => {
   const { DatabaseSync } = require('node:sqlite')
   const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')

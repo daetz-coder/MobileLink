@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, constants, existsSync, mkdirSync, readFileSync, watch as watchFs, writeFileSync } from 'node:fs'
+import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, watch as watchFs, writeFileSync } from 'node:fs'
 import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
@@ -680,11 +680,44 @@ function buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline = null
   return turns
 }
 
-async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, appDataDir, fallbackTs, timeline = null, signal = null, onModel = null) {
+// `session/load` rewrites the conversation's summary row from the replayed history, which
+// resets a summary that the IDE currently reports as RUNNING to IDLE (and its old
+// timestamps). Replaying against a disposable copy keeps opening a running chat from ending
+// its status; credentials are linked from the real Gemini dir so login still works.
+export function createHistorySandbox(conversationId, appDataDir, sourceDir) {
+  let root
+  try {
+    root = mkdtempSync(join(tmpdir(), 'mobilelink-agy-history-'))
+    const geminiDir = join(root, '.gemini')
+    const dataDir = join(geminiDir, appDataDir || 'antigravity')
+    const conversations = join(dataDir, 'conversations')
+    mkdirSync(conversations, { recursive: true, mode: 0o700 })
+    for (const suffix of ['.db', '.db-wal', '.pb']) {
+      const source = join(sourceDir, conversationId + suffix)
+      if (existsSync(source)) copyFileSync(source, join(conversations, conversationId + suffix))
+    }
+    const realGemini = dirname(dirname(sourceDir))
+    for (const name of ['oauth_creds.json', 'google_accounts.json', 'installation_id']) {
+      const source = join(realGemini, name)
+      if (existsSync(source)) symlinkSync(source, join(geminiDir, name))
+    }
+    for (const name of ['installation_id', 'antigravity_state.pbtxt']) {
+      const source = join(dirname(sourceDir), name)
+      if (existsSync(source)) symlinkSync(source, join(dataDir, name))
+    }
+    return { root, geminiDir }
+  } catch {
+    if (root) rmSync(root, { recursive: true, force: true })
+    return null
+  }
+}
+
+async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, appDataDir, fallbackTs, timeline = null, signal = null, onModel = null, sourceDir = null) {
   return await new Promise((resolve) => {
     let settled = false
     let buf = ''
     let child
+    let sandbox = null
     const updates = []
     const build = () => {
       if (!updates.length) return null
@@ -697,6 +730,10 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
       clearTimeout(timer)
       signal?.removeEventListener('abort', abort)
       if (child) terminateChild(child)
+      if (sandbox) {
+        try { rmSync(sandbox.root, { recursive: true, force: true }) } catch {}
+        sandbox = null
+      }
       resolve(turns)
     }
     const abort = () => finish(null)
@@ -706,9 +743,11 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
       finish(null)
       return
     }
+    sandbox = sourceDir ? createHistorySandbox(conversationId, appDataDir, sourceDir) : null
     signal?.addEventListener('abort', abort, { once: true })
     try {
-      const args = ['acp', '--stdio', '--app-data-dir', appDataDir || 'antigravity']
+      const args = ['acp', '--stdio', '--app-data-dir', appDataDir || 'antigravity',
+        ...(sandbox ? ['--gemini-dir', sandbox.geminiDir] : [])]
       child = launch(binary, args, { cwd: cwd || homedir(), env: process.env, stdio: ['pipe', 'pipe', 'ignore'] })
       if (!child?.stdout || !child?.stdin) return finish(null)
       child.once('error', () => finish(null))
@@ -1719,6 +1758,7 @@ export async function loadAntigravityConversations(state, {
                   detectedModel = modelInfo
                   setSessionModel(convId, id, modelInfo)
                 },
+                convDir,
               ).catch(() => null)
               if (Array.isArray(loaded) && loaded.length > 0 && !controller.signal.aborted) {
                 void writeHistoryCache(convId, version, loaded, detectedModel)
