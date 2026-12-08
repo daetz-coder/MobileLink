@@ -48,3 +48,13 @@ it.each([
   expect(config.extra?.eas).toBeUndefined();
   expect(config.android?.intentFilters).toBeUndefined();
 });
+
+it("keeps the personal-team keychain group on the custom bundle id", async () => {
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.t3code");
+  const config = await loadConfig("development");
+  expect(config.ios?.bundleIdentifier).toBe("com.example.t3code");
+  expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual([
+    "$(AppIdentifierPrefix)com.example.t3code",
+  ]);
+});
