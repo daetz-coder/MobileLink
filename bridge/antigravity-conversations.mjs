@@ -875,6 +875,14 @@ export async function loadAntigravityConversations(state, {
   function applySummary(thread, row) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     applyRunSummary(thread, row, { resultFallback: false })
+    const lastAt = row.data?.last ? seconds(row.data.last.endedAt ?? row.data.last.at) : 0
+    if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2)) {
+      const at = new Date(row.updatedAt * 1000).toISOString()
+      thread.latestRunId = `${row.id}:ide:${Math.floor(row.updatedAt)}`
+      thread.latestRunStartedAt = at
+      thread.latestRunCompletedAt = at
+      thread.status = 'completed'
+    }
   }
   async function catalog(archived = false) {
     await index()
