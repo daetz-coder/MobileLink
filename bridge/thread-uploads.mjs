@@ -153,7 +153,9 @@ export function installThreadUploads(app, state, key) {
             files.push({ name: asset.name, path: asset.target });
           } else {
             imageBytes += asset.sizeBytes;
-            if (imageBytes > 32 * 1024 * 1024) throw Error("Images exceed the combined size limit.");
+            // Matches PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES in packages/contracts,
+            // which is what the phone validates against before uploading.
+            if (imageBytes > 80 * 1024 * 1024) throw Error("Images exceed the combined size limit.");
             images.push({ name: asset.name, path: asset.target, mimeType: asset.mimeType });
           }
         }
