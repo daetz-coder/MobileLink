@@ -24,7 +24,8 @@ export function claudePermissionRequests(threadId, turnId, stdin) {
       if (frame.type !== "control_request" || frame.request?.subtype !== "can_use_tool" || pending.has(id)) return false;
       const { tool_name: tool, tool_use_id: toolUseID, input = {}, decision_reason } = frame.request;
       const questions = tool === "AskUserQuestion" && Array.isArray(input.questions) ? input.questions : null;
-      if (questions && (!questions.length || questions.some(({ question }) => typeof question !== "string" || !question))) {
+      if (questions && (!questions.length || questions.some((question) =>
+        typeof question?.question !== "string" || !question.question))) {
         send(id, { behavior: "deny", message: "The question could not be shown.", toolUseID });
         return false;
       }
@@ -36,7 +37,9 @@ export function claudePermissionRequests(threadId, turnId, stdin) {
           header: question.header || "",
           question: question.question,
           multiSelect: question.multiSelect === true,
-          options: Array.isArray(question.options) ? question.options.map(({ label, description }) => ({ label, description })) : [],
+          options: Array.isArray(question.options) ? question.options.map((option) => ({
+            label: option?.label, description: option?.description,
+          })) : [],
         }));
       } else {
         params.command = tool + "\n" + JSON.stringify(input, null, 2).slice(0, 8000);
