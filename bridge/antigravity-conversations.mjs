@@ -897,8 +897,11 @@ export async function loadAntigravityConversations(state, {
     const lastAt = row.data?.last ? seconds(row.data.last.endedAt ?? row.data.last.at) : 0
     if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2 || row.ideRunning)) {
       const at = new Date(row.updatedAt * 1000).toISOString()
+      const startedAt = row.latestUserMessageAt && Date.parse(row.latestUserMessageAt) <= row.updatedAt * 1000
+        ? row.latestUserMessageAt
+        : at
       thread.latestRunId = `${row.id}:ide:${Math.floor(row.updatedAt)}`
-      thread.latestRunStartedAt = at
+      thread.latestRunStartedAt = startedAt
       if (row.ideRunning) {
         thread.activeRunId = thread.latestRunId
         thread.latestRunCompletedAt = null
