@@ -1426,9 +1426,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     : rowAppearance.tertiaryForegroundClassName,
                 )}
               >
-                {pendingSync
-                  ? timeLabel
-                  : (finishedDuration ?? (thread.latestRun ? null : timeLabel))}
+                {timeLabel}
               </Text>
             )}
           </View>
