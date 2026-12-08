@@ -158,15 +158,23 @@ function createDesktopQueue({
 
   const submissions = createQueueSubmissions({ directory: submissionsPath, client, nativeItems });
 
+  function promotionReceiptPath(threadId, itemId) {
+    return join(
+      submissionsPath + "-promotions",
+      createHash("sha256").update(threadId + ":" + itemId).digest("hex") + ".json",
+    );
+  }
+  const promotionSavedMessage = (path) =>
+    "Delivery could not be confirmed. Check the Mac conversation and queue before resending. A copy is saved on the Mac at " + path;
+
   async function promote(threadId, item, targetRunId) {
     const { data: [active] } = await client.request("thread/turns/list", { threadId, limit: 1 });
     if (active?.id !== targetRunId || active.status !== "inProgress") {
       throw new QueueConflict("The running turn has changed. Refresh the queue and try again.");
     }
     const directory = submissionsPath + "-promotions";
-    const key = createHash("sha256").update(threadId + ":" + item.id).digest("hex");
-    const path = join(directory, key + ".json");
-    const uncertain = () => new QueueConflict("Delivery could not be confirmed. Check the Mac conversation and queue before resending. A copy is saved on the Mac at " + path);
+    const path = promotionReceiptPath(threadId, item.id);
+    const uncertain = () => new QueueConflict(promotionSavedMessage(path));
     const clear = () => unlink(path).catch(() => {});
     await mkdir(directory, { recursive: true, mode: 0o700 });
     try {
@@ -295,7 +303,16 @@ function createDesktopQueue({
       const previous = mutations.get(threadId);
       const mutation = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
         const item = (await nativeItems(threadId)).find((entry) => entry.id === id);
-        if (!item || getQueueMessage(item).revision !== revision) throw new QueueConflict(queueChanged);
+        if (!item) {
+          // A promotion deletes the native item before steering. If that steer was
+          // interrupted, the retry cannot find the item; point at the saved copy
+          // instead of reporting that the queue merely changed.
+          const receipt = promotionReceiptPath(threadId, id);
+          if (send?.kind === "steer" && await stat(receipt).then(() => true, () => false))
+            throw new QueueConflict(promotionSavedMessage(receipt));
+          throw new QueueConflict(queueChanged);
+        }
+        if (getQueueMessage(item).revision !== revision) throw new QueueConflict(queueChanged);
         const params = { threadId, queuedSubmissionId: id };
         if (send?.kind === "start") {
           await client.request("thread/queue/start", params);

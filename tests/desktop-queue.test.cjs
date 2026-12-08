@@ -78,6 +78,41 @@ test("remove before steering, retain a stale item, and restore it after a reject
   assert.deepEqual(calls.map(([method]) => method), ["thread/turns/list", "thread/queue/delete"]);
 });
 
+test("a retry after a lost promotion points at the saved copy", async (t) => {
+  const item = { id: randomUUID(), clientUserMessageId: randomUUID(), input: [{ type: "text", text: "Queued" }] };
+  let queued = [item];
+  const root = await mkdtemp(join(tmpdir(), "mobilecodex-promote-retry-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queue = createDesktopQueue({
+    statePath: join(root, "legacy.json"),
+    submissionsPath: join(root, "receipts"),
+    client: {
+      async request(method, params) {
+        if (method === "thread/queue/list") return { data: [...queued], nextCursor: null };
+        if (method === "thread/turns/list") return { data: [{ id: "active-turn", status: "inProgress" }] };
+        if (method === "thread/queue/delete") {
+          queued = queued.filter((entry) => entry.id !== params.queuedSubmissionId);
+          return { deleted: true };
+        }
+        if (method === "turn/steer") throw Error("Response lost");
+        return {};
+      },
+    },
+  });
+  const threadId = randomUUID();
+  const [message] = await queue.list(threadId);
+  const promote = () => queue.change(threadId, item.id, message.revision, undefined, {
+    kind: "steer", targetRunId: "active-turn",
+  });
+  await assert.rejects(promote, /Delivery could not be confirmed/);
+  // The native item is gone and the steer outcome is unknown; the retry must surface
+  // the saved copy instead of claiming the queue item merely changed.
+  await assert.rejects(promote, (error) => {
+    assert.match(error.message, /A copy is saved on the Mac at .*receipts-promotions/);
+    return true;
+  });
+});
+
 const binary = resolveCodexBinary();
 const codexAvailable = (() => {
   try {
