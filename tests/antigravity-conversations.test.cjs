@@ -679,3 +679,69 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   assert.equal(detail.projection.runs.length, 1)
   assert.equal(detail.projection.turnItems.some(item => item.text === 'Cached answer'), true)
 })
+
+test('antigravity IDE run timer does not jump when CASCADE_RUN_STATUS_RUNNING flips before last_user_input_time updates', async t => {
+  const { DatabaseSync } = require('node:sqlite')
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mobilecodex-agy-ide-timer-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'antigravity-home')
+  const stateDir = join(root, 'state')
+  const convDir = join(home, 'conversations')
+  const workspace = join(root, 'workspace')
+  mkdirSync(convDir, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+
+  const convId = 'c0ffee00-0000-4000-8000-000000000002'
+  writeFileSync(join(convDir, `${convId}.pb`), 'stub')
+  const prevTurnAt = '2026-12-05T07:00:00.000Z'
+  const newTurnStartAt = '2026-12-05T07:01:00.000Z'
+  const newTurnUserAt = '2026-12-05T07:01:01.000Z'
+
+  const dbPath = join(home, 'conversation_summaries.db')
+  const db = new DatabaseSync(dbPath)
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, status TEXT,
+    last_modified_time TEXT, last_user_input_time TEXT, app_data_dir TEXT,
+    parent_conversation_id TEXT, killed INTEGER
+  )`)
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`).run(
+    convId, 'Timer Test', 'hi', JSON.stringify([`file://${workspace}`]), 'CASCADE_RUN_STATUS_IDLE',
+    prevTurnAt, prevTurnAt, 'antigravity',
+  )
+
+  const binary = join(root, 'agy')
+  writeFileSync(binary, `#!/bin/sh
+read -r request
+echo '{"id":1,"result":{}}'
+read -r request
+echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
+`, { mode: 0o700 })
+
+  const bridge = await loadAntigravityConversations(stateDir, { home, configuredBinary: binary })
+  const idleList = await bridge.catalog()
+  const idleThread = idleList.threads.find(item => item.id === `antigravity:${convId}`)
+  assert.equal(idleThread?.status, 'completed')
+
+  // New turn starts in IDE: status flips to RUNNING while last_user_input_time is still prevTurnAt (60s old)
+  db.prepare(`UPDATE conversation_summaries SET status = ?, last_modified_time = ? WHERE conversation_id = ?`).run(
+    'CASCADE_RUN_STATUS_RUNNING', newTurnStartAt, convId,
+  )
+  await new Promise(resolve => setTimeout(resolve, 1550))
+  const runningList1 = await bridge.catalog()
+  const runningThread1 = runningList1.threads.find(item => item.id === `antigravity:${convId}`)
+  assert.equal(runningThread1?.status, 'running')
+  assert.equal(runningThread1?.latestRunStartedAt, newTurnStartAt)
+
+  // 1s later IDE updates last_user_input_time: timer and latestRunId must stay anchored at newTurnStartAt
+  db.prepare(`UPDATE conversation_summaries SET last_modified_time = ?, last_user_input_time = ? WHERE conversation_id = ?`).run(
+    newTurnUserAt, newTurnUserAt, convId,
+  )
+  await new Promise(resolve => setTimeout(resolve, 1550))
+  const runningList2 = await bridge.catalog()
+  const runningThread2 = runningList2.threads.find(item => item.id === `antigravity:${convId}`)
+  assert.equal(runningThread2?.status, 'running')
+  assert.equal(runningThread2?.latestRunStartedAt, newTurnStartAt)
+  assert.equal(runningThread2?.latestRunId, runningThread1?.latestRunId)
+  db.close()
+})

@@ -814,7 +814,7 @@ export async function loadAntigravityConversations(state, {
       )
     } catch {}
   }
-  let dbSessions = new Map(), dbVersion = '', indexedAt = -Infinity, indexing
+  let dbSessions = new Map(), ideRunState = new Map(), dbVersion = '', indexedAt = -Infinity, indexing
 
   async function index(force = false) {
     if (!force && Date.now() - indexedAt < 1500) return dbSessions
@@ -891,15 +891,52 @@ export async function loadAntigravityConversations(state, {
     if (!row) throw Error('Antigravity session is unavailable')
     return row
   }
+  function resolveIdeRunTiming(row, at) {
+    const prev = ideRunState.get(row.id)
+    const userInput = typeof row.latestUserMessageAt === 'string' && row.latestUserMessageAt
+      && Date.parse(row.latestUserMessageAt) <= row.updatedAt * 1000
+      ? row.latestUserMessageAt
+      : null
+    let startedAt = userInput ?? at
+    if (row.ideRunning) {
+      if (!prev) {
+        startedAt = userInput ?? at
+      } else if (!prev.running) {
+        startedAt = userInput && userInput !== prev.userInputAt ? userInput : at
+      } else {
+        startedAt = prev.startedAt
+        if (userInput && userInput !== prev.userInputAt) {
+          const userMs = Date.parse(userInput)
+          const prevMs = Date.parse(prev.startedAt)
+          if (Number.isFinite(userMs) && Number.isFinite(prevMs) && userMs - prevMs >= 15_000) {
+            startedAt = userInput
+          }
+        }
+      }
+      ideRunState.set(row.id, {
+        running: true,
+        startedAt,
+        userInputAt: userInput ?? prev?.userInputAt ?? null,
+      })
+      return startedAt
+    }
+    if (prev?.running && (!userInput || userInput === prev.userInputAt)) {
+      startedAt = prev.startedAt
+    }
+    ideRunState.set(row.id, {
+      running: false,
+      startedAt,
+      userInputAt: userInput ?? prev?.userInputAt ?? null,
+    })
+    return startedAt
+  }
   function applySummary(thread, row) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     applyRunSummary(thread, row, { resultFallback: false })
     const lastAt = row.data?.last ? seconds(row.data.last.endedAt ?? row.data.last.at) : 0
     if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2 || row.ideRunning)) {
       const at = new Date(row.updatedAt * 1000).toISOString()
-      const startedAt = row.latestUserMessageAt && Date.parse(row.latestUserMessageAt) <= row.updatedAt * 1000
-        ? row.latestUserMessageAt
-        : at
+      const startedAt = resolveIdeRunTiming(row, at)
       const turnKey = Math.floor(Date.parse(startedAt) / 1000) || Math.floor(row.updatedAt)
       thread.latestRunId = `${row.id}:ide:${turnKey}`
       thread.latestRunStartedAt = startedAt
@@ -911,6 +948,8 @@ export async function loadAntigravityConversations(state, {
         thread.latestRunCompletedAt = at
         thread.status = 'completed'
       }
+    } else if (!row.running && !row.ideRunning && row.conversationId && row.updatedAt) {
+      resolveIdeRunTiming(row, new Date(row.updatedAt * 1000).toISOString())
     }
   }
   async function catalog(archived = false) {
