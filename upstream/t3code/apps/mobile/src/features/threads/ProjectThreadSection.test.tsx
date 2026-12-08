@@ -357,6 +357,24 @@ it("sorts by the latest turn start even when the earlier turn finishes last", ()
   expect(render()).toEqual(oldestFirst);
 });
 
+it("keeps pinned chats ahead of newer chats when a folder is sorted by time", () => {
+  const threads = [
+    chat("newest", "project", at(3)),
+    chat("middle", "project", at(2)),
+    { ...chat("pinned", "project", at(1)), pinnedAt: at(1), pinOrderKey: "a" },
+  ];
+  const order = refreshProjectChatOrder(emptyProjectChatOrder, threads);
+  const keys = (sort?: "newest" | "oldest") =>
+    arrangeProjectChats(
+      threads.map(row),
+      [],
+      sort ? { ...order, sortByProject: { "mac:project": sort } } : order,
+      "",
+    )[0]?.rows.map((item) => item.key.split(":").at(-1));
+  expect(keys()).toEqual(["pinned", "newest", "middle"]);
+  expect(keys("oldest")).toEqual(["pinned", "middle", "newest"]);
+});
+
 it("honors old drag order and keeps filtered drags from moving hidden slots", () => {
   const threads = ["A", "B", "C", "D", "E", "F"].map((key) => chat(key));
   const migrated = refreshProjectChatOrder(

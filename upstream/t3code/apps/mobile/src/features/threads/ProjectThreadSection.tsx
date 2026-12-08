@@ -81,7 +81,17 @@ export function arrangeProjectChats(
       group.sort((a, b) => {
         const pending = Number(b.type === "v2-pending") - Number(a.type === "v2-pending");
         if (pending !== 0) return pending;
+        const pinA = a.type === "v2-thread" && a.item.thread.pinnedAt ? a.item.thread : null;
+        const pinB = b.type === "v2-thread" && b.item.thread.pinnedAt ? b.item.thread : null;
         if (sort !== "manual") {
+          // Pinning keeps a chat at the top of its folder under the time sorts too.
+          if (pinA || pinB) {
+            if (pinA && pinB) {
+              const pinOrder = (pinA.pinOrderKey ?? "").localeCompare(pinB.pinOrderKey ?? "");
+              if (pinOrder !== 0) return pinOrder;
+            }
+            return Number(Boolean(pinB)) - Number(Boolean(pinA));
+          }
           const byTime = startTimes.get(a)! - startTimes.get(b)!;
           return (sort === "oldest" ? byTime : -byTime) || a.key.localeCompare(b.key);
         }
@@ -89,8 +99,6 @@ export function arrangeProjectChats(
         if (front !== 0) return front;
         const manual = rowRank(a.key) - rowRank(b.key);
         if (manual !== 0) return manual;
-        const pinA = a.type === "v2-thread" && a.item.thread.pinnedAt ? a.item.thread : null;
-        const pinB = b.type === "v2-thread" && b.item.thread.pinnedAt ? b.item.thread : null;
         if (pinA && pinB) {
           const pinOrder = (pinA.pinOrderKey ?? "").localeCompare(pinB.pinOrderKey ?? "");
           if (pinOrder !== 0) return pinOrder;
