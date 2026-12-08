@@ -233,8 +233,15 @@ export function installThreadRoutes(app, host) {
         if (through && !found) {
           found = pageItems.some((row) => row.sourceItemId === through || row.item.messageId === through);
         }
-        cursor = page.historyCursor;
-      } while (cursor && through && !found);
+        const next = page.historyCursor;
+        // A daemon that repeats its cursor cannot make progress; stop instead of
+        // walking the thread forever, and cap the walk for a stale item id.
+        if (next === cursor) {
+          cursor = null;
+          break;
+        }
+        cursor = next;
+      } while (cursor && through && !found && pages.length < 50);
       pages.reverse();
       const items = pages.length === 1 ? pages[0] : pages.flat();
       return {

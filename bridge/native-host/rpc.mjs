@@ -441,9 +441,13 @@ export function createRpcSocket(host) {
             }
             if (ws.readyState !== WebSocket.OPEN || streams.get(id) !== placeholder) return;
             let busy = false;
+            let dirty = false;
             let previous;
             const schedule = async () => {
-              if (busy) return;
+              if (busy) {
+                dirty = true;
+                return;
+              }
               busy = true;
               try {
                 const value = tag === "subscribeVcsBranch" ? await readGitBranch(cwd) :
@@ -460,6 +464,10 @@ export function createRpcSocket(host) {
                 }
               } finally {
                 busy = false;
+                if (dirty) {
+                  dirty = false;
+                  void schedule();
+                }
               }
             };
             const stream = { cwd, schedule, stop() { vcsSchedules.delete(schedule); } };
