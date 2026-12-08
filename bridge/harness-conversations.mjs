@@ -598,8 +598,10 @@ export function harnessConversations(client) {
       for (const run of projection.runs) run.modelSelection = projection.thread.modelSelection
       if (!cursor) applyTurnSummary(projection.thread, lastTurn(page.records, row))
       projection.thread.latestUserMessageAt = projection.messages.findLast(m => m.role === 'user')?.createdAt ?? null
-      const firstSeq = page.records[0]?.event?.seq
-      const historyCursor = page.hasMore && firstSeq > 0 ? page.cursor + ':' + firstSeq : null
+      const firstSeq = page.records.find((record) => Number.isSafeInteger(record?.event?.seq))?.event.seq
+      const historyCursor = page.hasMore && Number.isSafeInteger(firstSeq) && firstSeq > 0
+        ? page.cursor + ':' + firstSeq
+        : null
       const snapshot = {
         snapshotSequence: nextSequence(), projection, historyCursor, hasMoreHistory: Boolean(historyCursor),
         latestLocalTurnOrdinal: latestOrdinal(projection),

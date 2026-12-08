@@ -283,3 +283,26 @@ test('Harness ignores malformed session rows and event records', async () => {
   assert.equal(detail.projection.thread.status, 'completed')
   assert.deepEqual(detail.projection.messages.map((message) => message.text), ['hi', 'hello'])
 })
+
+test('Harness keeps a history cursor when the first page record is malformed', async () => {
+  const { harnessConversations } = await import('../bridge/harness-conversations.mjs')
+  const time = 1_800_000_000_000
+  const entry = (seq, type, data) => ({ type: 'event', event: { seq, time: time + seq, type, data, surfaceOp: 'append' } })
+  const bridge = harnessConversations({
+    list: async () => [{ sessionId: 'cursor-session', cwd: '/project', updatedAt: time }],
+    events: async () => ({
+      cursor: 40,
+      hasMore: true,
+      records: [
+        null,
+        {},
+        entry(10, 'turn/start', { turn: 1 }),
+        entry(11, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'hi' }] } }),
+        { event: null },
+      ],
+    }),
+  })
+  const detail = await bridge.detail('dsh:cursor-session', { bounded: true })
+  assert.equal(detail.historyCursor, '40:10')
+  assert.equal(detail.hasMoreHistory, true)
+})
