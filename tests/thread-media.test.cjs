@@ -18,3 +18,12 @@ test("a malformed contentItems value does not break tool output projection", asy
     contentItems: [{ type: "inputText", text: "ok" }],
   }), [{ type: "text", text: "ok" }]);
 });
+
+test("preview MIME types cover the media the phone classifies", async () => {
+  const { previewMime } = await import("../bridge/thread-media.mjs");
+  assert.equal(previewMime("clip.mkv"), "video/x-matroska");
+  assert.equal(previewMime("clip.avi"), "video/x-msvideo");
+  assert.equal(previewMime("clip.ogv"), "video/ogg");
+  assert.equal(previewMime("clip.oga"), "audio/ogg");
+  assert.equal(previewMime("clip.weba"), "audio/webm");
+});

@@ -40,7 +40,12 @@ export function antigravityLimits(report) {
   if (!Array.isArray(groups)) return null
   return groups.flatMap(group => (Array.isArray(group?.buckets) ? group.buckets : []).flatMap((bucket, index) => {
     if (bucket?.disabled) return []
-    const remaining = Number(bucket?.remaining_fraction)
+    const rawFraction = bucket?.remaining_fraction
+    // Null, empty string and other non-numbers mean the quota is unknown; treating
+    // them as 0 would render the bucket as fully used.
+    const remaining = typeof rawFraction === 'number'
+      ? rawFraction
+      : typeof rawFraction === 'string' && rawFraction.trim() ? Number(rawFraction) : NaN
     if (!Number.isFinite(remaining)) return []
     const used = (1 - Math.max(0, Math.min(remaining, 1))) * 100
     const kind = bucket.window === '5h' ? 'session' : bucket.window === 'weekly' ? 'weekly' : 'other'

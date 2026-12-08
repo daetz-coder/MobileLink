@@ -13,7 +13,9 @@ const raster = {
 const mimeTypes = {
   ...raster, ".svg": "image/svg+xml", ".ico": "image/x-icon", ".pdf": "application/pdf",
   ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/mp4",
-  ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".flac": "audio/flac",
+  ".mkv": "video/x-matroska", ".avi": "video/x-msvideo", ".ogv": "video/ogg",
+  ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".weba": "audio/webm",
+  ".wav": "audio/wav", ".flac": "audio/flac",
   ".aac": "audio/aac", ".m4a": "audio/mp4", ".opus": "audio/ogg", ".aiff": "audio/aiff",
   ".csv": "text/csv", ".tsv": "text/tab-separated-values", ".doc": "application/msword",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

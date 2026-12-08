@@ -229,6 +229,8 @@ test('antigravity quota windows map remaining fractions and reset times', async 
             buckets: [
               { id: '3p-5h', window: '5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
               { id: '3p-5h-disabled', window: '5h', disabled: true, remaining_fraction: 1 },
+              { id: '3p-5h-unknown', window: '5h', remaining_fraction: null },
+              { id: '3p-5h-blank', window: '5h', remaining_fraction: '' },
             ],
           },
         ],
