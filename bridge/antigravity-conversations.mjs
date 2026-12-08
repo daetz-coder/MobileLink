@@ -900,7 +900,8 @@ export async function loadAntigravityConversations(state, {
       const startedAt = row.latestUserMessageAt && Date.parse(row.latestUserMessageAt) <= row.updatedAt * 1000
         ? row.latestUserMessageAt
         : at
-      thread.latestRunId = `${row.id}:ide:${Math.floor(row.updatedAt)}`
+      const turnKey = Math.floor(Date.parse(startedAt) / 1000) || Math.floor(row.updatedAt)
+      thread.latestRunId = `${row.id}:ide:${turnKey}`
       thread.latestRunStartedAt = startedAt
       if (row.ideRunning) {
         thread.activeRunId = thread.latestRunId
