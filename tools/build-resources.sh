@@ -89,6 +89,7 @@ managed = {
     "kotlin.daemon.jvmargs",
     "org.gradle.workers.max",
     "org.gradle.parallel",
+    "org.gradle.caching",
     "org.gradle.daemon.idletimeout",
 }
 block = "\n".join(
@@ -98,6 +99,8 @@ block = "\n".join(
         f"kotlin.daemon.jvmargs=-Xmx{kotlin_heap}m -XX:MaxMetaspaceSize=512m -XX:ActiveProcessorCount={cpus}",
         f"org.gradle.workers.max={workers}",
         "org.gradle.parallel=true",
+        # 复用 Kotlin/Java/CMake 产物：prebuild 重建 android/ 后仍能命中上一次的编译结果。
+        "org.gradle.caching=true",
         "org.gradle.daemon.idletimeout=900000",
         "# <<< mobilelink resource limits <<<",
         "",
