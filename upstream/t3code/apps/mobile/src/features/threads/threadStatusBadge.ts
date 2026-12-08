@@ -87,6 +87,14 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<BadgeStatus, StatusLabel>> = {
   },
 };
 
+export function threadStatusDotClassName(status: ThreadListV2Status, thread: EnvironmentThreadShell) {
+  if (status === "working") return "bg-adaptive-sky-600-400";
+  if (status === "ready" && thread.runtime?.status === "completed") {
+    return "bg-adaptive-emerald-700-300";
+  }
+  return "bg-primary";
+}
+
 export function threadStatusBadge(status: ThreadListV2Status, thread: EnvironmentThreadShell, unread: boolean) {
   let kind: BadgeStatus = status;
   if (status === "ready") {

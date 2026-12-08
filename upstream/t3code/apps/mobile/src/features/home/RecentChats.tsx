@@ -7,7 +7,7 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { threadEngineLabel } from "../threads/thread-engine-label";
 import { ThreadWorkingSpinner } from "../threads/ThreadWorkingSpinner";
 import { ActiveSubagentCount, QueuedMessageIcon } from "../threads/queued-message-icon";
-import { threadStatusBadge } from "../threads/threadStatusBadge";
+import { threadStatusBadge, threadStatusDotClassName } from "../threads/threadStatusBadge";
 import {
   formatThreadListRunDuration,
   lastTurnDurationMs,
@@ -240,10 +240,10 @@ function RecentChatRow({
           <View className="mx-2 flex-1 rounded-xl bg-thread-selected" />
         </Animated.View>
       ) : null}
-      {unread ? (
+      {unread || running ? (
         <View
           pointerEvents="none"
-          className="absolute left-1 size-1.5 self-center rounded-full bg-primary"
+          className={`absolute left-1 size-1.5 self-center rounded-full ${threadStatusDotClassName(status, t)}`}
         />
       ) : null}
       {engineLabel ? (

@@ -1,4 +1,4 @@
-import { threadStatusBadge } from "./threadStatusBadge";
+import { threadStatusBadge, threadStatusDotClassName } from "./threadStatusBadge";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -1290,16 +1290,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     </View>
   ) : null;
   const titleTextInset = engineIcon ? 24 : 0;
-  const unreadDot = unread ? (
-    <View
-      pointerEvents="none"
-      className="absolute -left-3 size-1.5 self-center rounded-full bg-primary"
-    />
-  ) : null;
+  const statusDot =
+    unread || status === "working" ? (
+      <View
+        pointerEvents="none"
+        className={cn(
+          "absolute -left-3 size-1.5 self-center rounded-full",
+          threadStatusDotClassName(status, thread),
+        )}
+      />
+    ) : null;
   const cardContent = (
     <>
       <View className="flex-row items-center gap-2">
-        {unreadDot}
+        {statusDot}
         {engineIcon}
         <Text
           className={cn(
@@ -1559,7 +1563,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             sidebarPane && "px-3",
           )}
         >
-          {unreadDot}
+          {statusDot}
           {engineIcon}
           <View className="min-w-0 flex-1">
             <Text
