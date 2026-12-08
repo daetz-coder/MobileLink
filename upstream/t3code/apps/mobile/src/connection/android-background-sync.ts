@@ -13,7 +13,7 @@ const native = Platform.OS === "android"
 const shells = environmentThreadShells.threadShellsAtom;
 const recoveryWindow = 90_000;
 const startupGrace = 30_000;
-let session: { id: string; cancel: () => void } | undefined;
+let session: { id: string; started: boolean; cancel: () => void } | undefined;
 let serial = 0;
 
 function activeRuns() {
@@ -37,6 +37,7 @@ async function syncTask({ session: id }: { session: string }) {
       resolve();
     };
     session.cancel(); // Clear the foreground startup watchdog now that Android has handed off.
+    session.started = true;
     session.cancel = finish;
     function reconcile() {
       const now = Date.now();
@@ -77,7 +78,6 @@ async function syncTask({ session: id }: { session: string }) {
       }
       // The run may still be reconnecting when Android delivers this task; keep the
       // service alive briefly so it can mount once the connection settles.
-      console.log("[bg-debug] " + JSON.stringify({ now, startedAt, held: held.size, active: active.size, everHeld, entries: [...held.values()].map((entry) => entry.lastActive), saved: [...backgroundSyncRuns.values()].map((entry) => entry.savedTerminal) }));
       if (!held.size && (everHeld || Date.now() - startedAt >= startupGrace)) finish();
     }
     const timer = setInterval(reconcile, 2_000);
@@ -108,6 +108,7 @@ export function installAndroidBackgroundSync() {
     let deliveryTimeout: ReturnType<typeof setTimeout> | undefined;
     session = {
       id,
+      started: false,
       cancel: () => {
         clearTimeout(startTimeout);
         clearTimeout(deliveryTimeout);
@@ -120,9 +121,10 @@ export function installAndroidBackgroundSync() {
         return;
       }
       // The native service accepted the start; the headless task may still arrive
-      // late on a busy JS thread, so stop watching the start call itself.
+      // late on a busy JS thread, so stop watching the start call itself. Skip the
+      // delivery watchdog entirely when the task already started.
       clearTimeout(startTimeout);
-      deliveryTimeout = setTimeout(resetFailedStart, 45_000);
+      if (!session.started) deliveryTimeout = setTimeout(resetFailedStart, 45_000);
     }).catch(resetFailedStart);
   }
   const updatePreference = () => {
