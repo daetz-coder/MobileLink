@@ -29,9 +29,10 @@ const LegacySavedRemoteConnection = Schema.Struct({
 });
 
 const LegacyConnectionDocument = Schema.Struct({
-  connections: Schema.optionalKey(Schema.Array(LegacySavedRemoteConnection)),
+  connections: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 });
 const decodeLegacyConnectionDocument = Schema.decodeUnknownEffect(LegacyConnectionDocument);
+const decodeLegacyConnection = Schema.decodeUnknownEffect(LegacySavedRemoteConnection);
 
 export class LegacyConnectionMigrationError extends Schema.TaggedError<LegacyConnectionMigrationError>()(
   "LegacyConnectionMigrationError",
@@ -109,5 +110,13 @@ export const migrateLegacyConnectionCatalog = Effect.fn(
     ),
   );
 
-  return (legacy.connections ?? []).reduce(migrateConnection, EMPTY_CONNECTION_CATALOG_DOCUMENT);
+  // Decode entries one at a time: one row written by an older build must not
+  // discard every other saved Mac while the upgrade is copying the catalog.
+  const connections = yield* Effect.forEach(legacy.connections ?? [], (entry) =>
+    decodeLegacyConnection(entry).pipe(Effect.orElseSucceed(() => null)),
+  );
+
+  return connections
+    .filter((connection) => connection !== null)
+    .reduce(migrateConnection, EMPTY_CONNECTION_CATALOG_DOCUMENT);
 });

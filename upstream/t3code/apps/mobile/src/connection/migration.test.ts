@@ -75,4 +75,32 @@ describe("migrateLegacyConnectionCatalog", () => {
       expect(catalog.targets).toEqual([]);
     }),
   );
+
+  it.effect("keeps valid entries when another legacy entry is malformed", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("survives-malformed-sibling");
+      const catalog = yield* migrateLegacyConnectionCatalog(
+        JSON.stringify({
+          connections: [
+            { environmentId: EnvironmentId.make("truncated"), environmentLabel: "Old Mac" },
+            {
+              environmentId,
+              environmentLabel: "Local Mac",
+              pairingUrl: "https://local.example.test/pair",
+              displayUrl: "https://local.example.test",
+              httpBaseUrl: "https://local.example.test",
+              wsBaseUrl: "wss://local.example.test",
+              bearerToken: "bearer-token",
+              authenticationMethod: "bearer",
+            },
+          ],
+        }),
+      );
+
+      expect(catalog.targets).toHaveLength(1);
+      expect(catalog.profiles).toHaveLength(1);
+      expect(catalog.credentials).toHaveLength(1);
+      expect(catalog.targets[0]?.environmentId).toBe(environmentId);
+    }),
+  );
 });
