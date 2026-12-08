@@ -57,3 +57,44 @@ test("old receipts are pruned after the retention window", async (t) => {
   await submissions.prune();
   await assert.rejects(() => stat(file), { code: "ENOENT" });
 });
+
+test("a request that never left the bridge can be resubmitted under the same ID", async (t) => {
+  const { createQueueSubmissions } = await import("../bridge/queue-submissions.cjs");
+  const directory = await mkdtemp(join(tmpdir(), "mc-submissions-unsent-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let calls = 0;
+  const submissions = createQueueSubmissions({
+    directory,
+    client: {
+      request: async () => {
+        calls += 1;
+        if (calls === 1) throw Object.assign(Error("connect ENOENT"), { deliveryUnsent: true });
+        return { queuedSubmission: { id: "queued-2" } };
+      },
+    },
+    nativeItems: async () => [],
+  });
+  const input = [{ type: "text", text: "hello" }];
+  await assert.rejects(() => submissions.add("thread-1", "message-2", input), /ENOENT/);
+  assert.equal((await stat(join(directory, "message-2.json")).catch(() => null)), null);
+  assert.deepEqual(await submissions.add("thread-1", "message-2", input), {
+    accepted: true, clientUserMessageId: "message-2", queuedSubmissionId: "queued-2",
+  });
+  assert.equal(calls, 2);
+});
+
+test("an ambiguous transport failure keeps the receipt and blocks a silent re-add", async (t) => {
+  const { createQueueSubmissions, SubmissionConflict } = await import("../bridge/queue-submissions.cjs");
+  const directory = await mkdtemp(join(tmpdir(), "mc-submissions-ambiguous-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let calls = 0;
+  const submissions = createQueueSubmissions({
+    directory,
+    client: { request: async () => { calls += 1; throw Error("Mac disconnected"); } },
+    nativeItems: async () => [],
+  });
+  const input = [{ type: "text", text: "hello" }];
+  await assert.rejects(() => submissions.add("thread-1", "message-3", input), /Mac disconnected/);
+  await assert.rejects(() => submissions.add("thread-1", "message-3", input), SubmissionConflict);
+  assert.equal(calls, 1);
+});

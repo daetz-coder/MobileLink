@@ -70,9 +70,10 @@ function createQueueSubmissions({ directory, client, nativeItems }) {
           })
         ).queuedSubmission;
       } catch (error) {
-        // A JSON-RPC refusal is definitive. A transport failure may have
-        // happened after Codex committed the queue item, so retain that receipt.
-        if (error.rpcError) await unlink(path);
+        // A JSON-RPC refusal is definitive, and so is a failure before the request
+        // left this process. A later transport failure may have happened after
+        // Codex committed the queue item, so retain that receipt.
+        if (error?.rpcError || error?.deliveryUnsent) await unlink(path);
         throw error;
       }
     } else {

@@ -254,6 +254,29 @@ test("the Mac confirms the interrupted Codex turn before restarting it", async (
   assert.equal(calls.at(-1)[1].clientUserMessageId, command.messageId);
 });
 
+test("steer requests carry the client message id so a retry is not applied twice", async () => {
+  const { dispatch } = await import("../bridge/t3-desktop.mjs");
+  const threadId = randomUUID();
+  const calls = [];
+  const client = { async call(method, payload) {
+    calls.push([method, payload]);
+    if (method === "thread/turns/list") return { data: [{ id: "active-turn", status: "inProgress" }] };
+  } };
+  const steerActive = { type: "message.dispatch", threadId, messageId: randomUUID(), text: "Steer",
+    dispatchMode: { type: "steer_active", targetRunId: "active-turn" } };
+  const steerImmediate = { type: "message.dispatch", threadId, messageId: randomUUID(), text: "Steer later",
+    deliveryIntent: "steer", dispatchMode: { type: "start_immediately" } };
+  await dispatch(client, null, steerActive);
+  await dispatch(client, null, steerImmediate);
+  const steers = calls.filter(([method]) => method === "turn/steer");
+  assert.deepEqual(steers.map(([, payload]) => payload), [
+    { threadId, expectedTurnId: "active-turn", clientUserMessageId: steerActive.messageId,
+      input: [{ type: "text", text: "Steer" }] },
+    { threadId, expectedTurnId: "active-turn", clientUserMessageId: steerImmediate.messageId,
+      input: [{ type: "text", text: "Steer later" }] },
+  ]);
+});
+
 test("Harness remains available when Codex is offline and the native socket reconnects to Codex", { timeout: 8000 }, async (t) => {
   const { installNativeHost } = await import("../bridge/t3-connection.mjs");
   const { threadShell } = await import("../bridge/t3-desktop.mjs");

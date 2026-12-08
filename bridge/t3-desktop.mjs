@@ -102,7 +102,12 @@ function createDesktopConnection(onEvent, onClosed) {
       }, reject),
     );
   });
-  ready.catch(() => {});
+  ready.catch(() => {
+    // A failed initialize leaves the socket open, so the pooled client would keep
+    // handing out a connection that rejects every call. Closing it notifies onClosed
+    // and lets the next acquire start a fresh connection.
+    try { socket.terminate() } catch {}
+  });
   socket.on("message", (raw) => {
     let m;
     try {
@@ -136,7 +141,13 @@ function createDesktopConnection(onEvent, onClosed) {
   });
   return {
     call: async (method, params) => {
-      await ready;
+      try {
+        await ready;
+      } catch (error) {
+        // Nothing was written for this request yet, so callers can retry it as new work.
+        if (error && typeof error === "object") error.deliveryUnsent = true;
+        throw error;
+      }
       return send(method, params);
     },
     close: () => socket.terminate(),
@@ -754,6 +765,7 @@ export async function dispatch(client, queue, c, attachments) {
         await client.call("turn/steer", {
           threadId,
           expectedTurnId: c.dispatchMode.targetRunId,
+          clientUserMessageId: c.messageId,
           input,
         });
       else if (c.dispatchMode?.type === "restart_active") {
@@ -776,7 +788,9 @@ export async function dispatch(client, queue, c, attachments) {
             (t) => t.status === "inProgress",
           );
           if (!active) throw Error("The turn has ended. Send a new message instead.");
-          await client.call("turn/steer", { threadId, expectedTurnId: active.id, input });
+          await client.call("turn/steer", {
+            threadId, expectedTurnId: active.id, clientUserMessageId: c.messageId, input,
+          });
         } else {
           if (c.deliveryIntent === "restart") {
             const latest = await latestTurn();
