@@ -375,6 +375,20 @@ it("keeps pinned chats ahead of newer chats when a folder is sorted by time", ()
   expect(keys("oldest")).toEqual(["pinned", "middle", "newest"]);
 });
 
+it("keeps the oldest folder sort when a new folder appears within the same hour", () => {
+  const period = projectChatOrderPeriod(new Date(2026, 10, 29, 10).toISOString());
+  let threads = [chat("A", "alpha", at(1)), chat("B", "beta", at(2))];
+  let order = refreshProjectChatOrder(
+    setProjectChatSort(emptyProjectChatOrder, null, "oldest"),
+    threads,
+    period,
+  );
+  expect(order.recent?.folders.keys).toEqual(["mac:alpha", "mac:beta"]);
+  threads = [...threads, chat("C", "gamma", at(3))];
+  order = refreshProjectChatOrder(order, threads, period);
+  expect(order.recent?.folders.keys).toEqual(["mac:alpha", "mac:beta", "mac:gamma"]);
+});
+
 it("honors old drag order and keeps filtered drags from moving hidden slots", () => {
   const threads = ["A", "B", "C", "D", "E", "F"].map((key) => chat(key));
   const migrated = refreshProjectChatOrder(

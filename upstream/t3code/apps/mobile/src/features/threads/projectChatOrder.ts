@@ -59,10 +59,16 @@ function syncFolders(
   if (sort !== "manual" && previous?.period === period) {
     const additions = [...activity.keys()]
       .filter((key) => rank(key) === previousKeys.length)
-      .sort((a, b) => (activity.get(b) ?? "").localeCompare(activity.get(a) ?? "") || a.localeCompare(b));
-    return additions.length === 0
-      ? previous
-      : { ...previous, keys: [...additions, ...previousKeys] };
+      .sort((a, b) => (sort === "oldest"
+        ? (activity.get(a) ?? "").localeCompare(activity.get(b) ?? "") || a.localeCompare(b)
+        : (activity.get(b) ?? "").localeCompare(activity.get(a) ?? "") || a.localeCompare(b)));
+    if (additions.length === 0) return previous;
+    // Folders already on screen keep their order; new ones join the nearest end
+    // for the chosen sort instead of always appearing first until the hour rolls.
+    return {
+      ...previous,
+      keys: sort === "oldest" ? [...previousKeys, ...additions] : [...additions, ...previousKeys],
+    };
   }
 
   const manualRank = chatOrderRank(order.folders);
