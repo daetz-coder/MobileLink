@@ -276,6 +276,7 @@ async function readSession(path, id, info, wantedId) {
   const lines = createInterface({ input, crlfDelay: Infinity })
   let first, recent, title, result, resultText, detectedModel, detectedEffort, permissionMode, seen = false
   const desktopQueue = []
+  const activeSubagents = new Set()
   for await (const line of lines) {
     const row = parse(line)
     if (row?.sessionId !== id || row.isSidechain) continue
@@ -291,6 +292,28 @@ async function readSession(path, id, info, wantedId) {
       if (model) detectedModel = model
       const effort = transcriptEffort(row)
       if (effort) detectedEffort = effort
+      for (const block of blocks(row.message)) {
+        if (block.type === 'tool_use' && block.id &&
+            (block.name === 'Agent' || (block.name === 'Task' && typeof block.input?.prompt === 'string'))) {
+          activeSubagents.add(block.id)
+        }
+      }
+    }
+    if (row.type === 'user' || row.subtype === 'task_notification') {
+      const notice = row.type === 'user' ? textOf(blocks(row.message)).trim() : ''
+      if (notice.startsWith('<task-notification>') || row.subtype === 'task_notification') {
+        const toolId = row.tool_use_id ?? /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(notice)?.[1]
+        const status = row.status ?? /<status>([^<]+)<\/status>/.exec(notice)?.[1]
+        if (toolId && ['completed', 'failed', 'stopped'].includes(status)) activeSubagents.delete(toolId)
+      } else if (row.type === 'user') {
+        for (const block of blocks(row.message)) {
+          if (block.type === 'tool_result' && activeSubagents.has(block.tool_use_id)) {
+            if (block.is_error || row.toolUseResult?.status !== 'async_launched') {
+              activeSubagents.delete(block.tool_use_id)
+            }
+          }
+        }
+      }
     }
     if (row.type === 'user' && userText(row) && userItemId(row)) {
       if (wantedId !== undefined && userItemId(row) === wantedId) seen = true
@@ -312,6 +335,7 @@ async function readSession(path, id, info, wantedId) {
     latestUserMessageAt: recent.timestamp, latestUserMessageId: userItemId(recent),
     branch: first.gitBranch, result, resultText, detectedModel, detectedEffort, permissionMode, seen,
     desktopQueueCount: desktopQueue.length,
+    activeSubagentCount: activeSubagents.size,
   }
 }
 
@@ -448,6 +472,7 @@ export async function loadClaudeConversations(state, {
       latestUserMessageId: log?.latestUserMessageId,
       permissionMode: log?.permissionMode ?? null,
       desktopQueueCount: log?.desktopQueueCount ?? 0,
+      desktopActiveSubagentCount: log?.activeSubagentCount ?? 0,
       result: log?.result, data, running: active.get(id),
     }
   }
@@ -462,7 +487,9 @@ export async function loadClaudeConversations(state, {
   }
   function applySummary(thread, row, liveBusy = false) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
-    applyRunSummary(thread, row, { activeSubagents: row.running?.activeSubagentCount ?? 0 })
+    const activeSubagents = row.running?.activeSubagentCount ??
+      ((liveBusy || followers.get(row.id)?.busy) ? (row.desktopActiveSubagentCount ?? 0) : 0)
+    applyRunSummary(thread, row, { activeSubagents })
     if (row.desktopQueueCount) thread.queuedMessageCount += row.desktopQueueCount
     if (!row.running && (liveBusy || followers.get(row.id)?.busy) &&
         (!row.data?.last || row.latestUserMessageId !== row.data.last.id || row.data.last.status !== 'running')) {
@@ -474,6 +501,7 @@ export async function loadClaudeConversations(state, {
     }
   }
   async function catalog(archived = false) {
+    ensureSessionsWatcher()
     const [, liveRecords] = await Promise.all([index(), readLiveSessionRecords()])
     const liveBusyIds = new Set(
       liveRecords.filter(record => record.status && record.status !== 'idle').map(record => prefix + record.sessionId),
@@ -481,7 +509,7 @@ export async function loadClaudeConversations(state, {
     const threads = [], projects = new Map()
     for (const id of new Set([...sessions.keys(), ...overrides.keys()])) {
       const row = session(id)
-      if (Boolean(row.data?.archivedAt) !== archived) continue
+      if (!row || Boolean(row.data?.archivedAt) !== archived) continue
       if (!row.path && !row.data?.last && !row.data?.queue.length) continue
       const thread = threadShell(row)
       applySummary(thread, row, liveBusyIds.has(id))
@@ -505,7 +533,7 @@ export async function loadClaudeConversations(state, {
     const turn = turnFor(id, job.id, job.text, job.at)
     turn.status = 'inProgress'
     turn.completedAt = null
-    const running = { job, turn, partial: '', calls: new Map(), activeSubagentCount: 0 }
+    const running = { job, turn, partial: '', thought: '', calls: new Map(), activeSubagentCount: 0 }
     active.set(id, running)
     try { update(id, row, { queue, last: job }) }
     catch (error) { active.delete(id); throw error }
@@ -574,7 +602,13 @@ export async function loadClaudeConversations(state, {
               shellChanged = true
               revision++
             }
-            if (event.type === 'assistant' && textOf(blocks(event.message))) running.partial = ''
+            if (event.type === 'assistant') {
+              const messageBlocks = blocks(event.message)
+              if (messageBlocks.some(block => block.type === 'thinking' && block.thinking)) running.thought = ''
+              if (textOf(messageBlocks)) running.partial = ''
+            }
+          } else if (event.event?.delta?.type === 'thinking_delta' && typeof event.event.delta.thinking === 'string') {
+            running.thought += event.event.delta.thinking
           } else if (event.event?.delta?.type === 'text_delta') running.partial += event.event.delta.text
           else continue
           notify(id, shellChanged)
@@ -630,6 +664,32 @@ export async function loadClaudeConversations(state, {
     }
   }
 
+  let sharedSessionsWatcher = null
+  let sharedSessionsDebounce = null
+  const sessionsWatchListeners = new Set()
+  function ensureSessionsWatcher() {
+    if (sharedSessionsWatcher) return
+    try {
+      sharedSessionsWatcher = watchFs(join(home, 'sessions'), { persistent: false }, () => {
+        for (const listener of sessionsWatchListeners) listener()
+        if (sharedSessionsDebounce) return
+        sharedSessionsDebounce = setTimeout(async () => {
+          sharedSessionsDebounce = null
+          await index(true).catch(() => {})
+          revision++
+          notify(null, true)
+        }, 150)
+        sharedSessionsDebounce.unref?.()
+      })
+      sharedSessionsWatcher.on('error', () => {
+        try { sharedSessionsWatcher?.close() } catch {}
+        sharedSessionsWatcher = null
+      })
+    } catch {
+      sharedSessionsWatcher = null
+    }
+  }
+
   function startWatching(id) {
     if (followers.has(id)) return
     let version = ''
@@ -639,18 +699,6 @@ export async function loadClaudeConversations(state, {
     let debounce = null
     let watchedPath = null
     let logWatcher = null
-    let sessionWatcher = null
-    const entry = {
-      busy: false,
-      timer: null,
-      stop() {
-        clearInterval(entry.timer)
-        clearTimeout(debounce)
-        try { logWatcher?.close() } catch {}
-        try { sessionWatcher?.close() } catch {}
-        followers.delete(id)
-      },
-    }
     const triggerCheck = () => {
       if (debounce) return
       debounce = setTimeout(() => {
@@ -659,6 +707,18 @@ export async function loadClaudeConversations(state, {
       }, 80)
       debounce.unref?.()
     }
+    const entry = {
+      busy: false,
+      timer: null,
+      stop() {
+        clearInterval(entry.timer)
+        clearTimeout(debounce)
+        sessionsWatchListeners.delete(triggerCheck)
+        try { logWatcher?.close() } catch {}
+        followers.delete(id)
+      },
+    }
+    sessionsWatchListeners.add(triggerCheck)
     const ensureWatchers = (path) => {
       if (path && path !== watchedPath) {
         try { logWatcher?.close() } catch {}
@@ -675,17 +735,7 @@ export async function loadClaudeConversations(state, {
           watchedPath = null
         }
       }
-      if (!sessionWatcher) {
-        try {
-          sessionWatcher = watchFs(join(home, 'sessions'), { persistent: false }, () => triggerCheck())
-          sessionWatcher.on('error', () => {
-            try { sessionWatcher?.close() } catch {}
-            sessionWatcher = null
-          })
-        } catch {
-          sessionWatcher = null
-        }
-      }
+      ensureSessionsWatcher()
     }
     const check = async () => {
       if (active.has(id)) return
@@ -776,8 +826,19 @@ export async function loadClaudeConversations(state, {
     }
   }
 
+  function close() {
+    clearTimeout(sharedSessionsDebounce)
+    sharedSessionsDebounce = null
+    try { sharedSessionsWatcher?.close() } catch {}
+    sharedSessionsWatcher = null
+    sessionsWatchListeners.clear()
+    for (const entry of [...followers.values()]) entry.stop()
+    for (const running of active.values()) running.terminate?.()
+  }
+
   return {
     catalog,
+    close,
     revision: () => revision,
     onCatalogChange,
     async workspaceForThread(id) { return (await lookup(id)).cwd },
@@ -839,6 +900,7 @@ export async function loadClaudeConversations(state, {
         const turn = recorded ?? fallback
         if (running) {
           const live = { ...running.turn, items: [...running.turn.items] }
+          if (running.thought) live.items.push({ type: 'reasoning', id: id + ':thought', summary: [], content: [running.thought], at: timestamp() })
           if (running.partial) live.items.push({ type: 'agentMessage', id: id + ':stream', text: running.partial, streaming: true })
           if (recorded) turns.splice(turns.indexOf(recorded), 1, live)
           else turns.push(live)

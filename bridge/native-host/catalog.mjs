@@ -5,7 +5,7 @@ import { mergeShellCatalogs } from "../harness-conversations.mjs";
 import { nextSequence } from "../t3-desktop.mjs";
 
 // Merges the Codex desktop, Harness, Claude Code, and Antigravity catalogs behind one snapshot.
-export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, harness, claude, antigravity, configWatchers }) {
+export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, readArchivedShell, harness, claude, antigravity, configWatchers }) {
   let catalogPollTimer = null;
   function syncCatalogPolling() {
     if (catalogWatchers.size > 0 && !catalogPollTimer) {
@@ -94,8 +94,10 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
   }, nextSequence);
 
   function readCatalog() {
+    const pendingRevisions = [];
+    const claudeStale = Boolean(claude && claudeRevision !== claude.revision());
     if (claude && !claudeCatalogRead &&
-        (Date.now() >= refreshClaudeAfter || claudeRevision !== claude.revision())) {
+        (Date.now() >= refreshClaudeAfter || claudeStale)) {
       const revision = claude.revision();
       claudeCatalogRead = claude.catalog().then((snapshot) => {
         if (!claudeCatalog && snapshot.threads.length === 0) return;
@@ -109,8 +111,10 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         claudeCatalogRead = undefined;
       });
     }
+    if (claudeStale && claudeCatalogRead) pendingRevisions.push(claudeCatalogRead);
+    const antigravityStale = Boolean(antigravity && antigravityRevision !== antigravity.revision());
     if (antigravity && !antigravityCatalogRead &&
-        (Date.now() >= refreshAntigravityAfter || antigravityRevision !== antigravity.revision())) {
+        (Date.now() >= refreshAntigravityAfter || antigravityStale)) {
       const revision = antigravity.revision();
       antigravityCatalogRead = antigravity.catalog().then((snapshot) => {
         if (!antigravityCatalog && snapshot.threads.length === 0) return;
@@ -124,6 +128,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         antigravityCatalogRead = undefined;
       });
     }
+    if (antigravityStale && antigravityCatalogRead) pendingRevisions.push(antigravityCatalogRead);
     if (harness && !harnessCatalogRead && Date.now() >= refreshHarnessAfter) {
       refreshHarnessProvider();
       harnessCatalogRead = harness.merge({ threads: [], projects: [] }).then((snapshot) => {
@@ -137,10 +142,11 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         harnessCatalogRead = undefined;
       });
     }
-    return catalog.read().then((snapshot) => {
+    const readFresh = () => catalog.read().then((snapshot) => {
       lastCatalogSnapshot = snapshot;
       return snapshot;
     });
+    return pendingRevisions.length ? Promise.all(pendingRevisions).then(readFresh) : readFresh();
   }
 
   let lastCatalogSnapshot;
@@ -162,18 +168,51 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
     );
   }
 
+  let lastArchivedSnapshot;
+  let archivedSnapshotAt = 0;
+  async function loadArchivedSnapshot() {
+    if (lastArchivedSnapshot && Date.now() - archivedSnapshotAt < 15_000) return lastArchivedSnapshot;
+    if (readArchivedShell) {
+      const client = openDesktop();
+      try {
+        lastArchivedSnapshot = await readArchivedShell(client);
+      } finally {
+        client.close();
+      }
+    } else {
+      const [claudeArchived, antigravityArchived] = await Promise.all([
+        claude?.catalog(true).catch(() => undefined),
+        antigravity?.catalog(true).catch(() => undefined),
+      ]);
+      lastArchivedSnapshot = mergeShellCatalogs({ threads: [], projects: [] }, claudeArchived, antigravityArchived);
+    }
+    archivedSnapshotAt = Date.now();
+    return lastArchivedSnapshot;
+  }
+
   async function knownWorkspace(cwd) {
     if (typeof cwd !== "string" || !cwd.startsWith("/")) throw Error("Workspace is unavailable.");
-    if (!hasWorkspace(lastCatalogSnapshot, cwd)) {
+    if (!hasWorkspace(lastCatalogSnapshot, cwd) && !hasWorkspace(lastArchivedSnapshot, cwd)) {
       lastCatalogSnapshot = await readCatalog();
-      if (!hasWorkspace(lastCatalogSnapshot, cwd)) throw Error("Workspace is unavailable.");
+      if (!hasWorkspace(lastCatalogSnapshot, cwd)) {
+        const archived = await loadArchivedSnapshot().catch(() => null);
+        if (!hasWorkspace(archived, cwd)) throw Error("Workspace is unavailable.");
+      }
     }
     return cachedRealpath(cwd);
+  }
+
+  function close() {
+    if (catalogPollTimer) {
+      clearInterval(catalogPollTimer);
+      catalogPollTimer = null;
+    }
   }
 
   return {
     catalog, readCatalog, knownWorkspace, catalogWatchers, detailWatchers,
     refreshCatalogWatchers, refreshRequestWatchers, refreshHarnessProvider,
     harnessProvider: () => harnessProvider,
+    close,
   };
 }

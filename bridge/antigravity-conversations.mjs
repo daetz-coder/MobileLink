@@ -393,15 +393,22 @@ function appendEvent(turn, row, calls) {
   const key = 'antigravity-item:' + (row.uuid ?? randomUUID())
   for (const [index, block] of blocks(row.message).entries()) {
     const id = key + ':' + index
+    if (row.type === 'assistant' && block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
+      if (!turn.items.some(item => item.id === id)) {
+        turn.items.push({ type: 'reasoning', id, summary: [], content: [block.thinking], at })
+      }
+    }
     if (row.type === 'assistant' && block.type === 'text' && block.text) {
       if (!turn.items.some(item => item.id === id)) {
         turn.items.push({ type: 'agentMessage', id, text: block.text, streaming: false, at })
       }
     }
     if (row.type === 'assistant' && block.type === 'tool_use' && !calls.has(block.id)) {
+      const subagent = block.name === 'invoke_subagent'
       const item = {
-        type: block.name === 'Bash' && typeof block.input?.command === 'string'
-          ? 'commandExecution' : 'claudeTool',
+        type: subagent ? 'providerSubagent'
+          : block.name === 'Bash' && typeof block.input?.command === 'string'
+            ? 'commandExecution' : 'claudeTool',
         id,
         tool: block.name,
         arguments: block.input,
@@ -410,6 +417,14 @@ function appendEvent(turn, row, calls) {
         aggregatedOutput: '',
         status: 'inProgress',
         at,
+        ...(subagent ? {
+          title: (typeof block.input?.Role === 'string' && block.input.Role.trim()) ||
+            (typeof block.input?.TypeName === 'string' && block.input.TypeName.trim()) ||
+            'Subagent',
+          prompt: typeof block.input?.Prompt === 'string' ? block.input.Prompt : '',
+          model: typeof block.input?.Model === 'string' && block.input.Model && block.input.Model !== 'inherit' ? block.input.Model : null,
+          startedAtMs: Date.parse(at) || Date.now(),
+        } : {}),
       }
       calls.set(block.id, item)
       turn.items.push(item)
@@ -419,6 +434,10 @@ function appendEvent(turn, row, calls) {
       if (item) {
         const output = typeof block.content === 'string' ? block.content : textOf(block.content ?? [])
         item.status = block.is_error ? 'failed' : 'completed'
+        if (item.type === 'providerSubagent') {
+          item.at = at
+          item.completedAtMs = Date.parse(at) || Date.now()
+        }
         setCompactOutput(item, output, Boolean(block.is_error))
       }
     }
@@ -855,7 +874,9 @@ export async function loadAntigravityConversations(state, {
     if (!convId || !modelInfo?.model) return
     const prev = acpSessionModels.get(convId)
     if (prev?.model === modelInfo.model && prev?.effort === modelInfo.effort) return
+    acpSessionModels.delete(convId)
     acpSessionModels.set(convId, modelInfo)
+    if (acpSessionModels.size > 512) acpSessionModels.delete(acpSessionModels.keys().next().value)
     revision++
     if (threadId) notify(threadId, true)
   }
@@ -895,19 +916,19 @@ export async function loadAntigravityConversations(state, {
     } catch {}
   }
   let dbSessions = new Map(), ideRunState = new Map(), dbVersion = '', indexedAt = -Infinity, indexing
-  const watchedDbDirs = new Set()
-  let dbWatchDebounce = null
+  const dbWatchers = new Map()
 
   function ensureDbWatchers(dirs) {
     for (const dir of dirs) {
-      if (!dir || watchedDbDirs.has(dir)) continue
+      if (!dir || dbWatchers.has(dir)) continue
       try {
         if (!existsSync(dir)) continue
+        const entry = { watcher: null, debounce: null }
         const watcher = watchFs(dir, { persistent: false }, (_event, filename) => {
           if (filename && !String(filename).startsWith('conversation_summaries.db')) return
-          if (dbWatchDebounce) return
-          dbWatchDebounce = setTimeout(async () => {
-            dbWatchDebounce = null
+          if (entry.debounce) return
+          entry.debounce = setTimeout(async () => {
+            entry.debounce = null
             const prevVersion = dbVersion
             await index(true).catch(() => {})
             if (dbVersion !== prevVersion) {
@@ -915,13 +936,15 @@ export async function loadAntigravityConversations(state, {
               notify(null, true)
             }
           }, 150)
-          dbWatchDebounce.unref?.()
+          entry.debounce.unref?.()
         })
         watcher.on('error', () => {
+          clearTimeout(entry.debounce)
           try { watcher.close() } catch {}
-          watchedDbDirs.delete(dir)
+          dbWatchers.delete(dir)
         })
-        watchedDbDirs.add(dir)
+        entry.watcher = watcher
+        dbWatchers.set(dir, entry)
       } catch {}
     }
   }
@@ -1025,21 +1048,25 @@ export async function loadAntigravityConversations(state, {
           }
         }
       }
+      ideRunState.delete(row.id)
       ideRunState.set(row.id, {
         running: true,
         startedAt,
         userInputAt: userInput ?? prev?.userInputAt ?? null,
       })
+      if (ideRunState.size > 512) ideRunState.delete(ideRunState.keys().next().value)
       return startedAt
     }
     if (prev?.running && (!userInput || userInput === prev.userInputAt)) {
       startedAt = prev.startedAt
     }
+    ideRunState.delete(row.id)
     ideRunState.set(row.id, {
       running: false,
       startedAt,
       userInputAt: userInput ?? prev?.userInputAt ?? null,
     })
+    if (ideRunState.size > 512) ideRunState.delete(ideRunState.keys().next().value)
     return startedAt
   }
   function applySummary(thread, row) {
@@ -1118,6 +1145,36 @@ export async function loadAntigravityConversations(state, {
         ? resolveCliModel(row.data?.model ?? defaultModel.slug, row.data?.effort)
         : null
       const runtimeMode = row.data?.runtimeMode ?? defaultRuntimeMode
+      const flushThought = () => {
+        if (!running.thought.trim()) { running.thought = ''; return }
+        turn.items.push({
+          type: 'reasoning',
+          id: 'antigravity-item:' + randomUUID(),
+          summary: [],
+          content: [running.thought.trimEnd()],
+          at: timestamp(),
+        })
+        running.thought = ''
+      }
+      const flush = () => {
+        flushThought()
+        if (!running.partial.trim()) { running.partial = ''; return }
+        turn.items.push({
+          type: 'agentMessage',
+          id: 'antigravity-item:' + randomUUID(),
+          text: running.partial.trimEnd(),
+          streaming: false,
+          at: timestamp(),
+        })
+        running.partial = ''
+      }
+      const syncSubagentCount = () => {
+        const count = turn.items.filter(item => item.type === 'providerSubagent' && item.status === 'inProgress').length
+        if (count === running.activeSubagentCount) return false
+        running.activeSubagentCount = count
+        revision++
+        return true
+      }
       const useCliPrint = runtimeMode === 'full-access' && (!remoteConversationId || row.appDataDir === 'antigravity-cli')
       if (useCliPrint) {
         const args = [
@@ -1156,9 +1213,22 @@ export async function loadAntigravityConversations(state, {
           if (event.event === 'step_update' && event.step_update) {
             const step = event.step_update
             if (step.usage && typeof step.usage === 'object') turnUsage = step.usage
-            if (step.step_type === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta) {
+            if (['agent_thought', 'thinking', 'reasoning'].includes(step.step_type)) {
+              const delta = step.text_delta ?? step.thought_delta ?? step.text
+              if (typeof delta === 'string' && delta) {
+                running.thought += delta
+                notify(id, false)
+              }
+            } else if (step.step_type === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta) {
+              flushThought()
               running.partial += step.text_delta
               notify(id, false)
+            } else if (['tool_call', 'tool_call_update', 'tool_use', 'tool_result'].includes(step.step_type) || step.tool_call) {
+              flush()
+              const toolUpdate = step.tool_call && typeof step.tool_call === 'object' ? step.tool_call : step
+              applyAcpToolUpdate(turn, toolUpdate, running.calls, timestamp(),
+                () => 'antigravity-item:' + randomUUID())
+              notify(id, syncSubagentCount())
             }
             continue
           }
@@ -1168,6 +1238,7 @@ export async function loadAntigravityConversations(state, {
               is_error: event.result.status !== 'SUCCESS',
               result: event.result.response ?? event.result.error,
             }
+            flushThought()
             const finalText = typeof event.result.response === 'string' ? event.result.response : running.partial
             if (finalText && !turn.items.some(item => item.type === 'agentMessage')) {
               turn.items.push({
@@ -1182,8 +1253,10 @@ export async function loadAntigravityConversations(state, {
             notify(id, false)
             continue
           }
+          let shellChanged = false
           if (event.type === 'result') {
             result = event
+            flushThought()
             if (typeof event.result === 'string' && event.result && !turn.items.some(item => item.type === 'agentMessage')) {
               turn.items.push({
                 type: 'agentMessage',
@@ -1196,15 +1269,24 @@ export async function loadAntigravityConversations(state, {
             }
           } else if (event.type === 'assistant' || event.type === 'user') {
             appendEvent(turn, event, running.calls)
-            if (event.type === 'assistant' && textOf(blocks(event.message))) running.partial = ''
+            shellChanged = syncSubagentCount()
+            if (event.type === 'assistant') {
+              const messageBlocks = blocks(event.message)
+              if (messageBlocks.some(block => block.type === 'thinking' && block.thinking)) running.thought = ''
+              if (textOf(messageBlocks)) running.partial = ''
+            }
+          } else if (event.event?.delta?.type === 'thinking_delta' && typeof event.event.delta.thinking === 'string') {
+            running.thought += event.event.delta.thinking
           } else if (event.event?.delta?.type === 'text_delta') {
+            flushThought()
             running.partial += event.event.delta.text
           } else if (typeof event.text === 'string' && event.text) {
+            flushThought()
             running.partial += event.text
           } else {
             continue
           }
-          notify(id, false)
+          notify(id, shellChanged)
         }
       } else {
         // ACP keeps the session live for the turn so tool permission requests can reach the phone;
@@ -1229,7 +1311,10 @@ export async function loadAntigravityConversations(state, {
         running.permissions = acpPermissions(id, turn.id, write, runtimeMode)
         running.terminate = () => {
           running.permissions?.resolveAll('decline')
-          write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: remoteConversationId } })
+          const cancelSessionId = session ?? remoteConversationId
+          if (cancelSessionId) {
+            write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: cancelSessionId } })
+          }
           terminateChild(child)
         }
         done = new Promise(resolve => {
@@ -1238,29 +1323,6 @@ export async function loadAntigravityConversations(state, {
           child.once('error', () => { failed = true; finish(1) })
           child.once('close', finish)
         })
-        const flushThought = () => {
-          if (!running.thought.trim()) { running.thought = ''; return }
-          turn.items.push({
-            type: 'reasoning',
-            id: 'antigravity-item:' + randomUUID(),
-            summary: [],
-            content: [running.thought.trimEnd()],
-            at: timestamp(),
-          })
-          running.thought = ''
-        }
-        const flush = () => {
-          flushThought()
-          if (!running.partial.trim()) { running.partial = ''; return }
-          turn.items.push({
-            type: 'agentMessage',
-            id: 'antigravity-item:' + randomUUID(),
-            text: running.partial.trimEnd(),
-            streaming: false,
-            at: timestamp(),
-          })
-          running.partial = ''
-        }
         const startTimer = setTimeout(() => terminateChild(child), 30_000)
         startTimer.unref?.()
         write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: {} } })
@@ -1288,13 +1350,7 @@ export async function loadAntigravityConversations(state, {
               flush()
               applyAcpToolUpdate(turn, update, running.calls, timestamp(),
                 () => 'antigravity-item:' + randomUUID())
-              const count = turn.items.filter(item => item.type === 'providerSubagent' && item.status === 'inProgress').length
-              const shellChanged = count !== running.activeSubagentCount
-              if (shellChanged) {
-                running.activeSubagentCount = count
-                revision++
-              }
-              notify(id, shellChanged)
+              notify(id, syncSubagentCount())
             }
             continue
           }
@@ -1391,6 +1447,16 @@ export async function loadAntigravityConversations(state, {
         stderrTail.trim().slice(0, 500) ||
         'Antigravity failed to respond. Check the Mac agy CLI login and workspace.'
       : null
+    if (running.thought.trim()) {
+      turn.items.push({
+        type: 'reasoning',
+        id: 'antigravity-item:' + randomUUID(),
+        summary: [],
+        content: [running.thought.trimEnd()],
+        at: timestamp(),
+      })
+      running.thought = ''
+    }
     if (running.partial && !turn.items.some(item => item.type === 'agentMessage')) {
       turn.items.push({
         type: 'agentMessage',
@@ -1559,8 +1625,21 @@ export async function loadAntigravityConversations(state, {
     }
   }
 
+  function close() {
+    for (const entry of dbWatchers.values()) {
+      clearTimeout(entry.debounce)
+      try { entry.watcher?.close() } catch {}
+    }
+    dbWatchers.clear()
+    for (const entry of [...followers.values()]) entry.stop()
+    for (const entry of acpHistories.values()) entry.controller?.abort()
+    acpHistories.clear()
+    for (const running of active.values()) running.terminate?.()
+  }
+
   return {
     catalog,
+    close,
     revision: () => revision,
     onCatalogChange,
     onProviderChange(listener) {
@@ -1606,7 +1685,8 @@ export async function loadAntigravityConversations(state, {
             : `ts:${current.updatedAt}`
         const previous = acpHistories.get(current.conversationId)
         let cached = previous
-        if (cached?.version !== version && (!cached || cached.turns !== null)) {
+        if (cached?.version !== version) {
+          if (cached?.turns === null) cached.controller?.abort()
           const controller = new AbortController()
           const convId = current.conversationId
           const next = {
@@ -1656,17 +1736,13 @@ export async function loadAntigravityConversations(state, {
             acpHistories.delete(evictedId)
           }
           cached = next
-        } else if (cached && cached.version !== version) {
-          void cached.read.then(() => {
-            if (acpHistories.get(current.conversationId) === cached) notify(id, false)
-          }).catch(() => {})
         }
         let stale = null
         if (allowStale && !cursor && !cached.turns) {
           // Keep using whatever history is available while this version is still replaying,
           // including the case where the previous load already returned and was then replaced.
           if (cached.stale === undefined) {
-            cached.stale = previous?.turns ??
+            cached.stale = previous?.turns ?? previous?.stale ??
               (await readHistoryCacheAny(current.conversationId))?.turns ?? null
           }
           stale = cached.stale

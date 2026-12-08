@@ -902,3 +902,76 @@ echo '{"id":2,"result":{"models":{"availableModels":[{"modelId":"gemini-4-neon-h
   assert.equal(thread?.modelSelection?.model, 'claude-opus-5-5')
   assert.deepEqual(thread?.modelSelection?.options, [{ id: 'reasoningEffort', value: 'medium' }])
 })
+
+test('antigravity print mode projects thinking/tools/subagents and salvages thought on error', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-print-rich-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const state = join(root, 'state')
+  const workspace = join(root, 'repo')
+  const fakeBin = join(root, 'agy')
+  mkdirSync(state, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+
+  const { launch } = fakeLaunch([
+    (child) => {
+      child.stdout.write(JSON.stringify({
+        event: 'step_update',
+        step_update: { step_type: 'agent_thought', text_delta: 'Analyzing repo...' },
+      }) + '\n')
+      child.stdout.write(JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_type: 'tool_call',
+          toolCallId: 'sub-print-1',
+          name: 'invoke_subagent',
+          status: 'inProgress',
+          rawInput: { Role: 'Code Auditor', Prompt: 'Scan bridge' },
+        },
+      }) + '\n')
+      child.stdout.write(JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_type: 'tool_call_update',
+          toolCallId: 'sub-print-1',
+          name: 'invoke_subagent',
+          status: 'completed',
+          rawOutput: 'All clear',
+        },
+      }) + '\n')
+      child.stdout.write(JSON.stringify({
+        event: 'step_update',
+        step_update: { step_type: 'agent_thought', text_delta: 'Trailing thought before crash' },
+      }) + '\n')
+      child.stdout.end()
+      queueMicrotask(() => child.emit('close', 1))
+    },
+  ])
+
+  const bridge = await loadAntigravityConversations(state, {
+    home: join(root, 'agy-home'),
+    configuredBinary: fakeBin,
+    launch,
+  })
+  t.after(() => bridge.close())
+  const req = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const threadId = await bridge.create(workspace, req, {})
+  await bridge.prompt(threadId, req, 'Audit print mode')
+
+  let detail
+  for (let i = 0; i < 50; i += 1) {
+    detail = await bridge.detail(threadId)
+    if (detail.projection.thread.status !== 'running') break
+    await new Promise(r => setTimeout(r, 10))
+  }
+  assert.equal(detail.projection.thread.status, 'failed')
+  assert.equal(detail.projection.subagents.length, 1)
+  assert.equal(detail.projection.subagents[0].title, 'Code Auditor')
+  const reasoningTexts = detail.projection.turnItems
+    .filter(item => item.type === 'reasoning')
+    .map(item => item.text)
+  assert.ok(reasoningTexts.includes('Analyzing repo...'))
+  assert.ok(reasoningTexts.includes('Trailing thought before crash'))
+})
+

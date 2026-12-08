@@ -270,3 +270,41 @@ test("server config subscriptions obey the stream cap", async () => {
     rpc.close();
   }
 });
+
+test("catalog sync reflects bridge revision changes immediately and allows archived workspaces", async (t) => {
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const { createCatalogSync } = await import("../bridge/native-host/catalog.mjs");
+  const archivedDir = mkdtempSync(join(tmpdir(), "mobilecodex-archived-ws-"));
+  t.after(() => rmSync(archivedDir, { recursive: true, force: true }));
+
+  let rev = 1;
+  let title = "Initial Title";
+  const claude = {
+    revision: () => rev,
+    onCatalogChange: () => {},
+    catalog: async (archived = false) => archived
+      ? { threads: [{ id: "claude:arch", worktreePath: archivedDir }], projects: [{ id: "p-arch", workspaceRoot: archivedDir }] }
+      : { threads: [{ id: "claude:1", title, updatedAt: "2026-12-08T00:00:00.000Z" }], projects: [] },
+  };
+  const sync = createCatalogSync({
+    openDesktop: () => ({ close() {} }),
+    requestSources: new Map(),
+    readCatalogShell: async () => ({ threads: [], projects: [] }),
+    claude,
+    configWatchers: new Set(),
+  });
+  t.after(() => sync.close());
+
+  const first = await sync.readCatalog();
+  assert.equal(first.threads[0]?.title, "Initial Title");
+
+  rev = 2;
+  title = "Updated Title";
+  const second = await sync.readCatalog();
+  assert.equal(second.threads[0]?.title, "Updated Title");
+
+  const resolved = await sync.knownWorkspace(archivedDir);
+  assert.ok(resolved.endsWith(archivedDir.split("/").pop()));
+});

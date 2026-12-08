@@ -666,3 +666,79 @@ test('Claude projects desktop queue-operation records into queued runs', async (
   assert.equal(queuedRun.queueCanEdit, false);
   assert.equal(projection.messages.at(-1)?.text, 'Still queued');
 });
+
+test('Claude streams thinking_delta live and counts active desktop subagents', async (t) => {
+  const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-think-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  const sessionsDirectory = join(home, 'sessions');
+  await mkdir(logDirectory, { recursive: true });
+  await mkdir(sessionsDirectory, { recursive: true });
+
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const past = new Date(Date.now() - 5000).toISOString();
+  await writeFile(join(logDirectory, sessionId + '.jsonl'), [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'user', content: 'Run subagent' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'assistant', content: [
+        { type: 'tool_use', id: 'sub-desktop-1', name: 'Agent', input: { description: 'Scout', prompt: 'Inspect' } },
+      ] } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+  await writeFile(join(sessionsDirectory, process.pid + '.json'), JSON.stringify({
+    pid: process.pid, sessionId, cwd: root, status: 'busy',
+  }));
+
+  const started = new EventEmitter();
+  const launch = () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stdin = new PassThrough();
+    let input = '';
+    child.stdin.on('data', chunk => {
+      input += chunk;
+      const lines = input.split('\n');
+      input = lines.pop();
+      for (const line of lines) {
+        const message = JSON.parse(line);
+        if (message.type === 'control_request' && message.request.subtype === 'initialize') {
+          child.stdout.write(JSON.stringify({ type: 'control_response', response: {
+            subtype: 'success', request_id: message.request_id,
+          } }) + '\n');
+        } else if (message.type === 'user') {
+          started.emit('run', child);
+        }
+      }
+    });
+    child.kill = () => {
+      child.stdout.end();
+      child.emit('close', null);
+    };
+    return child;
+  };
+
+  const bridge = await loadClaudeConversations(join(root, 'state'), {
+    home, configuredBinary: process.execPath, launch,
+  });
+  t.after(() => bridge.close());
+
+  const cat = await bridge.catalog();
+  assert.equal(cat.threads.find(item => item.id === threadId)?.activeSubagentCount, 1);
+
+  const newThread = await bridge.create(root, randomUUID(), {});
+  const runPromise = once(started, 'run');
+  await bridge.prompt(newThread, randomUUID(), 'Think live');
+  const [child] = await runPromise;
+  child.stdout.write(JSON.stringify({ event: { delta: { type: 'thinking_delta', thinking: 'Checking logs...' } } }) + '\n');
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  const liveDetail = await bridge.detail(newThread);
+  const liveThought = liveDetail.projection.turnItems.find(item => item.type === 'reasoning');
+  assert.equal(liveThought?.text, 'Checking logs...');
+
+  child.stdout.end(JSON.stringify({ type: 'result', is_error: false }) + '\n');
+  child.emit('close', 0);
+});

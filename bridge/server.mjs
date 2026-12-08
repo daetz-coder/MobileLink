@@ -20,8 +20,19 @@ import { resolveStateDir } from './state-dir.mjs'
 
 const port = Number(process.env.PORT || 3773)
 const configuredOrigin = process.env.PUBLIC_ORIGIN?.trim().replace(/\/+$/, '') || null
-const requestOrigin = (host, proto) => configuredOrigin ||
-  (host ? `${String(proto || 'http').split(',')[0].trim() || 'http'}://${host}` : '')
+const trustProxy = process.env.TRUST_PROXY === '1'
+const validHost = /^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?$/i
+const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i
+const requestOrigin = (host, proto) => {
+  if (configuredOrigin) return configuredOrigin
+  const cleanHost = typeof host === 'string' ? host.trim() : ''
+  if (!cleanHost || !validHost.test(cleanHost)) return ''
+  const rawProto = (!loopbackHost.test(cleanHost) || trustProxy)
+    ? String(proto || 'http').split(',')[0].trim().toLowerCase()
+    : 'http'
+  const scheme = rawProto === 'https' ? 'https' : 'http'
+  return `${scheme}://${cleanHost}`
+}
 const resolvedState = resolveStateDir()
 const state = resolvedState.dir
 if (resolvedState.legacy) console.error('MobileLink 正在使用旧状态目录 ~/.mobilecodex；可将该目录重命名为 ~/.mobilelink 完成迁移。')
@@ -45,7 +56,8 @@ app.use('*', async (c,next) => {
   if(c.req.path.startsWith('/api/')) c.header('Cache-Control','no-store')
   const signedUpload = c.req.method === 'POST' && c.req.path.startsWith('/api/attachments/upload/')
   const origin = requestOrigin(c.req.header('host'), c.req.header('x-forwarded-proto'))
-  if(!signedUpload && !['GET','HEAD'].includes(c.req.method) && c.req.header('Origin') !== origin && !(c.req.header('Origin') == null && (nativeAuth(c.req.header('Authorization')) || ['/oauth/token','/api/pair'].includes(c.req.path)))) return c.text('Origin rejected',403)
+  const reqOrigin = c.req.header('Origin')
+  if(!signedUpload && !['GET','HEAD'].includes(c.req.method) && (!origin || reqOrigin !== origin) && !(reqOrigin == null && (nativeAuth(c.req.header('Authorization')) || ['/oauth/token','/api/pair'].includes(c.req.path)))) return c.text('Origin rejected',403)
   await next()
 })
 installPairRoute(app, { key, matches, nativeToken, cookie, requestOrigin })
@@ -105,6 +117,9 @@ function shutdown(){
   if(shuttingDown) return
   shuttingDown = true
   upgradeNative.close?.()
+  uploads.close?.()
+  claude?.close?.()
+  antigravity?.close?.()
   queueConnection?.close?.()
   desktopQueue.close?.()
   server.close(()=>process.exit(0))

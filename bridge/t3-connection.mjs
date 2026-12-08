@@ -72,6 +72,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
   });
   const catalogs = createCatalogSync({
     openDesktop, requestSources, readCatalogShell: views.readDesktopShell,
+    readArchivedShell: (client) => views.shell(client, true),
     harness, claude, antigravity, configWatchers,
   });
   const usage = installUsageRoutes(app, {
@@ -94,7 +95,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
   }
   installThreadFilePreview(app, workspaceForThread);
   installThreadGitReview(app, workspaceForThread);
-  const closers = [];
+  const closers = [() => catalogs.close?.()];
   installThreadAssetResolver(app, {
     openDesktop, workspaceForThread, signedAssets, uploads,
     bridgeDetail: async (threadId, itemId) => {

@@ -73,4 +73,20 @@ test("abandoned uploads expire while sent attachments are retained", async (t) =
   await uploads.sweep();
   assert.equal(await uploads.resolve(abandoned.attachmentId), null);
   assert.ok(await uploads.resolve(sent.attachmentId));
+
+  // Sent attachments older than 7 days are also swept to avoid unbounded disk growth.
+  const expiredSent = new Date(Date.now() - 8 * 24 * 60 * 60_000);
+  await utimes(join(state, "attachments", sent.attachmentId, ".sent"), expiredSent, expiredSent);
+  await uploads.sweep();
+  assert.equal(await uploads.resolve(sent.attachmentId), null);
+
+  // Content-Type with charset parameter is accepted.
+  const textBody = Buffer.from("hello text");
+  const textInput = { type: "file", name: "note.txt", mimeType: "text/plain", sizeBytes: textBody.length };
+  const textUpload = uploads.create(textInput);
+  const textRes = await app.request(textUpload.relativeUrl, {
+    method: "POST", body: textBody, headers: { "content-type": "text/plain; charset=utf-8" },
+  });
+  assert.equal(textRes.status, 204);
+  uploads.close();
 });

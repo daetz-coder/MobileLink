@@ -64,6 +64,7 @@ export function installThreadUploads(app, state, key) {
   }
 
   const abandonedTtl = 24 * 60 * 60_000;
+  const sentTtl = 7 * 24 * 60 * 60_000;
   async function sweep() {
     let entries;
     try { entries = await readdir(root, { withFileTypes: true }); } catch { return; }
@@ -72,7 +73,11 @@ export function installThreadUploads(app, state, key) {
       if (!entry.isDirectory() || !attachmentId.test(entry.name) || writes.has(entry.name)) continue;
       const directory = folder(entry.name);
       try {
-        if (await stat(join(directory, ".sent")).then(() => true, () => false)) continue;
+        const sentInfo = await stat(join(directory, ".sent")).catch(() => null);
+        if (sentInfo) {
+          if (now - sentInfo.mtimeMs > sentTtl) await rm(directory, { force: true, recursive: true });
+          continue;
+        }
         const info = await stat(directory);
         if (now - info.mtimeMs > abandonedTtl) await rm(directory, { force: true, recursive: true });
       } catch {}
@@ -93,7 +98,8 @@ export function installThreadUploads(app, state, key) {
     const { id, mimeType, sizeBytes, expiresAt } = data;
     if (expiresAt <= Date.now()) return c.notFound();
     const contentLength = c.req.header("content-length");
-    if (c.req.header("content-type") !== mimeType ||
+    const contentType = c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+    if (contentType !== mimeType.toLowerCase() ||
         (contentLength !== undefined && Number(contentLength) !== sizeBytes) || !c.req.raw.body) {
       return c.body(null, 400);
     }
@@ -131,6 +137,7 @@ export function installThreadUploads(app, state, key) {
     resolve,
     remove,
     sweep,
+    close() { clearInterval(sweepTimer); },
     async inputs(attachments) {
       const files = [];
       const images = [];

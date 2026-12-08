@@ -146,18 +146,21 @@ export function createRpcSocket(host) {
             } else if (deltaEnabled && !first) {
               const delta = diffThreadProjection(previousProjection, data.projection);
               if (delta.kind === "events") {
-                let sequence = Math.max(previousSequence, data.snapshotSequence);
+                let sequence = previousSequence;
                 const occurredAt =
                   data.projection?.updatedAt ??
                   data.projection?.thread?.updatedAt ??
                   new Date().toISOString();
                 chunkMany(
                   id,
-                  delta.events.map((event) => ({
-                    kind: "event",
-                    sequence: ++sequence,
-                    event: threadEvent(data.projection.thread.id, event, occurredAt),
-                  })),
+                  delta.events.map((event) => {
+                    sequence = Math.max(sequence + 1, nextSequence());
+                    return {
+                      kind: "event",
+                      sequence,
+                      event: threadEvent(data.projection.thread.id, event, occurredAt),
+                    };
+                  }),
                 );
                 previousSequence = sequence;
               } else if (delta.kind === "snapshot") {
@@ -464,7 +467,7 @@ export function createRpcSocket(host) {
                 }
               } finally {
                 busy = false;
-                if (dirty) {
+                if (dirty && streams.get(id) === stream && ws.readyState === WebSocket.OPEN) {
                   dirty = false;
                   void schedule();
                 }
@@ -552,13 +555,15 @@ export function createRpcSocket(host) {
             return result(id, (await detail(client, payload.threadId)).projection);
           case "orchestration.getTurnItem": {
             let cursor = null;
+            let pages = 0;
             do {
               const page = await detail(client, payload.threadId, { bounded: true, cursor });
+              pages += 1;
               const item = page.projection.turnItems.find((row) => row.id === payload.itemId);
               if (item) return result(id, { item });
               if (page.historyCursor === cursor) break;
               cursor = page.historyCursor;
-            } while (cursor);
+            } while (cursor && pages < 50);
             return result(id, { item: null });
           }
           case "orchestration.dispatchCommand": {
