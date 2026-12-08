@@ -285,9 +285,9 @@ function historyTurns(id, records, running, live, children, olderPage) {
   }
   const last = [...turns.values()].at(-1)
   if (live?.text && last?.id === runId(id, live.turn) && last.completedAt == null &&
-      !records.some(({ event }) => event.type === 'assistant/message' &&
-        event.data.turn === live.turn && event.data.step === live.step &&
-        event.seq > live.startedAfterSeq)) {
+      !records.some(record => record?.event?.type === 'assistant/message' &&
+        record.event.data?.turn === live.turn && record.event.data?.step === live.step &&
+        record.event.seq > live.startedAfterSeq)) {
     last.items.push({
       id: id + ':attempt:' + live.attemptId,
       type: 'agentMessage', text: live.text, streaming: true,
@@ -295,7 +295,7 @@ function historyTurns(id, records, running, live, children, olderPage) {
   }
   if ((running || live) && last && last.completedAt == null) last.status = 'inProgress'
   const history = [...turns.values()]
-  const lastEventAt = records.at(-1)?.event.time ?? 0
+  const lastEventAt = records.at(-1)?.event?.time ?? 0
   for (const child of children) {
     if (olderPage && child.createdAt > lastEventAt) continue
     const turn = history.findLast((entry) => entry.startedAt * 1000 <= child.createdAt)

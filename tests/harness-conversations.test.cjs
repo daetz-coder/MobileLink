@@ -272,6 +272,8 @@ test('Harness ignores malformed session rows and event records', async () => {
         entry(12, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'hello' }] } }),
         { event: { seq: 13, time: 9e15, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
         entry(14, 'turn/end'),
+        {},
+        { event: null },
       ],
     }),
   })
