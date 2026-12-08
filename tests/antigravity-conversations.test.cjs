@@ -710,6 +710,102 @@ test('antigravity history replay runs on a disposable copy of the conversation s
   assert.equal(readFileSync(join(convDir, `${convId}.db`), 'utf8'), 'summary=IDLE')
 })
 
+test('antigravity reads the IDE model and a waiting ask_question from the conversation DB', async t => {
+  const { DatabaseSync } = require('node:sqlite')
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-db-meta-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, '.gemini', 'antigravity')
+  const convDir = join(home, 'conversations')
+  const stateDir = join(root, 'state')
+  const workspace = join(root, 'workspace')
+  const overlayDir = join(stateDir, 'antigravity')
+  mkdirSync(convDir, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  mkdirSync(overlayDir, { recursive: true })
+
+  const at = '2026-12-08T17:00:00.000Z'
+  const convId = 'c0ffee00-0000-4000-8000-000000000004'
+  writeFileSync(join(overlayDir, `${convId}.json`), JSON.stringify({
+    cwd: workspace, createdAt: at, updatedAt: at, queue: [],
+    turns: [{
+      id: 'turn-1', startedAt: Date.parse(at) / 1000, completedAt: Date.parse(at) / 1000,
+      status: 'completed',
+      items: [{ type: 'userMessage', id: 'user-1', content: [{ type: 'text', text: 'hi' }], at }],
+    }],
+  }))
+
+  const varint = (value) => {
+    const bytes = []
+    while (value > 127) { bytes.push((value & 127) | 128); value = Math.floor(value / 128) }
+    bytes.push(value)
+    return Buffer.from(bytes)
+  }
+  const pbVarint = (field, value) => Buffer.concat([varint(field << 3), varint(value)])
+  const pbBytes = (field, data) => Buffer.concat([varint((field << 3) | 2), varint(data.length), data])
+  const toolCall = Buffer.concat([
+    pbBytes(1, Buffer.from('call_ask')),
+    pbBytes(2, Buffer.from('ask_question')),
+    pbBytes(3, Buffer.from(JSON.stringify({
+      questions: [{ question: 'Which color?', options: ['Red', 'Blue'], is_multi_select: false }],
+    }))),
+  ])
+  const askPayload = Buffer.concat([pbVarint(1, 132), pbBytes(5, pbBytes(4, toolCall))])
+  const modelData = Buffer.concat([
+    pbBytes(19, Buffer.from('gemini-4-neon')),
+    pbBytes(21, Buffer.from('Gemini 4 Neon (High)')),
+  ])
+
+  const conversation = new DatabaseSync(join(convDir, `${convId}.db`))
+  conversation.exec(`CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0,
+    status INTEGER NOT NULL DEFAULT 0, step_payload BLOB);
+    CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);`)
+  conversation.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(1, 132, 6, askPayload)
+  conversation.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, modelData)
+  const summaries = new DatabaseSync(join(home, 'conversation_summaries.db'))
+  summaries.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, status TEXT,
+    last_modified_time TEXT, last_user_input_time TEXT, app_data_dir TEXT,
+    parent_conversation_id TEXT, killed INTEGER
+  )`)
+  summaries.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, \'\', 0)').run(
+    convId, 'Ask Test', 'hi', JSON.stringify([`file://${workspace}`]), 'CASCADE_RUN_STATUS_IDLE',
+    at, at, 'antigravity',
+  )
+  summaries.close()
+
+  const binary = join(root, 'agy')
+  writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+  const bridge = await loadAntigravityConversations(stateDir, {
+    home, configuredBinary: binary, launch: () => { throw Error('unexpected launch') },
+  })
+
+  const [thread] = (await bridge.catalog()).threads
+  assert.equal(thread.modelSelection.model, 'gemini-4-neon')
+  assert.deepEqual(thread.modelSelection.options, [{ id: 'reasoningEffort', value: 'high' }])
+  assert.equal(thread.status, 'running')
+  assert.equal(thread.blockedOnThreadWait, true)
+
+  const detail = await bridge.detail(`antigravity:${convId}`, { bounded: true })
+  const askItem = detail.projection.turnItems.find((item) =>
+    item.type === 'assistant_message' && item.text.includes('Which color?'))
+  assert.ok(askItem)
+  assert.match(askItem.text, /- Red\n- Blue/)
+  assert.match(askItem.text, /waiting for your answer on this Mac/)
+
+  // The IDE answers an ask by appending a user step; the waiting state clears with it.
+  conversation.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(
+    2, 14, 3, Buffer.concat([pbVarint(1, 14), pbBytes(5, Buffer.from('Blue'))]),
+  )
+  conversation.close()
+  const [answered] = (await bridge.catalog()).threads
+  assert.notEqual(answered.status, 'running')
+  assert.notEqual(answered.blockedOnThreadWait, true)
+  const answeredDetail = await bridge.detail(`antigravity:${convId}`, { bounded: true })
+  assert.equal(answeredDetail.projection.turnItems.some((item) =>
+    item.text?.includes('waiting for your answer on this Mac')), false)
+})
+
 test('antigravity IDE run timer does not jump when CASCADE_RUN_STATUS_RUNNING flips before last_user_input_time updates', async t => {
   const { DatabaseSync } = require('node:sqlite')
   const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')

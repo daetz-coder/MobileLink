@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, watch as watchFs, writeFileSync } from 'node:fs'
+import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, watch as watchFs, writeFileSync } from 'node:fs'
 import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -244,6 +244,55 @@ function readStepTimeline(dbPath) {
   } finally {
     try { db?.close() } catch {}
   }
+}
+
+// The IDE records the model used for each generation here, and an unanswered ask_question
+// stays as the last step. Both are needed before the chat's history is replayed over ACP.
+function readConversationMeta(dbPath) {
+  let db
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true })
+    let model = null
+    try {
+      const rows = db.prepare('SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 16').all()
+      for (const row of rows) {
+        const slug = protoString(protoBytes(row.data, 19))
+        if (!slug) continue
+        const display = protoString(protoBytes(row.data, 21))
+        const effort = /\((Low|Medium|High|XHigh|Max)\)/i.exec(display)?.[1]?.toLowerCase()
+        model = { model: slug, ...(effort ? { effort } : {}) }
+        break
+      }
+    } catch {}
+    let ask = null
+    try {
+      const last = db.prepare('SELECT idx, step_type, step_payload FROM steps ORDER BY idx DESC LIMIT 1').get()
+      if (last?.step_type === 132) {
+        const call = protoBytes(protoBytes(last.step_payload, 5), 4)
+        if (protoString(protoBytes(call, 2)) === 'ask_question') {
+          const parsed = JSON.parse(protoString(protoBytes(call, 3)) || 'null')
+          const questions = Array.isArray(parsed?.questions) ? parsed.questions : []
+          if (questions.length) {
+            ask = { callId: protoString(protoBytes(call, 1)) || `ask-${last.idx}`, questions }
+          }
+        }
+      }
+    } catch {}
+    return { model, ask }
+  } catch {
+    return null
+  } finally {
+    try { db?.close() } catch {}
+  }
+}
+
+function pendingAskText(questions) {
+  return questions.map((question) => {
+    const options = (Array.isArray(question?.options) ? question.options : [])
+      .map((option) => typeof option === 'string' ? option : option?.text ?? option?.label ?? '')
+      .filter(Boolean)
+    return [question?.question, ...options.map((option) => `- ${option}`)].filter(Boolean).join('\n')
+  }).filter(Boolean).join('\n\n')
 }
 
 function applyAcpToolUpdate(turn, update, calls, at, itemId) {
@@ -909,6 +958,22 @@ export async function loadAntigravityConversations(state, {
   const active = new Map()
   const acpHistories = new Map()
   const acpSessionModels = new Map()
+  const conversationMetaCache = new Map()
+  let recentModelIds = new Set()
+  function conversationMeta(conversationId, appDataDir) {
+    if (!conversationId) return null
+    const file = join(dirname(home), appDataDir || 'antigravity', 'conversations', `${conversationId}.db`)
+    let info
+    try { info = statSync(file) } catch { return null }
+    const key = `${info.mtimeMs}:${info.size}`
+    const cached = conversationMetaCache.get(file)
+    if (cached?.key === key) return cached.meta
+    const meta = readConversationMeta(file)
+    conversationMetaCache.set(file, { key, meta })
+    if (conversationMetaCache.size > 512)
+      conversationMetaCache.delete(conversationMetaCache.keys().next().value)
+    return meta
+  }
   function setSessionModel(convId, threadId, modelInfo) {
     if (!convId || !modelInfo?.model) return
     const prev = acpSessionModels.get(convId)
@@ -1017,6 +1082,10 @@ export async function loadAntigravityConversations(state, {
         }
         dbSessions = merged
         dbVersion = nextVersion
+        recentModelIds = new Set([...merged.entries()]
+          .sort((left, right) => right[1].updatedAt - left[1].updatedAt)
+          .slice(0, 12)
+          .map(([id]) => id))
       }
       indexedAt = Date.now()
       return dbSessions
@@ -1031,8 +1100,12 @@ export async function loadAntigravityConversations(state, {
     if (!data && !dbRow) return null
     const convId = data?.conversationId ?? dbRow?.conversationId ?? null
     const sessionModel = convId ? acpSessionModels.get(convId) : null
-    const model = data?.model ?? sessionModel?.model ?? defaultModel.slug
-    const reasoningEffort = data?.effort ?? (data?.model ? undefined : sessionModel?.effort) ?? defaultEffortFor(model)
+    const meta = convId && dbRow && (dbRow.ideRunning || recentModelIds.has(id))
+      ? conversationMeta(convId, dbRow.appDataDir)
+      : null
+    const ideModel = dbRow?.ideRunning ? meta?.model : null
+    const model = ideModel?.model ?? data?.model ?? sessionModel?.model ?? meta?.model?.model ?? defaultModel.slug
+    const reasoningEffort = ideModel?.effort ?? data?.effort ?? (data?.model ? undefined : sessionModel?.effort) ?? meta?.model?.effort ?? defaultEffortFor(model)
     return {
       id,
       conversationId: convId,
@@ -1111,6 +1184,9 @@ export async function loadAntigravityConversations(state, {
   function applySummary(thread, row) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     applyRunSummary(thread, row, { activeSubagents: row.activeSubagentCount ?? 0, resultFallback: false })
+    const meta = row.conversationId && (row.ideRunning || recentModelIds.has(row.id))
+      ? conversationMeta(row.conversationId, row.appDataDir)
+      : null
     const lastAt = row.data?.last ? seconds(row.data.last.endedAt ?? row.data.last.at) : 0
     const userAt = row.latestUserMessageAt ? seconds(row.latestUserMessageAt) : 0
     if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2 || userAt > lastAt || row.ideRunning)) {
@@ -1129,6 +1205,16 @@ export async function loadAntigravityConversations(state, {
       }
     } else if (!row.running && !row.ideRunning && row.conversationId && row.updatedAt) {
       resolveIdeRunTiming(row, new Date(row.updatedAt * 1000).toISOString())
+    }
+    // An IDE ask_question ends the turn but leaves the agent waiting for the user.
+    if (!row.running && meta?.ask) {
+      thread.latestRunId = thread.latestRunId || `${row.id}:ask:${meta.ask.callId}`
+      thread.latestRunStartedAt = thread.latestRunStartedAt ||
+        new Date(row.updatedAt * 1000).toISOString()
+      thread.activeRunId = thread.latestRunId
+      thread.latestRunCompletedAt = null
+      thread.status = 'running'
+      thread.blockedOnThreadWait = true
     }
   }
   async function catalog(archived = false) {
@@ -1840,6 +1926,28 @@ export async function loadAntigravityConversations(state, {
       if (!running && current.ideRunning && turns.length > 0) {
         const lastTurn = turns.at(-1)
         turns[turns.length - 1] = { ...lastTurn, status: 'inProgress', completedAt: null }
+      }
+      if (!running && current.conversationId) {
+        const ask = conversationMeta(current.conversationId, current.appDataDir)?.ask
+        const lastTurn = turns.at(-1)
+        if (ask && lastTurn) {
+          const askId = `${id}:ask:${ask.callId}`
+          const items = lastTurn.items ?? []
+          if (!items.some(item => item.id === askId)) {
+            const question = pendingAskText(ask.questions)
+            turns = [...turns]
+            turns[turns.length - 1] = {
+              ...lastTurn,
+              items: [...items, {
+                type: 'agentMessage',
+                id: askId,
+                text: `${question}\n\nAntigravity is waiting for your answer on this Mac.`,
+                streaming: false,
+                at: new Date().toISOString(),
+              }],
+            }
+          }
+        }
       }
       return paginateDetail({ id, row: current, turns, running, job, modelSlug: defaultModel.slug,
         bounded, cursor, label: 'Antigravity', applySummary, boundedTurns: 4 })
