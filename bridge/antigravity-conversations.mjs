@@ -252,9 +252,11 @@ function applyAcpToolUpdate(turn, update, calls, at, itemId) {
   const args = update.args ?? update.rawInput ?? {}
   const name = update.name ?? update.title ?? 'tool'
   const command = args?.CommandLine ?? args?.command
+  const subagent = name === 'invoke_subagent'
+  const isCommand = !subagent && typeof command === 'string' && command
   if (!item) {
     item = {
-      type: typeof command === 'string' && command ? 'commandExecution' : 'claudeTool',
+      type: subagent ? 'providerSubagent' : isCommand ? 'commandExecution' : 'claudeTool',
       id: itemId(callId),
       tool: name,
       arguments: args,
@@ -263,11 +265,41 @@ function applyAcpToolUpdate(turn, update, calls, at, itemId) {
       aggregatedOutput: '',
       status: update.status === 'failed' ? 'failed' : update.status === 'completed' ? 'completed' : 'inProgress',
       at,
+      ...(subagent ? {
+        title: (typeof args.Role === 'string' && args.Role.trim()) ||
+          (typeof args.TypeName === 'string' && args.TypeName.trim()) ||
+          'Subagent',
+        prompt: typeof args.Prompt === 'string' ? args.Prompt : '',
+        model: typeof args.Model === 'string' && args.Model && args.Model !== 'inherit' ? args.Model : null,
+        startedAtMs: Date.parse(at) || Date.now(),
+      } : {}),
     }
     calls.set(callId, item)
     turn.items.push(item)
-  } else if (update.status === 'failed') item.status = 'failed'
-  else if (update.status === 'completed') item.status = 'completed'
+  } else {
+    if (item.type === 'providerSubagent') {
+      if (!item.title && (typeof args.Role === 'string' || typeof args.TypeName === 'string')) {
+        item.title = (typeof args.Role === 'string' && args.Role.trim()) ||
+          (typeof args.TypeName === 'string' && args.TypeName.trim()) ||
+          'Subagent'
+      }
+      if (!item.prompt && typeof args.Prompt === 'string') item.prompt = args.Prompt
+      if (!item.model && typeof args.Model === 'string' && args.Model && args.Model !== 'inherit') item.model = args.Model
+    }
+    if (update.status === 'failed') {
+      item.status = 'failed'
+      if (item.type === 'providerSubagent') {
+        item.at = at
+        item.completedAtMs = Date.parse(at) || Date.now()
+      }
+    } else if (update.status === 'completed') {
+      item.status = 'completed'
+      if (item.type === 'providerSubagent') {
+        item.at = at
+        item.completedAtMs = Date.parse(at) || Date.now()
+      }
+    }
+  }
   if (typeof update.rawOutput === 'string') {
     setCompactOutput(item, update.rawOutput, item.status === 'failed')
   } else if (update.rawOutput && typeof update.rawOutput === 'object') {
@@ -450,6 +482,22 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
       ORDER BY last_modified_time DESC
       LIMIT 200
     `).all()
+    const childCounts = new Map()
+    try {
+      const activeChildren = db.prepare(`
+        SELECT parent_conversation_id
+        FROM conversation_summaries
+        WHERE parent_conversation_id != '' AND parent_conversation_id IS NOT NULL
+          AND killed = 0
+          AND UPPER(status) LIKE '%RUNNING%'
+      `).all()
+      for (const child of activeChildren) {
+        const pid = child.parent_conversation_id
+        if (typeof pid !== 'string' || !uuid.test(pid)) continue
+        const key = prefix + pid
+        childCounts.set(key, (childCounts.get(key) ?? 0) + 1)
+      }
+    } catch {}
     const map = new Map()
     for (const row of rows) {
       const cid = row.conversation_id
@@ -471,6 +519,7 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
           'Antigravity',
         preview: typeof row.preview === 'string' ? row.preview.trim() : '',
         ideRunning: typeof row.status === 'string' && row.status.toUpperCase().includes('RUNNING'),
+        activeSubagentCount: childCounts.get(prefix + cid) ?? 0,
         createdAt: Math.min(createdAtMs, updatedAtMs) / 1000,
         updatedAt: updatedAtMs / 1000,
         latestUserMessageAt: Number.isFinite(userInputMs) && userInputMs > 0
@@ -815,11 +864,42 @@ export async function loadAntigravityConversations(state, {
     } catch {}
   }
   let dbSessions = new Map(), ideRunState = new Map(), dbVersion = '', indexedAt = -Infinity, indexing
+  const watchedDbDirs = new Set()
+  let dbWatchDebounce = null
+
+  function ensureDbWatchers(dirs) {
+    for (const dir of dirs) {
+      if (!dir || watchedDbDirs.has(dir)) continue
+      try {
+        if (!existsSync(dir)) continue
+        const watcher = watchFs(dir, { persistent: false }, (_event, filename) => {
+          if (filename && !String(filename).startsWith('conversation_summaries.db')) return
+          if (dbWatchDebounce) return
+          dbWatchDebounce = setTimeout(async () => {
+            dbWatchDebounce = null
+            const prevVersion = dbVersion
+            await index(true).catch(() => {})
+            if (dbVersion !== prevVersion) {
+              revision++
+              notify(null, true)
+            }
+          }, 150)
+          dbWatchDebounce.unref?.()
+        })
+        watcher.on('error', () => {
+          try { watcher.close() } catch {}
+          watchedDbDirs.delete(dir)
+        })
+        watchedDbDirs.add(dir)
+      } catch {}
+    }
+  }
 
   async function index(force = false) {
     if (!force && Date.now() - indexedAt < 1500) return dbSessions
     indexing ??= (async () => {
       const base = dirname(home)
+      ensureDbWatchers([home, join(base, 'antigravity-cli')])
       const dbPaths = [join(home, 'conversation_summaries.db'), join(base, 'antigravity-cli', 'conversation_summaries.db')]
       const present = (await Promise.all(dbPaths.map(async (path) => {
         const [info, wal] = await Promise.all([stat(path).catch(() => null), stat(path + '-wal').catch(() => null)])
@@ -868,6 +948,7 @@ export async function loadAntigravityConversations(state, {
       name: data?.title ?? dbRow?.title ?? data?.last?.text?.trim().replace(/\s+/g, ' ').slice(0, 120) ?? 'Antigravity',
       preview: dbRow?.preview ?? '',
       ideRunning: Boolean(dbRow?.ideRunning),
+      activeSubagentCount: Math.max(active.get(id)?.activeSubagentCount ?? 0, dbRow?.activeSubagentCount ?? 0),
       providerInstanceId: driver,
       model,
       reasoningEffort,
@@ -932,9 +1013,10 @@ export async function loadAntigravityConversations(state, {
   }
   function applySummary(thread, row) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
-    applyRunSummary(thread, row, { resultFallback: false })
+    applyRunSummary(thread, row, { activeSubagents: row.activeSubagentCount ?? 0, resultFallback: false })
     const lastAt = row.data?.last ? seconds(row.data.last.endedAt ?? row.data.last.at) : 0
-    if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2 || row.ideRunning)) {
+    const userAt = row.latestUserMessageAt ? seconds(row.latestUserMessageAt) : 0
+    if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2 || userAt > lastAt || row.ideRunning)) {
       const at = new Date(row.updatedAt * 1000).toISOString()
       const startedAt = resolveIdeRunTiming(row, at)
       const turnKey = Math.floor(Date.parse(startedAt) / 1000) || Math.floor(row.updatedAt)
@@ -988,7 +1070,7 @@ export async function loadAntigravityConversations(state, {
     const turn = turnFor(id, job.id, job.text, job.at)
     turn.status = 'inProgress'
     turn.completedAt = null
-    const running = { job, turn, partial: '', calls: new Map() }
+    const running = { job, turn, partial: '', calls: new Map(), activeSubagentCount: 0 }
     active.set(id, running)
     try { update(id, row, { queue, last: job }) }
     catch (error) { active.delete(id); throw error }
@@ -1155,7 +1237,13 @@ export async function loadAntigravityConversations(state, {
               flush()
               applyAcpToolUpdate(turn, update, running.calls, timestamp(),
                 () => 'antigravity-item:' + randomUUID())
-              notify(id, false)
+              const count = turn.items.filter(item => item.type === 'providerSubagent' && item.status === 'inProgress').length
+              const shellChanged = count !== running.activeSubagentCount
+              if (shellChanged) {
+                running.activeSubagentCount = count
+                revision++
+              }
+              notify(id, shellChanged)
             }
             continue
           }
@@ -1369,7 +1457,8 @@ export async function loadAntigravityConversations(state, {
         const next = `${dbInfo?.mtimeMs ?? 0}:${dbInfo?.size ?? 0}:${walInfo?.mtimeMs ?? 0}:${walInfo?.size ?? 0}:${pbInfo?.mtimeMs ?? 0}:${pbInfo?.size ?? 0}`
         if (version && next !== version) {
           await index(true).catch(() => {})
-          notify(id, false)
+          revision++
+          notify(id, true)
         }
         version = next
       } finally {

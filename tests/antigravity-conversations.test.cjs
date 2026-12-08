@@ -745,3 +745,98 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   assert.equal(runningThread2?.latestRunId, runningThread1?.latestRunId)
   db.close()
 })
+
+test('antigravity maps invoke_subagent to providerSubagent, counts active IDE subagents, and notifies catalog on DB updates', async t => {
+  const { DatabaseSync } = require('node:sqlite')
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mobilecodex-agy-subagent-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'antigravity-home')
+  const convDir = join(home, 'conversations')
+  const stateDir = join(root, 'state')
+  const workspace = join(root, 'workspace')
+  mkdirSync(convDir, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+
+  const parentId = 'c0ffee00-0000-4000-8000-000000000010'
+  const child1 = 'c0ffee00-0000-4000-8000-000000000011'
+  const child2 = 'c0ffee00-0000-4000-8000-000000000012'
+  writeFileSync(join(convDir, `${parentId}.pb`), 'stub')
+  const t0 = '2026-12-08T06:00:00.000Z'
+  const t1 = '2026-12-08T06:01:00.000Z'
+
+  const db = new DatabaseSync(join(home, 'conversation_summaries.db'))
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, status TEXT,
+    last_modified_time TEXT, last_user_input_time TEXT, app_data_dir TEXT,
+    parent_conversation_id TEXT, killed INTEGER
+  )`)
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`).run(
+    parentId, 'Subagent Parent', 'done', JSON.stringify([`file://${workspace}`]), 'CASCADE_RUN_STATUS_IDLE',
+    t0, t0, 'antigravity',
+  )
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`).run(
+    child1, '', '', JSON.stringify([`file://${workspace}`]), 'CASCADE_RUN_STATUS_RUNNING',
+    t0, '0001-01-01 00:00:00+00:00', 'antigravity', parentId,
+  )
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`).run(
+    child2, '', '', JSON.stringify([`file://${workspace}`]), 'CASCADE_RUN_STATUS_RUNNING',
+    t0, '0001-01-01 00:00:00+00:00', 'antigravity', parentId,
+  )
+
+  const binary = join(root, 'agy')
+  writeFileSync(binary, `#!/bin/sh
+if [ "$1" = "acp" ]; then
+  read -r req1
+  echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+  read -r req2
+  echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"${parentId}"}}'
+  read -r req3
+  echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"sub1","name":"invoke_subagent","status":"inProgress","rawInput":{"TypeName":"research","Role":"Backend Audit","Prompt":"Audit backend bugs"}}}}'
+  echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"sub1","name":"invoke_subagent","status":"completed","rawOutput":"Found 2 bugs"}}}'
+  echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+  exit 0
+fi
+read -r req1
+echo '{"id":1,"result":{}}'
+read -r req2
+echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
+`, { mode: 0o700 })
+
+  const bridge = await loadAntigravityConversations(stateDir, { home, configuredBinary: binary })
+  const list1 = await bridge.catalog()
+  const parent1 = list1.threads.find(item => item.id === `antigravity:${parentId}`)
+  assert.equal(parent1?.status, 'completed')
+  assert.equal(parent1?.activeSubagentCount, 2)
+
+  // Verify DB watcher notifies catalogListeners when a done thread is appended to in IDE
+  let catalogNotified = false
+  const stopListen = bridge.onCatalogChange(() => { catalogNotified = true })
+  const revBefore = bridge.revision()
+  db.prepare(`UPDATE conversation_summaries SET status = ?, last_modified_time = ? WHERE conversation_id = ?`).run(
+    'CASCADE_RUN_STATUS_RUNNING', t1, parentId,
+  )
+  for (let i = 0; i < 20 && !catalogNotified; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  stopListen()
+  assert.equal(catalogNotified, true)
+  assert.equal(bridge.revision() > revBefore, true)
+  const list2 = await bridge.catalog()
+  const parent2 = list2.threads.find(item => item.id === `antigravity:${parentId}`)
+  assert.equal(parent2?.status, 'running')
+
+  // Verify ACP invoke_subagent maps to providerSubagent -> projected subagents
+  await bridge.prompt(`antigravity:${parentId}`, 'req-sub', 'Check subagents')
+  let detail
+  for (let i = 0; i < 30; i++) {
+    detail = await bridge.detail(`antigravity:${parentId}`)
+    if (detail.projection.subagents.some(item => item.status === 'completed')) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.equal(detail.projection.subagents.length, 1)
+  assert.equal(detail.projection.subagents[0].title, 'Backend Audit')
+  assert.equal(detail.projection.subagents[0].prompt, 'Audit backend bugs')
+  assert.equal(detail.projection.turnItems.some(item => item.type === 'subagent'), true)
+  db.close()
+})
