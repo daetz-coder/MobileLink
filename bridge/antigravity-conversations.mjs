@@ -269,21 +269,38 @@ function applyAcpToolUpdate(turn, update, calls, at, itemId) {
   } else if (update.status === 'failed') item.status = 'failed'
   else if (update.status === 'completed') item.status = 'completed'
   if (typeof update.rawOutput === 'string') {
-    item.output = item.aggregatedOutput = update.rawOutput.slice(0, 16000)
+    setCompactOutput(item, update.rawOutput, item.status === 'failed')
   } else if (update.rawOutput && typeof update.rawOutput === 'object') {
     const text = typeof update.rawOutput.output === 'string' ? update.rawOutput.output : JSON.stringify(update.rawOutput)
-    item.output = item.aggregatedOutput = text.slice(0, 16000)
+    setCompactOutput(item, text, item.status === 'failed')
   } else if (Array.isArray(update.content)) {
     const text = update.content
       .map(part => part?.content?.text ?? part?.text ?? '')
       .filter(Boolean)
       .join('\n')
-    if (text) item.output = item.aggregatedOutput = text.slice(0, 16000)
+    if (text) setCompactOutput(item, text, item.status === 'failed')
   }
   return item
 }
 
 // ACP raises one permission request per guarded tool call. Supervised turns forward every request
+
+const readOnlyAntigravityTools = new Set([
+  'view_file', 'view_file_outline', 'view_code_item', 'find_by_name', 'grep_search', 'list_dir',
+])
+
+function compactAntigravityOutput(toolName, text, isError = false) {
+  if (!text) return ''
+  if (isError) return text.length > 2000 ? '…' + text.slice(-2000) : text
+  const limit = readOnlyAntigravityTools.has(toolName) ? 400 : 1600
+  return text.length > limit ? text.slice(0, limit) + '…' : text
+}
+
+function setCompactOutput(item, text, isError = false) {
+  const compacted = compactAntigravityOutput(item.tool, text, isError)
+  if (item.type === 'commandExecution') item.aggregatedOutput = compacted
+  else item.output = compacted
+}
 // to the phone; the wider modes answer routine ones here so only commands still ask.
 function acpPermissions(threadId, turnId, write, mode) {
   const projection = mobileRequests()
@@ -369,8 +386,8 @@ function appendEvent(turn, row, calls) {
       const item = calls.get(block.tool_use_id)
       if (item) {
         const output = typeof block.content === 'string' ? block.content : textOf(block.content ?? [])
-        item.output = item.aggregatedOutput = output.slice(0, 16000)
         item.status = block.is_error ? 'failed' : 'completed'
+        setCompactOutput(item, output, Boolean(block.is_error))
       }
     }
   }
@@ -1442,7 +1459,7 @@ export async function loadAntigravityConversations(state, {
               }
               return loaded
           })().then((loaded) => {
-            if (Array.isArray(loaded) && loaded.length > 0) next.turns = loaded
+            next.turns = Array.isArray(loaded) ? loaded : []
             return loaded
           })
           acpHistories.delete(current.conversationId)
@@ -1453,6 +1470,10 @@ export async function loadAntigravityConversations(state, {
             acpHistories.delete(evictedId)
           }
           cached = next
+        } else if (cached && cached.version !== version) {
+          void cached.read.then(() => {
+            if (acpHistories.get(current.conversationId) === cached) notify(id, false)
+          }).catch(() => {})
         }
         let stale = null
         if (allowStale && !cursor && !cached.turns) {
@@ -1510,6 +1531,10 @@ export async function loadAntigravityConversations(state, {
             completedAt: job.endedAt ? seconds(job.endedAt) : fallback.completedAt,
           })
         }
+      }
+      if (!running && current.ideRunning && turns.length > 0) {
+        const lastTurn = turns.at(-1)
+        turns[turns.length - 1] = { ...lastTurn, status: 'inProgress', completedAt: null }
       }
       return paginateDetail({ id, row: current, turns, running, job, modelSlug: defaultModel.slug,
         bounded, cursor, label: 'Antigravity', applySummary, boundedTurns: 4 })
