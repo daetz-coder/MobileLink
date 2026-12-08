@@ -47,7 +47,8 @@ export function createThreadViews({ openDesktop, queue, pins, harness, claude, a
   async function shell(client, archived) {
     const snapshot = await readDesktopShell(client, archived);
     const [base, claudeSnapshot, antigravitySnapshot] = await Promise.all([
-      harness ? harness.merge(snapshot, archived) : snapshot,
+      // A Harness outage must not hide the desktop, Claude and Antigravity rows.
+      harness ? harness.merge(snapshot, archived).catch(() => snapshot) : snapshot,
       claude?.catalog(archived).catch(() => undefined),
       antigravity?.catalog(archived).catch(() => undefined),
     ]);

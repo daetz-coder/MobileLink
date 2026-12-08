@@ -36,7 +36,12 @@ export function installUsageRoutes(app, { readUsage, usageAccounts, onAccountsRe
       void refreshUsageAccounts().catch(() => {});
       return c.json(cached);
     }
-    return c.json(await refreshUsageAccounts());
+    try {
+      return c.json(await refreshUsageAccounts());
+    } catch (error) {
+      const { reason, detail } = usageError(error);
+      return c.json({ error: detail }, reason === "invalidWindow" ? 400 : 503);
+    }
   });
   return { usageError, refreshUsageAccounts, withUsageLimits };
 }
