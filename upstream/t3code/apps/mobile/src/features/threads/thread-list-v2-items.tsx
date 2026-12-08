@@ -1323,7 +1323,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           statusLabel ||
           pendingSync ||
           finishedDuration !== null ||
-          !thread.latestRun) && (
+          !thread.latestRun ||
+          Boolean(timeLabel)) && (
           <View className="max-w-[52%] flex-row items-center gap-1.5">
             {props.hasQueuedMessages ? (
               <QueuedMessageIcon selected={selected} count={thread.source?.queuedMessageCount} />
