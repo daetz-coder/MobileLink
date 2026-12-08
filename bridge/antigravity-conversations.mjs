@@ -539,7 +539,7 @@ function buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline = null
   const turns = []
   let currentTurn = null
   let lastKind = null
-  let currentAgentItem = null
+  let currentAgentItem = null, currentThoughtItem = null
   const calls = new Map()
   const steps = { user: [], agent: [], tool: [] }
   const taken = { user: 0, agent: 0, tool: 0 }
@@ -601,8 +601,29 @@ function buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline = null
         }
         turns.push(currentTurn)
         currentAgentItem = null
+        currentThoughtItem = null
       }
       lastKind = 'user_message_chunk'
+    } else if (kind === 'agent_thought_chunk') {
+      const text = update.content?.type === 'text' && typeof update.content.text === 'string'
+        ? update.content.text : ''
+      if (!text) continue
+      const turn = ensureTurn()
+      if (lastKind === 'agent_thought_chunk' && currentThoughtItem) {
+        currentThoughtItem.content[0] += text
+      } else {
+        const idx = ++seq
+        currentThoughtItem = {
+          type: 'reasoning',
+          id: `${threadId}:acp-thought:${idx}`,
+          summary: [],
+          content: [text],
+          at: atOf('agent'),
+        }
+        turn.items.push(currentThoughtItem)
+      }
+      currentAgentItem = null
+      lastKind = 'agent_thought_chunk'
     } else if (kind === 'agent_message_chunk') {
       const text = update.content?.type === 'text' && typeof update.content.text === 'string'
         ? update.content.text : ''
@@ -621,12 +642,14 @@ function buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline = null
         }
         turn.items.push(currentAgentItem)
       }
+      currentThoughtItem = null
       lastKind = 'agent_message_chunk'
     } else if (kind === 'tool_call' || kind === 'tool_call_update') {
       const turn = ensureTurn()
       applyAcpToolUpdate(turn, update, calls, atOf('tool', null, update.toolCallId),
         id => `${threadId}:acp-tool:${id}`)
       currentAgentItem = null
+      currentThoughtItem = null
       lastKind = kind
     }
   }
@@ -828,6 +851,14 @@ export async function loadAntigravityConversations(state, {
   const active = new Map()
   const acpHistories = new Map()
   const acpSessionModels = new Map()
+  function setSessionModel(convId, threadId, modelInfo) {
+    if (!convId || !modelInfo?.model) return
+    const prev = acpSessionModels.get(convId)
+    if (prev?.model === modelInfo.model && prev?.effort === modelInfo.effort) return
+    acpSessionModels.set(convId, modelInfo)
+    revision++
+    if (threadId) notify(threadId, true)
+  }
   const historyCacheDir = join(directory, 'history-cache')
   function defaultEffortFor(slug) {
     const entry = models.find(item => item.slug === slug)
@@ -1070,7 +1101,7 @@ export async function loadAntigravityConversations(state, {
     const turn = turnFor(id, job.id, job.text, job.at)
     turn.status = 'inProgress'
     turn.completedAt = null
-    const running = { job, turn, partial: '', calls: new Map(), activeSubagentCount: 0 }
+    const running = { job, turn, partial: '', thought: '', calls: new Map(), activeSubagentCount: 0 }
     active.set(id, running)
     try { update(id, row, { queue, last: job }) }
     catch (error) { active.delete(id); throw error }
@@ -1207,7 +1238,19 @@ export async function loadAntigravityConversations(state, {
           child.once('error', () => { failed = true; finish(1) })
           child.once('close', finish)
         })
+        const flushThought = () => {
+          if (!running.thought.trim()) { running.thought = ''; return }
+          turn.items.push({
+            type: 'reasoning',
+            id: 'antigravity-item:' + randomUUID(),
+            summary: [],
+            content: [running.thought.trimEnd()],
+            at: timestamp(),
+          })
+          running.thought = ''
+        }
         const flush = () => {
+          flushThought()
           if (!running.partial.trim()) { running.partial = ''; return }
           turn.items.push({
             type: 'agentMessage',
@@ -1226,10 +1269,18 @@ export async function loadAntigravityConversations(state, {
           if (!message) continue
           if (message.method === 'session/update' && message.params?.update) {
             const update = message.params.update
-            if (update.sessionUpdate === 'agent_message_chunk') {
+            if (update.sessionUpdate === 'agent_thought_chunk') {
               const text = update.content?.type === 'text' && typeof update.content.text === 'string'
                 ? update.content.text : ''
               if (text) {
+                running.thought += text
+                notify(id, false)
+              }
+            } else if (update.sessionUpdate === 'agent_message_chunk') {
+              const text = update.content?.type === 'text' && typeof update.content.text === 'string'
+                ? update.content.text : ''
+              if (text) {
+                flushThought()
                 running.partial += text
                 notify(id, false)
               }
@@ -1280,6 +1331,8 @@ export async function loadAntigravityConversations(state, {
               continue
             }
             remoteConversationId = session
+            const detectedSessionModel = parseModelId(message.result?.models?.currentModelId)
+            if (detectedSessionModel) setSessionModel(remoteConversationId, id, detectedSessionModel)
             const modelId = resolvedModel ?? message.result?.models?.currentModelId
             if (modelId) {
               write({ jsonrpc: '2.0', id: 3, method: 'session/set_model',
@@ -1565,7 +1618,7 @@ export async function loadAntigravityConversations(state, {
           next.read = (async () => {
               const diskCache = await readHistoryCache(convId, version)
               if (diskCache) {
-                if (diskCache.modelSelection) acpSessionModels.set(convId, diskCache.modelSelection)
+                if (diskCache.modelSelection) setSessionModel(convId, id, diskCache.modelSelection)
                 return diskCache.turns
               }
               const timeline = dbInfo?.isFile()
@@ -1584,7 +1637,7 @@ export async function loadAntigravityConversations(state, {
                 controller.signal,
                 (modelInfo) => {
                   detectedModel = modelInfo
-                  acpSessionModels.set(convId, modelInfo)
+                  setSessionModel(convId, id, modelInfo)
                 },
               ).catch(() => null)
               if (Array.isArray(loaded) && loaded.length > 0 && !controller.signal.aborted) {
@@ -1646,6 +1699,9 @@ export async function loadAntigravityConversations(state, {
       }
       if (running) {
         const live = { ...running.turn, items: [...running.turn.items] }
+        if (running.thought) {
+          live.items.push({ type: 'reasoning', id: id + ':thought', summary: [], content: [running.thought], at: timestamp() })
+        }
         if (running.partial) {
           live.items.push({ type: 'agentMessage', id: id + ':stream', text: running.partial, streaming: true })
         }

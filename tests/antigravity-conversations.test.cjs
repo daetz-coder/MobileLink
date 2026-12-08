@@ -840,3 +840,65 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   assert.equal(detail.projection.turnItems.some(item => item.type === 'subagent'), true)
   db.close()
 })
+
+test('antigravity syncs desktop session model/effort and projects agent_thought_chunk reasoning', async t => {
+  const { DatabaseSync } = require('node:sqlite')
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mobilecodex-agy-model-thought-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'antigravity-home')
+  const convDir = join(home, 'conversations')
+  const stateDir = join(root, 'state')
+  const workspace = join(root, 'workspace')
+  mkdirSync(convDir, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+
+  const convId = 'c0ffee00-0000-4000-8000-000000000020'
+  writeFileSync(join(convDir, `${convId}.pb`), 'stub')
+  const at = '2026-12-08T06:00:00.000Z'
+
+  const db = new DatabaseSync(join(home, 'conversation_summaries.db'))
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, status TEXT,
+    last_modified_time TEXT, last_user_input_time TEXT, app_data_dir TEXT,
+    parent_conversation_id TEXT, killed INTEGER
+  )`)
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`).run(
+    convId, 'Model & Thought', 'hi', JSON.stringify([`file://${workspace}`]), 'CASCADE_RUN_STATUS_IDLE',
+    at, at, 'antigravity',
+  )
+  db.close()
+
+  const binary = join(root, 'agy')
+  writeFileSync(binary, `#!/bin/sh
+if [ "$1" = "acp" ]; then
+  read -r req1
+  echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+  read -r req2
+  echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Think about this"}}}}'
+  echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Step 1: check logs"}}}}'
+  echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}}}'
+  echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"${convId}","models":{"currentModelId":"claude-opus-5-5-medium"}}}'
+  exit 0
+fi
+read -r req1
+echo '{"id":1,"result":{}}'
+read -r req2
+echo '{"id":2,"result":{"models":{"availableModels":[{"modelId":"gemini-4-neon-high","name":"Gemini 4 Neon (High)"},{"modelId":"claude-opus-5-5-medium","name":"Claude Opus 5.5 (Medium)"}],"currentModelId":"gemini-4-neon-high"}}}'
+`, { mode: 0o700 })
+
+  const bridge = await loadAntigravityConversations(stateDir, { home, configuredBinary: binary })
+  let catalogChanged = false
+  const stopListen = bridge.onCatalogChange(() => { catalogChanged = true })
+  const detail = await bridge.detail(`antigravity:${convId}`)
+  stopListen()
+
+  const reasoningItem = detail.projection.turnItems.find(item => item.type === 'reasoning')
+  assert.equal(reasoningItem?.text, 'Step 1: check logs')
+  assert.equal(catalogChanged, true)
+
+  const list = await bridge.catalog()
+  const thread = list.threads.find(item => item.id === `antigravity:${convId}`)
+  assert.equal(thread?.modelSelection?.model, 'claude-opus-5-5')
+  assert.deepEqual(thread?.modelSelection?.options, [{ id: 'reasoningEffort', value: 'medium' }])
+})

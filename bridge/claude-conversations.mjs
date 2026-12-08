@@ -135,6 +135,12 @@ function appendRow(turn, row, calls) {
   }
   for (const [index, block] of blocks(row.message).entries()) {
     const id = key + ':' + index
+    if (row.type === 'assistant' && block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
+      if (!seenIds.has(id)) {
+        seenIds.add(id)
+        turn.items.push({ type: 'reasoning', id, summary: [], content: [block.thinking], at })
+      }
+    }
     if (row.type === 'assistant' && block.type === 'text' && block.text) {
       if (!seenIds.has(id)) {
         seenIds.add(id)
