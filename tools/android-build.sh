@@ -67,8 +67,9 @@ case "$mode" in
         "$adb" -s "$serial" reverse tcp:8081 tcp:8081 || true
       fi
     fi
+    mobilelink_apply_build_limits
     cd "$mobile"
-    exec env NODE_OPTIONS=--max-old-space-size=2048 pnpm exec expo start --dev-client --scheme mobilelink
+    exec pnpm exec expo start --dev-client --scheme mobilelink --max-workers "$MOBILELINK_METRO_WORKERS"
     ;;
   debug|release) ;;
   *)
