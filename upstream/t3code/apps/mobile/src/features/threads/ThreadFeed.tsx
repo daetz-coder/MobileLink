@@ -3632,6 +3632,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
+    deliveryDeferred: props.deliveryDeferred,
+    onEditPendingMessage: props.onEditPendingMessage,
     unsettledTurnId,
     copiedRowId,
     expandedWorkGroups,
