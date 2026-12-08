@@ -108,6 +108,9 @@ export function createRpcSocket(host) {
     function watch(id, threadId, read, completionMarker, cursor, compact) {
       if (!streams.has(id) && streams.size >= 32) throw Error("Too many subscriptions");
       let follow;
+      // Every asynchronous step checks this object, not just the request id: a
+      // replacement subscription may reuse the id while the old read is in flight.
+      let stream;
       let first = true;
       let lastStarted = -Infinity;
       let timer,
@@ -127,7 +130,7 @@ export function createRpcSocket(host) {
         lastStarted = performance.now();
         try {
           const data = await read(follow?.live?.());
-          if (!streams.has(id)) return;
+          if (!stream || streams.get(id) !== stream) return;
           if (threadId) {
             // Streaming updates reuse the client's projection reducer: unchanged reads send
             // nothing, same-entity changes send domain events, structural changes fall back to a
@@ -190,21 +193,21 @@ export function createRpcSocket(host) {
           if (first && completionMarker) chunk(id, { kind: "synchronized" });
           first = false;
         } catch (e) {
-          if (streams.has(id)) {
-            streams.get(id).stop();
+          if (stream && streams.get(id) === stream) {
             streams.delete(id);
+            stream.stop();
             failure(id, e);
           }
         } finally {
           busy = false;
-          if (dirty && streams.has(id)) {
+          if (dirty && stream && streams.get(id) === stream) {
             dirty = false;
             schedule();
           }
         }
       }
       function schedule() {
-        if (!streams.has(id)) return;
+        if (!stream || streams.get(id) !== stream) return;
         if (busy) {
           dirty = true;
           return;
@@ -239,7 +242,7 @@ export function createRpcSocket(host) {
           detailWatchers.set(threadId, detailSubscriptions);
         }
         streams.get(id)?.stop();
-        streams.set(id, {
+        stream = {
           threadId,
           schedule,
           stop: () => {
@@ -252,7 +255,8 @@ export function createRpcSocket(host) {
             clearInterval(poll);
             clearTimeout(timer);
           },
-        });
+        };
+        streams.set(id, stream);
         if (!threadId) catalogWatchers.add(schedule);
       } catch (error) {
         clearInterval(poll);
@@ -307,6 +311,7 @@ export function createRpcSocket(host) {
               stop() { if (notify) configWatchers.delete(notify); },
             };
             if (tag === "subscribeServerConfig") {
+              if (!streams.has(id) && streams.size >= 32) throw Error("Too many subscriptions");
               streams.get(id)?.stop();
               streams.set(id, configStream);
             }

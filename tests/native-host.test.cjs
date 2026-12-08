@@ -227,3 +227,46 @@ test("pairing applies the request limit independently to each socket peer", asyn
   assert.equal((await pair("192.0.2.1")).status, 429);
   assert.equal((await pair("192.0.2.2")).status, 403);
 });
+
+test("server config subscriptions obey the stream cap", async () => {
+  const { createRpcSocket } = await import("../bridge/native-host/rpc.mjs");
+  const rpc = createRpcSocket({
+    takeTicket: () => true,
+    catalogWatchers: new Set(),
+    detailWatchers: new Map(),
+    configWatchers: new Set(),
+    requestSources: new Map(),
+    openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
+    models: async () => [],
+    privateEndpoints: () => [],
+    refreshHarnessProvider: () => {},
+    withUsageLimits: (providers) => providers,
+    harnessProvider: () => null,
+    environment: { environmentId: "env-test", label: "Test", platform: { os: "test", arch: "test" } },
+    auth: { sessionCookieName: "mc_owner" },
+  });
+  const server = createServer();
+  server.on("upgrade", rpc.upgrade);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws?wsTicket=ticket`);
+  const messages = [];
+  ws.on("message", (raw) => messages.push(JSON.parse(raw)));
+  try {
+    await new Promise((resolve, reject) => {
+      ws.once("open", resolve);
+      ws.once("error", reject);
+    });
+    for (let index = 0; index < 33; index += 1) {
+      ws.send(JSON.stringify({ _tag: "Request", id: "cfg-" + index, tag: "subscribeServerConfig", payload: {} }));
+    }
+    await waitFor(() => messages.some((message) =>
+      message._tag === "Exit" && message.requestId === "cfg-32" && message.exit?._tag === "Failure"), 5000);
+    assert.equal(messages.filter((message) =>
+      message._tag === "Chunk" && message.values?.some((value) => value.type === "snapshot")
+    ).length, 32);
+  } finally {
+    ws.close();
+    await new Promise((resolve) => server.close(resolve));
+    rpc.close();
+  }
+});
