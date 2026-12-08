@@ -71,6 +71,13 @@ function createDesktopConnection(onEvent, onClosed) {
   const pending = new Map();
   function send(method, params) {
     return new Promise((resolve, reject) => {
+      // ws buffers silently on a closed socket, which would leave the caller
+      // waiting for the 45 s timeout. Nothing was sent, so fail fast and let
+      // queue retries treat it as unsent work.
+      if (socket.readyState !== WebSocket.OPEN) {
+        reject(Object.assign(Error("Mac disconnected"), { deliveryUnsent: true }));
+        return;
+      }
       const requestId = ++id;
       const timer = setTimeout(() => {
         pending.delete(requestId);

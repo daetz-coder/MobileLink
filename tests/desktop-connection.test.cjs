@@ -61,6 +61,18 @@ test("a failed desktop initialize is torn down so the pool reconnects", { timeou
   rejectInitialize = false;
   const second = desktopClient();
   assert.deepEqual(await second.call("probe", {}), { ok: true });
+
+  // A socket that dies after initialize fails the next call immediately instead of
+  // waiting out the request timeout.
+  for (const websocket of wss.clients) websocket.terminate();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const startedCall = Date.now();
+  await assert.rejects(() => second.call("probe-again", {}), (error) => {
+    assert.match(error.message, /Mac disconnected/);
+    assert.equal(error.deliveryUnsent, true);
+    return true;
+  });
+  assert.ok(Date.now() - startedCall < 1000);
   second.close();
   assert.equal(connections, 2);
 });
