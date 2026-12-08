@@ -889,8 +889,8 @@ export async function loadAntigravityConversations(state, {
       if (!overrides.has(id) && linkedConversationIds.has(id)) continue
       const row = session(id)
       if (!row || Boolean(row.data?.archivedAt) !== archived) continue
-      const isDbOnly = !row.data
-      if (!isDbOnly && !row.data?.last && !row.data?.queue.length && !(row.data?.turns?.length)) continue
+      const hasDb = dbSessions.has(id)
+      if (!hasDb && !row.data?.last && !row.data?.queue.length && !(row.data?.turns?.length)) continue
       const thread = threadShell(row)
       applySummary(thread, row)
       threads.push(thread)
@@ -1440,9 +1440,16 @@ export async function loadAntigravityConversations(state, {
           }
           cached = next
         }
-        const stale = allowStale && !cursor && cached !== previous
-          ? previous?.turns ?? (previous ? null : (await readHistoryCacheAny(current.conversationId))?.turns ?? null)
-          : null
+        let stale = null
+        if (allowStale && !cursor && !cached.turns) {
+          // Keep using whatever history is available while this version is still replaying,
+          // including the case where the previous load already returned and was then replaced.
+          if (cached.stale === undefined) {
+            cached.stale = previous?.turns ??
+              (await readHistoryCacheAny(current.conversationId))?.turns ?? null
+          }
+          stale = cached.stale
+        }
         if (Array.isArray(stale) && stale.length > 0) {
           turns = stale
           void cached.read.then(() => notify(id, false)).catch(() => {})
@@ -1477,7 +1484,12 @@ export async function loadAntigravityConversations(state, {
         turns.push(live)
       } else if (job) {
         const fallback = turnFor(id, job.id, job.text ?? '', job.at ?? timestamp())
-        if (!turns.some(turn => turn.id === fallback.id)) {
+        const alreadyInHistory = job.status === 'completed' && turns.some(turn =>
+          turn.id === fallback.id ||
+          turn.items?.some(item => item.type === 'userMessage' &&
+            item.content?.some(part => part.type === 'text' && part.text === job.text))
+        )
+        if (!alreadyInHistory && !turns.some(turn => turn.id === fallback.id)) {
           turns.push({
             ...fallback,
             status: job.status === 'running' ? 'interrupted' : job.status,
