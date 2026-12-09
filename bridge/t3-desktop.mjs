@@ -460,9 +460,11 @@ export function projectTurns(t, turns, queued, defaultModel) {
         status:
           raw.status === "failed"
             ? "failed"
-            : raw.status === "inProgress"
-              ? "running"
-              : "completed",
+            : raw.status === "interrupted"
+              ? "interrupted"
+              : raw.status === "inProgress"
+                ? "running"
+                : "completed",
         title: null,
         startedAt: raw.at ?? started,
         completedAt: ended,

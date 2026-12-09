@@ -125,11 +125,19 @@ function appendRow(turn, row, calls) {
   if (notice.startsWith('<task-notification>') || row.subtype === 'task_notification') {
     const item = calls.get(row.tool_use_id ?? /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(notice)?.[1])
     const status = row.status ?? /<status>([^<]+)<\/status>/.exec(notice)?.[1]
-    if (item?.type === 'providerSubagent' && ['completed', 'failed', 'stopped'].includes(status)) {
-      item.status = status === 'stopped' ? 'interrupted' : status
-      item.output = (row.summary ?? /<summary>([\s\S]*?)<\/summary>/.exec(notice)?.[1] ?? '').slice(0, 16000)
-      item.at = at
-      item.completedAtMs = Date.parse(at)
+    if (item && ['completed', 'failed', 'stopped'].includes(status)) {
+      const summary = (row.summary ?? /<summary>([\s\S]*?)<\/summary>/.exec(notice)?.[1] ?? '').slice(0, 16000)
+      if (item.type === 'providerSubagent') {
+        item.status = status === 'stopped' ? 'interrupted' : status
+        item.output = summary
+        item.at = at
+        item.completedAtMs = Date.parse(at)
+      } else if (item.type === 'commandExecution' && item.status === 'inProgress') {
+        item.status = status === 'stopped' ? 'interrupted' : status
+        item.at = at
+        item.completedAtMs = Date.parse(at)
+        if (summary) item.aggregatedOutput = [item.aggregatedOutput, summary].filter(Boolean).join('\n')
+      }
     }
     return
   }
@@ -160,7 +168,8 @@ function appendRow(turn, row, calls) {
       const type = subagent ? 'providerSubagent'
         : block.name === 'Bash' && typeof block.input?.command === 'string' ? 'commandExecution' : 'claudeTool'
       const item = {
-        type, id, tool: block.name, arguments: compactToolInput(block.name, block.input), command: block.input?.command,
+        type, id, tool: block.name, toolUseId: block.id,
+        arguments: compactToolInput(block.name, block.input), command: block.input?.command,
         ...(type === 'commandExecution' ? { aggregatedOutput: '' } : { output: '' }),
         status: 'inProgress', at,
         ...(subagent ? {
@@ -185,6 +194,13 @@ function appendRow(turn, row, calls) {
           if (!block.is_error && result?.status === 'async_launched') item.status = 'inProgress'
           item.at = at
           if (item.status !== 'inProgress') item.completedAtMs = Date.parse(at)
+        } else if (item.type === 'commandExecution' && !block.is_error &&
+            typeof row.toolUseResult?.backgroundTaskId === 'string') {
+          // The launch result is not completion: the shell keeps running until a task notification.
+          item.status = 'inProgress'
+          item.backgroundTaskId = row.toolUseResult.backgroundTaskId
+          if (typeof row.toolUseResult.backgroundOutputPath === 'string')
+            item.backgroundOutputPath = row.toolUseResult.backgroundOutputPath
         }
       }
     }
@@ -284,6 +300,7 @@ async function readSession(path, id, info, wantedId) {
   let first, recent, title, result, resultText, detectedModel, detectedEffort, permissionMode, seen = false
   const desktopQueue = []
   const activeSubagents = new Set()
+  const backgroundTasks = new Map()
   for await (const line of lines) {
     const row = parse(line)
     if (row?.sessionId !== id || row.isSidechain) continue
@@ -304,6 +321,14 @@ async function readSession(path, id, info, wantedId) {
             (block.name === 'Agent' || (block.name === 'Task' && typeof block.input?.prompt === 'string'))) {
           activeSubagents.add(block.id)
         }
+        if (block.type === 'tool_use' && block.id && block.name === 'Bash' &&
+            block.input?.run_in_background === true) {
+          const command = typeof block.input.command === 'string' ? block.input.command.trim() : ''
+          backgroundTasks.set(block.id, {
+            taskId: block.id, kind: 'command',
+            ...(command.length === 0 ? {} : { description: truncateText(command, 200) }),
+          })
+        }
       }
     }
     if (row.type === 'user' || row.subtype === 'task_notification') {
@@ -311,12 +336,24 @@ async function readSession(path, id, info, wantedId) {
       if (notice.startsWith('<task-notification>') || row.subtype === 'task_notification') {
         const toolId = row.tool_use_id ?? /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(notice)?.[1]
         const status = row.status ?? /<status>([^<]+)<\/status>/.exec(notice)?.[1]
-        if (toolId && ['completed', 'failed', 'stopped'].includes(status)) activeSubagents.delete(toolId)
+        if (toolId && ['completed', 'failed', 'stopped'].includes(status)) {
+          activeSubagents.delete(toolId)
+          backgroundTasks.delete(toolId)
+        }
       } else if (row.type === 'user') {
         for (const block of blocks(row.message)) {
           if (block.type === 'tool_result' && activeSubagents.has(block.tool_use_id)) {
             if (block.is_error || row.toolUseResult?.status !== 'async_launched') {
               activeSubagents.delete(block.tool_use_id)
+            }
+          }
+          const task = block.type === 'tool_result' ? backgroundTasks.get(block.tool_use_id) : undefined
+          if (task) {
+            if (block.is_error || typeof row.toolUseResult?.backgroundTaskId !== 'string') {
+              backgroundTasks.delete(block.tool_use_id)
+            } else if (typeof row.toolUseResult.backgroundOutputPath === 'string' &&
+                isAbsolute(row.toolUseResult.backgroundOutputPath)) {
+              task.outputPath = row.toolUseResult.backgroundOutputPath
             }
           }
         }
@@ -343,13 +380,41 @@ async function readSession(path, id, info, wantedId) {
     branch: first.gitBranch, result, resultText, detectedModel, detectedEffort, permissionMode, seen,
     desktopQueueCount: desktopQueue.length,
     activeSubagentCount: activeSubagents.size,
+    backgroundTasks: [...backgroundTasks.values()],
   }
+}
+
+// A stopped background task leaves no transcript marker, so the bridge records the ids it
+// ended. The task wrote to its own output file, so lsof names exactly the process to stop.
+function stopBackgroundProcess(outputPath) {
+  if (typeof outputPath !== 'string' || !isAbsolute(outputPath)) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    let output = ''
+    let failed = false
+    const child = spawn('lsof', ['-t', '--', outputPath], { stdio: ['ignore', 'pipe', 'ignore'] })
+    child.stdout?.on('data', chunk => { output += chunk })
+    child.once('error', () => { failed = true; resolve(false) })
+    child.once('close', () => {
+      if (failed) return
+      const pids = output.split('\n').map(Number)
+        .filter(pid => Number.isInteger(pid) && pid > 0 && pid !== process.pid)
+      for (const pid of pids) { try { process.kill(pid, 'SIGTERM') } catch {} }
+      if (pids.length) {
+        const force = setTimeout(() => {
+          for (const pid of pids) { try { process.kill(pid, 'SIGKILL') } catch {} }
+        }, 5_000)
+        force.unref?.()
+      }
+      resolve(true)
+    })
+  })
 }
 
 export async function loadClaudeConversations(state, {
   home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
   configuredBinary = (process.env.MOBILELINK_CLAUDE_BIN ?? process.env.MOBILECODEX_CLAUDE_BIN),
   launch = spawn,
+  stopProcess = stopBackgroundProcess,
 } = {}) {
   const paths = [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH ?? '').split(':')]
   const candidates = (configuredBinary ? [configuredBinary] : paths.filter(isAbsolute).map(dir => join(dir, 'claude')))
@@ -467,6 +532,9 @@ export async function loadClaudeConversations(state, {
     const chosenModel = data?.model ?? detectedModel ?? model.slug
     const reasoningEffort = data?.effort ??
       (data?.model ? undefined : detectedModel && modelSupportsEffort(detectedModel) ? log?.detectedEffort : undefined)
+    const stoppedBackground = new Set(data?.stoppedBackgroundTasks ?? [])
+    const pendingBackground = (log?.backgroundTasks ?? [])
+      .filter(task => !stoppedBackground.has(task.taskId))
     return {
       id, cwd: log?.cwd ?? data.cwd, path: log?.path,
       name: data?.title ?? log?.title ?? 'Claude Code',
@@ -480,6 +548,8 @@ export async function loadClaudeConversations(state, {
       permissionMode: log?.permissionMode ?? null,
       desktopQueueCount: log?.desktopQueueCount ?? 0,
       desktopActiveSubagentCount: log?.activeSubagentCount ?? 0,
+      pendingBackground,
+      pendingBackgroundTasks: pendingBackground.map(({ outputPath, ...task }) => task),
       result: log?.result, data, running: active.get(id),
     }
   }
@@ -494,6 +564,7 @@ export async function loadClaudeConversations(state, {
   }
   function applySummary(thread, row, liveBusy = false) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
+    thread.pendingBackgroundTasks = row.running || row.live ? (row.pendingBackgroundTasks ?? []) : []
     const activeSubagents = row.running?.activeSubagentCount ??
       ((liveBusy || followers.get(row.id)?.busy) ? (row.desktopActiveSubagentCount ?? 0) : 0)
     applyRunSummary(thread, row, { activeSubagents })
@@ -510,6 +581,7 @@ export async function loadClaudeConversations(state, {
   async function catalog(archived = false) {
     ensureSessionsWatcher()
     const [, liveRecords] = await Promise.all([index(), readLiveSessionRecords()])
+    const liveIds = new Set(liveRecords.map(record => prefix + record.sessionId))
     const liveBusyIds = new Set(
       liveRecords.filter(record => record.status && record.status !== 'idle').map(record => prefix + record.sessionId),
     )
@@ -518,6 +590,7 @@ export async function loadClaudeConversations(state, {
       const row = session(id)
       if (!row || Boolean(row.data?.archivedAt) !== archived) continue
       if (!row.path && !row.data?.last && !row.data?.queue.length) continue
+      row.live = liveIds.has(id)
       const thread = threadShell(row)
       applySummary(thread, row, liveBusyIds.has(id))
       threads.push(thread)
@@ -870,6 +943,10 @@ export async function loadClaudeConversations(state, {
       await index()
       const current = session(id) ?? row
       const running = current.running
+      // A background shell cannot outlive the session process; without a live record its
+      // task is stale even when the transcript never received a stop notification.
+      const live = running ? true : Boolean(await liveSessionRecord(id).catch(() => null))
+      current.live = live
       const job = running?.job ?? current.data?.last
       let history = []
       let desktopQueue = []
@@ -900,7 +977,16 @@ export async function loadClaudeConversations(state, {
           } catch (error) { if (error.code !== 'ENOENT') throw error }
         }
       }
-      const turns = history.map(turn => ({ ...turn, items: [...turn.items] }))
+      const stoppedBackground = new Set(current.data?.stoppedBackgroundTasks ?? [])
+      const turns = history.map(turn => ({
+        ...turn,
+        items: turn.items.map(item => {
+          if (item.type !== 'commandExecution' || item.status !== 'inProgress') return item
+          const stopped = item.toolUseId && stoppedBackground.has(item.toolUseId)
+          if (!stopped && (live || !item.backgroundTaskId)) return item
+          return { ...item, status: 'interrupted', completedAtMs: Date.now() }
+        }),
+      }))
       if (job) {
         const fallback = turnFor(id, job.id, job.text, job.at)
         const recorded = turns.find(turn => turn.id === fallback.id)
@@ -943,6 +1029,19 @@ export async function loadClaudeConversations(state, {
       if ((command.type === 'thread.stop' || command.type === 'run.interrupt') &&
           row?.data?.last?.delegated && row.data.last.status === 'running' && !row.running)
         throw Error('This turn is running in the desktop Claude session; stop it there')
+      if ((command.type === 'thread.stop' || command.type === 'run.interrupt') && !row?.running) {
+        const tasks = row?.pendingBackground ?? []
+        if (tasks.length > 0) {
+          const stopped = []
+          for (const task of tasks) {
+            if (!await stopProcess(task.outputPath)) throw Error('Could not stop background work on the Mac')
+            stopped.push(task.taskId)
+          }
+          const previous = row.data?.stoppedBackgroundTasks ?? []
+          update(id, row, { stoppedBackgroundTasks: [...new Set([...previous, ...stopped])].slice(-100) })
+          return
+        }
+      }
       if (dispatchBridgeCommand(command, {
         id, row, update, kick, label: 'Claude Code',
         touch: () => { revision++; notify(id, true) },

@@ -89,7 +89,9 @@ export function createBridgeSubscriptions() {
       connect() {},
       stop() {
         subscription.delete(listener)
-        if (!subscription.size) listeners.delete(id)
+        // A listener can outlive its turn and stop after a newer follow re-registered
+        // the thread; only remove the map entry while it still holds this set.
+        if (!subscription.size && listeners.get(id) === subscription) listeners.delete(id)
       },
     }
   }

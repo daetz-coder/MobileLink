@@ -781,3 +781,80 @@ test('Claude unwraps a desktop continuation envelope into the new prompt', async
   assert.deepEqual(projection.messages.map(message => message.text), [prompt, '回答']);
 });
 
+test('Claude tracks live background shell tasks and stops them from the phone', async (t) => {
+  const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-background-'));
+  const bridgeHolder = { current: null };
+  t.after(async () => {
+    bridgeHolder.current?.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  const sessionsDirectory = join(home, 'sessions');
+  await mkdir(logDirectory, { recursive: true });
+  await mkdir(sessionsDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const past = Date.now() - 60_000;
+  const at = (offset) => new Date(past + offset).toISOString();
+  await writeFile(join(logDirectory, sessionId + '.jsonl'), [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(0),
+      message: { role: 'user', content: 'Run the preview' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(1000),
+      message: { role: 'assistant', content: [
+        { type: 'tool_use', id: 'bg-tool-1', name: 'Bash', input: { command: 'npm run dev', run_in_background: true } },
+      ] } },
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(2000),
+      message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'bg-tool-1', content: 'Command running in background with ID: bg-1' },
+      ] },
+      toolUseResult: { backgroundTaskId: 'bg-1', backgroundOutputPath: join(root, 'bg-1.output') } },
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(3000),
+      message: { role: 'user', content: '<task-notification><tool-use-id>bg-tool-1</tool-use-id><status>completed</status><summary>Dev server ready</summary></task-notification>' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(4000),
+      message: { role: 'assistant', content: [
+        { type: 'tool_use', id: 'bg-tool-2', name: 'Bash', input: { command: 'npm run preview', run_in_background: true } },
+      ] } },
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(5000),
+      message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'bg-tool-2', content: 'Command running in background with ID: bg-2' },
+      ] },
+      toolUseResult: { backgroundTaskId: 'bg-2', backgroundOutputPath: join(root, 'bg-2.output') } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+
+  const record = { pid: process.pid, sessionId, cwd: root, status: 'idle' };
+  const recordPath = join(sessionsDirectory, process.pid + '.json');
+  await writeFile(recordPath, JSON.stringify(record));
+  const stopped = [];
+  const bridge = await loadClaudeConversations(join(root, 'state'), {
+    home, configuredBinary: process.execPath,
+    stopProcess: async (outputPath) => { stopped.push(outputPath); return true; },
+  });
+  bridgeHolder.current = bridge;
+
+  const shell = (await bridge.catalog()).threads.find(item => item.id === threadId);
+  assert.deepEqual(shell.pendingBackgroundTasks, [
+    { taskId: 'bg-tool-2', kind: 'command', description: 'npm run preview' },
+  ]);
+
+  let { projection } = await bridge.detail(threadId);
+  assert.deepEqual(projection.turnItems.filter(item => item.type === 'command_execution')
+    .map(item => item.status), ['completed', 'running']);
+
+  // Background work cannot outlive the session process; a stale task must not hold the phone.
+  await rm(recordPath);
+  assert.deepEqual((await bridge.catalog()).threads.find(item => item.id === threadId)
+    .pendingBackgroundTasks, []);
+  await writeFile(recordPath, JSON.stringify(record));
+
+  await bridge.dispatch({ threadId, type: 'thread.stop' });
+  assert.deepEqual(stopped, [join(root, 'bg-2.output')]);
+  assert.deepEqual((await bridge.catalog()).threads.find(item => item.id === threadId)
+    .pendingBackgroundTasks, []);
+  ({ projection } = await bridge.detail(threadId));
+  assert.deepEqual(projection.turnItems.filter(item => item.type === 'command_execution')
+    .map(item => item.status), ['completed', 'interrupted']);
+});
+
+
