@@ -118,25 +118,30 @@ function compactToolOutput(toolName, output, isError) {
   return truncateText(output, limit)
 }
 
-// Claude writes task notifications either as their own row or wrapped in a system reminder
-// while a turn is busy; the wrapped rows carry no timestamp, so callers detect them early.
-function taskNotification(row, notice) {
+// Claude writes task notifications as their own user row, wrapped in a system reminder, or
+// as a queue-operation whose content is the notification; the wrapped and queued rows carry
+// no message timestamp, so callers detect them before the timestamp check.
+function taskNotification(row) {
   if (row.subtype === 'task_notification') {
     return { toolId: row.tool_use_id, status: row.status, summary: row.summary }
   }
-  if (typeof notice !== 'string' || notice.length === 0) return null
-  if (!notice.startsWith('<task-notification>') &&
-      !(notice.startsWith('<system-reminder>') && notice.includes('<task-notification>'))) return null
+  const text = row.type === 'user'
+    ? textOf(blocks(row.message)).trim()
+    : row.type === 'queue-operation' && typeof row.content === 'string'
+      ? row.content.trim()
+      : ''
+  if (text.length === 0) return null
+  if (!text.startsWith('<task-notification>') &&
+      !(text.startsWith('<system-reminder>') && text.includes('<task-notification>'))) return null
   return {
-    toolId: row.tool_use_id ?? /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(notice)?.[1],
-    status: row.status ?? /<status>([^<]+)<\/status>/.exec(notice)?.[1],
-    summary: row.summary ?? /<summary>([\s\S]*?)<\/summary>/.exec(notice)?.[1],
+    toolId: row.tool_use_id ?? /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(text)?.[1],
+    status: row.status ?? /<status>([^<]+)<\/status>/.exec(text)?.[1],
+    summary: row.summary ?? /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1],
   }
 }
 
 function applyTaskNotification(row, calls) {
-  const notice = row.type === 'user' ? textOf(blocks(row.message)).trim() : ''
-  const notification = taskNotification(row, notice)
+  const notification = taskNotification(row)
   if (!notification) return false
   const item = calls.get(notification.toolId)
   const status = notification.status
@@ -328,8 +333,7 @@ async function readSession(path, id, info, wantedId) {
   for await (const line of lines) {
     const row = parse(line)
     if (row?.sessionId !== id || row.isSidechain) continue
-    const notice = row.type === 'user' ? textOf(blocks(row.message)).trim() : ''
-    const notification = taskNotification(row, notice)
+    const notification = taskNotification(row)
     if (notification) {
       if (notification.toolId && ['completed', 'failed', 'stopped'].includes(notification.status)) {
         activeSubagents.delete(notification.toolId)
