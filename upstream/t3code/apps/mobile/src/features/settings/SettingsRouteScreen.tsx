@@ -117,11 +117,6 @@ const connectionGuides = {
     msg("In MobileLink, open Manage environments and pair the Mac using its connection address and pairing key."),
     msg("Open Chats and select the same project to continue the conversation."),
   ],
-  dsh: [
-    msg("On your Mac, open DeepSeek Harness and enable Mobile access → LAN."),
-    msg("In the MobileLink project on your Mac, run node bridge/harness-setup.mjs pair followed by the Harness local HTTP address. Restart the bridge."),
-    msg("On your phone, open New chat and select DeepSeek Harness on the paired Mac."),
-  ],
   claudeAgent: [
     msg("On your Mac, open a terminal in your project and run claude."),
     msg("Sign in when prompted and send a message to create a Claude Code session."),
@@ -154,7 +149,7 @@ function useConnectionStatusSections(): SettingsListSection[] {
         : { value: gt("Device disconnected"), tone: "muted" as const };
       const driver: string = provider.driver;
       const guide = environmentId.startsWith("mobilecodex-") &&
-        (driver === "codex" || driver === "dsh" || driver === "claudeAgent" || driver === "antigravity")
+        (driver === "codex" || driver === "claudeAgent" || driver === "antigravity")
         ? connectionGuides[driver] : undefined;
       const label = resolveProviderInstanceDisplayName(provider);
       return {

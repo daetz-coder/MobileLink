@@ -9,14 +9,14 @@ const snapshot = () => ({
 });
 
 test("no supplement keeps the same catalog object", async () => {
-  const { mergeShellCatalogs } = await import("../bridge/harness-conversations.mjs");
+  const { mergeShellCatalogs } = await import("../bridge/chat-bridge-core.mjs");
   const base = snapshot();
   assert.equal(mergeShellCatalogs(base), base);
   assert.equal(mergeShellCatalogs(base, null, undefined), base);
 });
 
 test("merges every supplement in one pass", async () => {
-  const { mergeShellCatalogs } = await import("../bridge/harness-conversations.mjs");
+  const { mergeShellCatalogs } = await import("../bridge/chat-bridge-core.mjs");
   const merged = mergeShellCatalogs(
     snapshot(),
     { projects: [{ id: "b" }], threads: [{ id: "t2", updatedAt: at(3) }] },
@@ -27,7 +27,7 @@ test("merges every supplement in one pass", async () => {
 });
 
 test("project-only changes reuse the thread array", async () => {
-  const { mergeShellCatalogs } = await import("../bridge/harness-conversations.mjs");
+  const { mergeShellCatalogs } = await import("../bridge/chat-bridge-core.mjs");
   const base = snapshot();
   const merged = mergeShellCatalogs(base, { projects: [{ id: "b" }], threads: [] });
   assert.notEqual(merged, base);

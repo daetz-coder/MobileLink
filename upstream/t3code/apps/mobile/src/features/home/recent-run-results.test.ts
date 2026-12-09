@@ -103,3 +103,51 @@ it("keeps a read result in review until that run is explicitly accepted", () => 
   const rerun = { ...opened, latestRun: { ...opened.latestRun!, completedAt: "2026-11-29T02:02:00.000Z" } };
   expect(buildRecentChatSections([rerun], {}, reviewed).groups[2]).toHaveLength(1);
 });
+
+it("suppresses unread results while queued messages or a follow-up run are still processing", () => {
+  expect(
+    unseenThreadRunResultAt({
+      ...thread,
+      runtime: { status: "running" } as unknown as EnvironmentThreadShell["runtime"],
+    }),
+  ).toBe(0);
+  expect(
+    unseenThreadRunResultAt({
+      ...thread,
+      source: {
+        queuedMessageCount: 1,
+        activityRunStatus: null,
+      } as unknown as EnvironmentThreadShell["source"],
+    }),
+  ).toBe(0);
+  expect(
+    unseenThreadRunResultAt({
+      ...thread,
+      source: {
+        queuedMessageCount: 0,
+        activityRunStatus: "queued",
+      } as unknown as EnvironmentThreadShell["source"],
+    }),
+  ).toBe(0);
+  expect(
+    unseenThreadRunResultAt({
+      ...thread,
+      latestRun: { ...thread.latestRun, status: "failed" as const },
+      runtime: { status: "failed" } as unknown as EnvironmentThreadShell["runtime"],
+      source: {
+        queuedMessageCount: 1,
+        activityRunStatus: null,
+      } as unknown as EnvironmentThreadShell["source"],
+    }),
+  ).toBe(Date.parse(completedAt));
+  expect(
+    unseenThreadRunResultAt({
+      ...thread,
+      runtime: { status: "completed" } as unknown as EnvironmentThreadShell["runtime"],
+      source: {
+        queuedMessageCount: 0,
+        activityRunStatus: null,
+      } as unknown as EnvironmentThreadShell["source"],
+    }),
+  ).toBe(Date.parse(completedAt));
+});

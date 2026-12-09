@@ -217,14 +217,29 @@ export function dispatchBridgeCommand(command, { id, row, update, kick, touch, l
       return true
     case 'queued-run.edit':
     case 'queued-run.cancel':
-    case 'queued-run.start': {
+    case 'queued-run.start':
+    case 'queued-message.promote-to-steer': {
       const queue = row.data?.queue ?? []
-      const queued = queue.find(job => queueRunId(job) === command.runId)
+      const targetId = command.type === 'queued-message.promote-to-steer' ? command.queuedRunId : command.runId
+      const queued = queue.find(job => queueRunId(job) === targetId)
       if (!queued) throw Error(`The ${label} queue item changed or has already started`)
       if (command.type === 'queued-run.start') {
         if (row.running) throw Error(`${label} already has an active turn`)
         update(id, row, { held: false, last: interruptedJob(row), queue: [queued, ...queue.filter(job => job !== queued)] })
         kick(id)
+        return true
+      }
+      if (command.type === 'queued-message.promote-to-steer') {
+        const nextQueue = [queued, ...queue.filter(job => job !== queued)]
+        if (row.running) {
+          update(id, row, { held: false, queue: nextQueue })
+          row.running.promoteQueued = true
+          row.running.stopping = true
+          row.running.terminate?.()
+        } else {
+          update(id, row, { held: false, last: interruptedJob(row), queue: nextQueue })
+          kick(id)
+        }
         return true
       }
       const editing = command.type === 'queued-run.edit'
@@ -251,4 +266,33 @@ export function paginateDetail({ id, row, turns, running, job, modelSlug, bounde
   const snapshot = { projection, snapshotSequence: nextSequence(), historyCursor,
     hasMoreHistory: Boolean(historyCursor), latestLocalTurnOrdinal: latestOrdinal(projection) }
   return cursor ? snapshot : (running?.permissions?.project(snapshot) ?? snapshot)
+}
+
+export function mergeShellCatalogs(snapshot, ...supplements) {
+  const present = supplements.filter(Boolean)
+  if (present.length === 0) return snapshot
+  let projects = snapshot.projects
+  let threads = snapshot.threads
+  let projectMap = null
+  let threadsChanged = false
+  for (const supplement of present) {
+    if (supplement.projects?.length) {
+      projectMap ??= new Map(projects.map(row => [row.id, row]))
+      for (const row of supplement.projects) {
+        if (!projectMap.has(row.id)) projectMap.set(row.id, row)
+      }
+    }
+    if (supplement.threads?.length) {
+      if (!threadsChanged) {
+        threads = [...snapshot.threads]
+        threadsChanged = true
+      }
+      threads.push(...supplement.threads)
+    }
+  }
+  if (projectMap) projects = [...projectMap.values()]
+  if (!threadsChanged && projects === snapshot.projects) return snapshot
+  if (threadsChanged)
+    threads.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : b.updatedAt < a.updatedAt ? -1 : 0))
+  return { ...snapshot, projects, threads }
 }

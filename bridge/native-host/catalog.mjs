@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { realpath } from "node:fs/promises";
 import { createShellSync } from "../shell-sync.mjs";
-import { mergeShellCatalogs } from "../harness-conversations.mjs";
+import { mergeShellCatalogs } from "../chat-bridge-core.mjs";
 import { nextSequence } from "../t3-desktop.mjs";
 
-// Merges the Codex desktop, Harness, Claude Code, and Antigravity catalogs behind one snapshot.
-export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, readArchivedShell, harness, claude, antigravity, configWatchers }) {
+// Merges the Codex desktop, Claude Code, and Antigravity catalogs behind one snapshot.
+export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, readArchivedShell, claude, antigravity, configWatchers }) {
   let catalogPollTimer = null;
   function syncCatalogPolling() {
     if (catalogWatchers.size > 0 && !catalogPollTimer) {
@@ -48,19 +48,9 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
   antigravity?.onProviderChange?.((provider) => {
     for (const notify of configWatchers) notify({ antigravity: provider });
   });
-  let harnessCatalog, harnessCatalogRead, harnessProvider, harnessProviderRead;
   let claudeCatalog, claudeCatalogRead, claudeRevision, refreshClaudeAfter = 0;
   let antigravityCatalog, antigravityCatalogRead, antigravityRevision, refreshAntigravityAfter = 0;
-  let refreshHarnessAfter = 0, scanDesktopAfter;
-
-  function refreshHarnessProvider() {
-    if (!harness) return;
-    harnessProviderRead ??= harness.providerInfo().then((provider) => {
-      if (!provider || provider.checkedAt === harnessProvider?.checkedAt) return;
-      harnessProvider = provider;
-      for (const notify of configWatchers) notify({ dsh: provider });
-    }).catch(() => {}).finally(() => { harnessProviderRead = undefined; });
-  }
+  let scanDesktopAfter;
 
   const catalog = createShellSync(async () => {
     const client = openDesktop();
@@ -84,7 +74,6 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
       });
       return mergeShellCatalogs(
         { ...snapshot, threads },
-        harnessCatalog,
         claudeCatalog,
         antigravityCatalog,
       );
@@ -129,19 +118,6 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
       });
     }
     if (antigravityStale && antigravityCatalogRead) pendingRevisions.push(antigravityCatalogRead);
-    if (harness && !harnessCatalogRead && Date.now() >= refreshHarnessAfter) {
-      refreshHarnessProvider();
-      harnessCatalogRead = harness.merge({ threads: [], projects: [] }).then((snapshot) => {
-        if (!harnessCatalog && snapshot.threads.length === 0) return;
-        if (isDeepStrictEqual(snapshot, harnessCatalog)) return;
-        harnessCatalog = snapshot;
-        catalog.invalidate?.();
-        for (const schedule of catalogWatchers) schedule();
-      }).catch(() => {}).finally(() => {
-        refreshHarnessAfter = Date.now() + refreshDelay(2_000, 15_000);
-        harnessCatalogRead = undefined;
-      });
-    }
     const readFresh = () => catalog.read().then((snapshot) => {
       lastCatalogSnapshot = snapshot;
       return snapshot;
@@ -211,8 +187,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
 
   return {
     catalog, readCatalog, knownWorkspace, catalogWatchers, detailWatchers,
-    refreshCatalogWatchers, refreshRequestWatchers, refreshHarnessProvider,
-    harnessProvider: () => harnessProvider,
+    refreshCatalogWatchers, refreshRequestWatchers,
     close,
   };
 }

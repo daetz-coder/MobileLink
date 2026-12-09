@@ -17,7 +17,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import * as Dialog from "../../components/ui/Dialog";
 
-type ChatEngine = "codex" | "dsh" | "claude" | "antigravity";
+type ChatEngine = "codex" | "claude" | "antigravity";
 type Picker = "project" | "provider" | "model" | "effort";
 
 type Choice = ListRowContentProps & {
@@ -120,13 +120,11 @@ function PickerSheet(props: {
 
 const engineLabels: Record<ChatEngine, string> = {
   codex: "Codex",
-  dsh: "DeepSeek Harness",
   claude: "Claude Code",
   antigravity: "Antigravity",
 };
 const providerIds = {
   codex: "codex",
-  dsh: "dsh",
   claude: "claudeAgent",
   antigravity: "antigravity",
 } as const;
@@ -194,7 +192,6 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   const config = useEnvironmentServerConfig(selected?.environmentId ?? null);
   const capabilities = config?.environment.capabilities;
   const engines: ChatEngine[] = ["codex"];
-  if (capabilities?.harnessChats) engines.push("dsh");
   if (capabilities?.claudeChats) engines.push("claude");
   if (capabilities?.antigravityChats) engines.push("antigravity");
   const activeEngine = engines.includes(engine) ? engine : "codex";

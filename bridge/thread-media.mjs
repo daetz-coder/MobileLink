@@ -108,7 +108,7 @@ export function desktopToolOutput(item, metadataOnly = true) {
     output = structured != null && Object.keys(structured).length
       ? toolImages(content).length ? { content, structuredContent: structured } : structured
       : content ?? item.error ?? null;
-  } else if (item.type === "harnessTool" || item.type === "claudeTool") {
+  } else if (item.type === "claudeTool") {
     output = item.output;
   } else {
     return item;

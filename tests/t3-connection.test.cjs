@@ -277,21 +277,23 @@ test("steer requests carry the client message id so a retry is not applied twice
   ]);
 });
 
-test("Harness remains available when Codex is offline and the native socket reconnects to Codex", { timeout: 8000 }, async (t) => {
+test("Claude remains available when Codex is offline and the native socket reconnects to Codex", { timeout: 8000 }, async (t) => {
   const { installNativeHost } = await import("../bridge/t3-connection.mjs");
   const { threadShell } = await import("../bridge/t3-desktop.mjs");
   const app = new Hono();
   const cwd = "/fixture";
   const codexId = randomUUID();
-  const harnessThread = threadShell({ id: "dsh:chat", cwd, createdAt: 1, updatedAt: 1, providerInstanceId: "dsh" });
-  const project = { id: harnessThread.projectId, workspaceRoot: cwd, title: "Fixture" };
+  const claudeThread = threadShell({ id: "claude:chat", cwd, createdAt: 1, updatedAt: 1, providerInstanceId: "claudeAgent" });
+  const project = { id: claudeThread.projectId, workspaceRoot: cwd, title: "Fixture" };
   const desktopConnections = [];
   let desktopOnline = false;
   const upgrade = installNativeHost(app, {
     key: "test",
-    harness: {
-      merge: async (base) => ({ ...await base, threads: [harnessThread], projects: [project] }),
-      providerInfo: async () => ({ instanceId: "dsh", checkedAt: "now" }),
+    claude: {
+      catalog: async () => ({ threads: [claudeThread], projects: [project] }),
+      providerInfo: () => ({ instanceId: "claudeAgent", checkedAt: "now" }),
+      onCatalogChange: () => () => {},
+      revision: () => 1,
     },
     queue: { list: async () => [] },
     openDesktop: (_event, closed) => {
@@ -332,7 +334,7 @@ test("Harness remains available when Codex is offline and the native socket reco
   assert.equal(config.value.providers[0].status, "warning");
   const shell = await call("shell", "orchestration.getArchivedShellSnapshot");
   assert.equal(shell._tag, "Success");
-  assert.equal(shell.value.threads[0].id, harnessThread.id);
+  assert.equal(shell.value.threads[0].id, claudeThread.id);
   offlineSocket.close();
   desktopOnline = true;
   const restored = await call("restored", "orchestration.getThreadProjection", { threadId: codexId });
@@ -371,70 +373,6 @@ test("Codex projects child statuses and links from both app-server event formats
   }], []);
   assert.equal(childProjection.nodes[0].kind, "root_turn");
   assert.equal(childProjection.nodes[0].status, "completed");
-});
-
-test("native startup publishes Codex before Harness and replays late Harness rows", { timeout: 8_000 }, async (t) => {
-  const { installNativeHost } = await import("../bridge/t3-connection.mjs");
-  const { threadShell } = await import("../bridge/t3-desktop.mjs");
-  const harnessCatalog = Promise.withResolvers();
-  const harnessProvider = Promise.withResolvers();
-  const codex = { id: "codex-chat", cwd: "/test", createdAt: 1, updatedAt: 1 };
-  const dsh = threadShell({ ...codex, id: "dsh:chat", providerInstanceId: "dsh" });
-  const app = new Hono();
-  const upgrade = installNativeHost(app, {
-    key: "test",
-    harness: { merge: () => harnessCatalog.promise, providerInfo: () => harnessProvider.promise },
-    openDesktop: () => ({
-      close() {},
-      async call(method, params) {
-        if (method === "model/list") return { data: [{ id: "codex", isDefault: true }] };
-        if (method === "thread/list") {
-          assert.equal(params.useStateDbOnly, true);
-          return { data: [codex] };
-        }
-        assert.equal(method, "thread/turns/list");
-        return { data: [] };
-      },
-    }),
-  });
-  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
-  t.after(() => server.close());
-  server.on("upgrade", upgrade);
-  await once(server, "listening");
-  const origin = "127.0.0.1:" + server.address().port;
-  const { ticket } = await (await fetch("http://" + origin + "/api/auth/websocket-ticket/rpc", {
-    method: "POST",
-  })).json();
-  const ws = new WebSocket("ws://" + origin + "/ws?wsTicket=" + ticket);
-  t.after(() => ws.terminate());
-  const frames = [];
-  ws.on("message", (raw) => {
-    frames.push(...(JSON.parse(raw).values ?? []));
-    ws.emit("frames");
-  });
-  async function frame(predicate) {
-    while (!frames.some(predicate)) await once(ws, "frames", { signal: AbortSignal.timeout(5_000) });
-    return frames.find(predicate);
-  }
-  await once(ws, "open");
-  const request = (id, tag, payload = {}) =>
-    ws.send(JSON.stringify({ _tag: "Request", id, tag, payload }));
-
-  request("config", "subscribeServerConfig");
-  const config = await frame((value) => value.type === "snapshot");
-  assert.deepEqual(config.config.providers.map((provider) => provider.instanceId), ["codex"]);
-  request("shell", "orchestration.subscribeShell", { requestCompletionMarker: true });
-  const first = await frame((value) => value.kind === "snapshot");
-  assert.deepEqual(first.snapshot.threads.map((thread) => thread.id), [codex.id]);
-  await frame((value) => value.kind === "synchronized");
-
-  harnessProvider.resolve({ instanceId: "dsh", checkedAt: new Date(0).toISOString() });
-  harnessCatalog.resolve({ threads: [dsh], projects: [] });
-  const providers = await frame((value) => value.type === "providerStatuses");
-  assert.deepEqual(providers.payload.providers.map((provider) => provider.instanceId), ["codex", "dsh"]);
-  const added = await frame((value) => value.kind === "thread.updated");
-  assert.equal(added.thread.id, dsh.id);
-  assert(added.sequence > first.snapshot.snapshotSequence);
 });
 
 test("a mobile shell sees one pending review and forwards the decision to its owner", { timeout: 8_000 }, async (t) => {

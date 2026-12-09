@@ -178,9 +178,9 @@ export function ThreadQueueControl({
     reportFailure: false,
   });
   const macQueue = target.environmentId.startsWith("mobilecodex-");
-  const harnessQueue = macQueue && target.threadId.startsWith("dsh:");
   const claudeQueue = macQueue && target.threadId.startsWith("claude:");
-  const bridgeQueue = harnessQueue || claudeQueue;
+  const antigravityQueue = macQueue && target.threadId.startsWith("antigravity:");
+  const bridgeQueue = claudeQueue || antigravityQueue;
   const connection = useSavedRemoteConnection(macQueue && !inline && !bridgeQueue ? target.environmentId : null);
   const formatTime = useMessageTimeFormatter();
   const shell = useQuietThreadShell(macQueue ? target : null);
@@ -196,11 +196,10 @@ export function ThreadQueueControl({
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
-  const canSendNow = (workflow?.canSendNow ?? false) && !harnessQueue;
+  const canSendNow = workflow?.canSendNow ?? false;
   const canSteer =
-    !claudeQueue &&
-    ((workflow?.canPromoteToSteer ?? false) ||
-      (macQueue && workflow?.activeRun?.status === "running"));
+    (workflow?.canPromoteToSteer ?? false) ||
+    (macQueue && workflow?.activeRun?.status === "running");
   const canChange = canOperate && (!macQueue || shell?.archivedAt == null);
 
   const canAppend = canChange && (bridgeQueue ? shell != null : Boolean(connection?.bearerToken));
@@ -555,7 +554,7 @@ export function ThreadQueueControl({
                 <SymbolView name="trash" size={16} tintColorClassName="accent-foreground-muted" />
               </Pressable>
             ) : null}
-            {readOnly || (claudeQueue && !canSendNow) ? null : (
+            {readOnly ? null : (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt("Send now, queued message {number}", {

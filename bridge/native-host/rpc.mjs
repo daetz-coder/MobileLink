@@ -11,11 +11,11 @@ import { diffThreadProjection, threadEvent } from "./thread-deltas.mjs";
 export function createRpcSocket(host) {
   const {
     openDesktop, requestSources, bridgeFor, isBridgeThread, readUsage, usageError,
-    refreshUsageAccounts, models, invalidateModels, harness, claude, antigravity,
-    harnessProvider: readHarnessProvider, claudeProvider, withUsageLimits, privateEndpoints, knownWorkspace,
+    refreshUsageAccounts, models, invalidateModels, claude, antigravity,
+    claudeProvider, withUsageLimits, privateEndpoints, knownWorkspace,
     signedAssets, uploads, pins, queue, withCodexModelSettings, threadSearch, catalog,
     readCatalog, catalogWatchers, detailWatchers, configWatchers, refreshRequestWatchers,
-    refreshHarnessProvider, detailVersions, detailHash, detailFingerprint, rememberDetail,
+    detailVersions, detailHash, detailFingerprint, rememberDetail,
     compactSnapshot, shell, detail, environment, auth, takeTicket,
   } = host;
   const sockets = new WebSocketServer({
@@ -319,13 +319,11 @@ export function createRpcSocket(host) {
               streams.set(id, configStream);
             }
             if (refreshing && payload.refreshModels) invalidateModels();
-            if (!refreshing) refreshHarnessProvider();
-            const [codexModels, providerInfo, antigravityProvider, directEndpoints] = await Promise.all([
+            const [codexModels, antigravityProvider, directEndpoints] = await Promise.all([
               models(client).catch((error) => {
-                if (!harness && !claude && !antigravity) throw error;
+                if (!claude && !antigravity) throw error;
                 return [];
               }),
-              refreshing ? harness?.providerInfo(payload.refreshModels === true) : undefined,
               antigravity?.providerInfo(refreshing && payload.refreshModels === true),
               refreshing ? undefined : privateEndpoints(),
             ]);
@@ -340,10 +338,8 @@ export function createRpcSocket(host) {
               checkedAt: new Date().toISOString(),
               models: codexModels,
             };
-            const dsh = providerInfo ?? readHarnessProvider();
             const providers = withUsageLimits([
               provider,
-              ...(dsh ? [dsh] : []),
               ...(claudeProvider ? [claudeProvider] : []),
               ...(antigravityProvider ? [antigravityProvider] : []),
             ]);
@@ -381,9 +377,8 @@ export function createRpcSocket(host) {
                 otlpTracesEnabled: false,
                 otlpMetricsEnabled: false,
               },
-              settings: harness || claude || antigravity ? { providerInstances: {
+              settings: claude || antigravity ? { providerInstances: {
                 codex: { driver: "codex", enabled: true },
-                ...(harness ? { dsh: { driver: "dsh", enabled: true, displayName: "DeepSeek Harness" } } : {}),
                 ...(claude ? { claudeAgent: { driver: "claudeAgent", enabled: true, displayName: "Claude Code" } } : {}),
                 ...(antigravity ? { antigravity: { driver: "antigravity", enabled: true, displayName: "Antigravity" } } : {}),
               } } : {},
@@ -395,19 +390,15 @@ export function createRpcSocket(host) {
             if (tag === "server.getConfig") return result(id, config);
             if (streams.get(id) !== configStream) return;
             chunk(id, { version: 1, type: "snapshot", config });
-            let currentDsh = dsh;
             let currentAntigravity = antigravityProvider;
             notify = (update) => {
-              if (update?.dsh) currentDsh = update.dsh;
-              else if (update?.antigravity) currentAntigravity = update.antigravity;
-              else if (update?.instanceId === "dsh") currentDsh = update;
+              if (update?.antigravity) currentAntigravity = update.antigravity;
               else if (update?.instanceId === "antigravity") currentAntigravity = update;
               chunk(id, {
                 version: 1,
                 type: "providerStatuses",
                 payload: { providers: withUsageLimits([
                   provider,
-                  ...(currentDsh ? [currentDsh] : []),
                   ...(claudeProvider ? [claudeProvider] : []),
                   ...(currentAntigravity ? [currentAntigravity] : []),
                 ]) },

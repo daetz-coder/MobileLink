@@ -309,7 +309,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       states: uploadStates,
     });
   const currentModelSelection = props.selectedThread.modelSelection;
-  const isHarness = currentModelSelection.instanceId === "dsh";
   const isClaudeBridge = props.selectedThread.id.startsWith("claude:");
   const bridgeCapabilities = props.serverConfig?.environment.capabilities;
   const canPickFiles = props.environmentId.startsWith("mobilecodex-") &&
@@ -649,11 +648,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         {currentModelSelection.options?.find(({ id }) => id === "reasoningEffort")?.value
           ? ` · ${currentModelSelection.options.find(({ id }) => id === "reasoningEffort")?.value}` : ""}
       </Text>
-    </View>
-  ) : isHarness && !selectedProviderStatus?.models.length ? (
-    <View accessible accessibilityLabel="DSH" className="shrink-0 flex-row items-center gap-1.5 px-2">
-      <ProviderIcon provider="dsh" />
-      {compactEditor.isExpanded ? <Text className="text-xs text-foreground-muted">DSH</Text> : null}
     </View>
   ) : (
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>

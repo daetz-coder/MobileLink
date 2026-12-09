@@ -506,7 +506,6 @@ class T3WorkspaceNavigationView(
   }
 
   private fun tabTitle(tab: String) = tabTitles[tab] ?: when (tab) {
-    "dsh" -> "DSH"
     "recent" -> "Recent"
     "threads" -> "Chats"
     "pullRequests" -> "Pulls"
@@ -522,7 +521,6 @@ class T3WorkspaceNavigationView(
   @Composable
   private fun tabIconPainter(tab: String, outlined: Boolean = false) = painterResource(
     when (tab) {
-      "dsh" -> R.drawable.t3_dsh
       "recent" -> R.drawable.t3_recent
       "threads" -> if (outlined) R.drawable.t3_chats_outline else R.drawable.t3_chats
       "pullRequests" -> R.drawable.t3_pull_requests

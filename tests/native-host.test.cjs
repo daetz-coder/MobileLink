@@ -239,9 +239,7 @@ test("server config subscriptions obey the stream cap", async () => {
     openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
     models: async () => [],
     privateEndpoints: () => [],
-    refreshHarnessProvider: () => {},
     withUsageLimits: (providers) => providers,
-    harnessProvider: () => null,
     environment: { environmentId: "env-test", label: "Test", platform: { os: "test", arch: "test" } },
     auth: { sessionCookieName: "mc_owner" },
   });

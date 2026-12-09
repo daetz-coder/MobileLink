@@ -40,7 +40,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
-import { Platform, Pressable, Text as RNText, useWindowDimensions, View } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text as RNText, useWindowDimensions, View } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -728,6 +728,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly activationKey?: string;
   readonly searchMatch?: EnvironmentThreadSearchMatch;
   readonly searchQuery?: string;
+  readonly highlightOpacity?: Animated.Value;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
@@ -1529,6 +1530,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           { marginLeft: projectThreadIndent, minHeight: 42, justifyContent: "center" },
         ]}
       >
+        {props.highlightOpacity ? (
+          <Animated.View
+            pointerEvents="none"
+            accessible={false}
+            style={[StyleSheet.absoluteFill, { opacity: props.highlightOpacity }]}
+          >
+            <View className="mx-2 flex-1 rounded-xl bg-thread-selected" />
+          </Animated.View>
+        ) : null}
         {sidebarPane ? (
           fadedCardContent
         ) : (
@@ -1556,6 +1566,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }}
         style={[rowAppearance.style, { marginLeft: projectThreadIndent }]}
       >
+        {props.highlightOpacity ? (
+          <Animated.View
+            pointerEvents="none"
+            accessible={false}
+            style={[StyleSheet.absoluteFill, { opacity: props.highlightOpacity }]}
+          >
+            <View className="mx-2 flex-1 rounded-xl bg-thread-selected" />
+          </Animated.View>
+        ) : null}
         <View
           className={cn(
             THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,

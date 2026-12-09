@@ -40,7 +40,7 @@ test("search includes paginated provider history and counts repeated boundary ro
   const message = (messageId, text) => ({ item: { type: "user_message", messageId, text } });
   const rows = [
     { visibleTurnItems: [message("boundary", "Needle at page edge"), message("recent", "Most recent note")] },
-    { visibleTurnItems: [message("earliest", "Needle in older DSH history"), message("boundary", "Needle at page edge")] },
+    { visibleTurnItems: [message("earliest", "Needle in older Claude history"), message("boundary", "Needle at page edge")] },
   ];
   const reader = threadSearchReader(async (_id, _client, cursor = null) => {
     cursors.push(cursor);
@@ -48,7 +48,7 @@ test("search includes paginated provider history and counts repeated boundary ro
       ? { historyCursor: "older", projection: rows[0] }
       : { historyCursor: "older", projection: rows[1] }; // Stop on a repeated cursor.
   });
-  const thread = { id: "dsh:chat", status: "idle", updatedAt: "v1", projectId: "project" };
+  const thread = { id: "claude:chat", status: "idle", updatedAt: "v1", projectId: "project" };
   const { matches } = await reader.search([thread], { query: "needle" }, new AbortController().signal);
   assert.equal(matches[0].hits, 2);
   const found = await reader.find(thread, { query: "needle" }, 10);

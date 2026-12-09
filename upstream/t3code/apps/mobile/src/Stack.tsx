@@ -44,7 +44,6 @@ import { ThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import { ExistingThreadSettingsRouteScreen } from "./features/threads/ThreadSettingsSheet";
-import { HarnessScreen } from "./features/harness/HarnessScreen";
 import { NewTaskProjectRouteScreen } from "./features/threads/NewTaskRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
@@ -297,11 +296,6 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ArchivedThreads: createNativeStackScreen({
       screen: ArchivedThreadsRouteScreen,
       linking: { path: "archived-threads", alias: ["settings/archive"] },
-      options: pageRoute(),
-    }),
-    Harness: createNativeStackScreen({
-      screen: HarnessScreen,
-      linking: "harness/:environmentId",
       options: pageRoute(),
     }),
     NewTaskProject: createNativeStackScreen({

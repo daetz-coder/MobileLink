@@ -1,4 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  backgroundWorkHoldsCompletion,
+  monitorHoldsWakeCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -10,7 +14,33 @@ import {
 type RecentRunThread = Pick<
   EnvironmentThreadShell,
   "archivedAt" | "deletedAt" | "latestRun" | "lastVisitedAt"
->;
+> &
+  Partial<Pick<EnvironmentThreadShell, "runtime" | "source" | "pendingBackgroundTasks">>;
+
+function isActiveRunStatus(status: string | null | undefined): boolean {
+  return (
+    status === "queued" ||
+    status === "preparing" ||
+    status === "starting" ||
+    status === "running" ||
+    status === "waiting"
+  );
+}
+
+function hasUnfinishedQueuedWork(thread: RecentRunThread): boolean {
+  if (
+    isActiveRunStatus(thread.source?.activityRunStatus) ||
+    isActiveRunStatus(thread.runtime?.status)
+  ) {
+    return true;
+  }
+  if (thread.latestRun?.status === "completed") {
+    if ((thread.source?.queuedMessageCount ?? 0) > 0) return true;
+    if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return true;
+    if (thread.source != null && monitorHoldsWakeCompletion(thread.source)) return true;
+  }
+  return false;
+}
 
 export function threadRunResultAt(thread: Pick<RecentRunThread, "latestRun">): number {
   const run = thread.latestRun;
@@ -24,6 +54,7 @@ export function threadRunResultAt(thread: Pick<RecentRunThread, "latestRun">): n
 
 export function unseenThreadRunResultAt(thread: RecentRunThread, localReadThrough = 0): number {
   if (thread.archivedAt || thread.deletedAt) return 0;
+  if (hasUnfinishedQueuedWork(thread)) return 0;
   const endedAt = threadRunResultAt(thread);
   const readThrough =
     thread.lastVisitedAt === undefined

@@ -1608,7 +1608,7 @@ export async function loadAntigravityConversations(state, {
       if (remoteConversationId) acpHistories.delete(remoteConversationId)
       await index(true)
       update(id, row, {
-        held: status !== 'completed',
+        held: status !== 'completed' && !running.promoteQueued,
         ...(remoteConversationId ? { conversationId: remoteConversationId } : {}),
         turns: nextTurns,
         last: { ...job, status, endedAt: timestamp(), error },
@@ -1618,7 +1618,7 @@ export async function loadAntigravityConversations(state, {
       revision++
       notify(id, true)
     }
-    if (status === 'completed') kick(id)
+    if (status === 'completed' || running.promoteQueued) kick(id)
   }
 
   function kick(id) {

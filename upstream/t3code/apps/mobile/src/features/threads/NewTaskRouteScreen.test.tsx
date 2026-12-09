@@ -16,7 +16,6 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({
     environment: {
       capabilities: {
-        harnessChats: harness.harnessAvailable,
         claudeChats: harness.claudeAvailable,
       },
     },
@@ -106,7 +105,6 @@ vi.mock("../../components/ui/AppText", () => ({
 }));
 it.each([
   { engine: "codex", folderProjectKey: undefined, environmentId: "e" },
-  { engine: "dsh", folderProjectKey: undefined, environmentId: "e" },
   { engine: "claude", folderProjectKey: "other-mac:p", environmentId: "other-mac" },
   {
     engine: "codex",
@@ -117,7 +115,6 @@ it.each([
 ])(
   "creates a $engine chat on $environmentId",
   async ({ engine, folderProjectKey, environmentId, chooseModel }) => {
-    harness.harnessAvailable = engine === "dsh";
     harness.claudeAvailable = engine === "claude";
     harness.hasModels = chooseModel === true;
     harness.dispatch.mockClear();
@@ -151,7 +148,7 @@ it.each([
         expect(
           el.querySelector(`[data-provider="${engine === "claude" ? "claudeAgent" : engine}"]`),
         ).not.toBeNull();
-        await click(engine === "dsh" ? "DeepSeek Harness" : "Claude Code");
+        await click("Claude Code");
       }
       if (chooseModel) {
         await click("Model, Default Codex");

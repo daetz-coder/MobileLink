@@ -12,7 +12,7 @@
   <p>
     <a href="#引擎支持"><img alt="Codex 桌面会话" src="https://img.shields.io/badge/Codex-%E6%A1%8C%E9%9D%A2%E4%BC%9A%E8%AF%9D-dde8da?labelColor=263d33"></a>
     <a href="docs/setup.md#claude-code-原生对话"><img alt="Claude Code 开发版" src="https://img.shields.io/badge/Claude%20Code-%E5%BC%80%E5%8F%91%E7%89%88-e8d9c8?labelColor=54463a"></a>
-    <a href="#引擎支持"><img alt="DeepSeek Harness 会话" src="https://img.shields.io/badge/DeepSeek%20Harness-%E4%BC%9A%E8%AF%9D-dce7ee?labelColor=334a60"></a>
+    <a href="#引擎支持"><img alt="Codex 与 Claude Code 会话" src="https://img.shields.io/badge/Codex%20%26%20Claude-%E4%BC%9A%E8%AF%9D-dce7ee?labelColor=334a60"></a>
     <a href="docs/setup.md#手机连接同一台-mac"><img alt="在自己的 Mac 上运行" src="https://img.shields.io/badge/Bridge-%E8%87%AA%E6%89%98%E7%AE%A1-dde8da?labelColor=263d33"></a>
   </p>
   <p>
@@ -32,7 +32,7 @@
 
 ## 我们做 MobileLink，就是为了解决这几种情况
 
-1. **一个项目用了好几个 Agent**，打开同一个项目页，就能看 Codex、Claude Code 和 DeepSeek Harness（DSH）各自的进度。
+1. **一个项目用了好几个 Agent**，打开同一个项目页，就能看 Codex、Claude Code 和 Antigravity 各自的进度。
 2. **Mac 上聊到一半**，出门后打开手机里的原对话，就能接着说。
 3. **上一条还在跑**，下一条可以先排上，Mac 上已经排好的 Codex 指令也能在执行前从手机修改或撤回。
 4. **任务做完了**，手机上可以看代码改动和记录到的测试结果，也能带着分支、改动和测试记录交给另一个 Agent 复核。
@@ -83,9 +83,8 @@
 | --- | --- | --- |
 | Codex | 读历史和工具输出、在已有会话发送文本或附件、停止当前轮，编辑或撤回桌面已排队的指令 | 连接桌面共享后台。旧版设置中保存的队列只读；编辑已发送消息会追加更正并保留原文 |
 | Claude Code | 读取本地历史、续聊并发送附件、处理交互审批、停止当前轮，编辑或撤回待处理文本 | Mac 已配置 Claude Code；手机轮次默认完全访问，可在对话设置里切换监督、自动接受编辑或自动 |
-| DeepSeek Harness | 从同一项目列表新建或继续对话、编辑或撤回待处理文本、处理单次审批 | 先在 Mac 开启局域网移动访问并配对。附件通过 Mac 上的文件路径提供给引擎 |
 
-Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 socket、Claude Code CLI 和 Harness 局域网网关。手机订阅项目与会话更新；打开消息中的文件链接时，服务只读取该会话工作区内的文件。[引擎配对与连接说明](docs/setup.md)
+Mac 桥接服务默认监听 `127.0.0.1:3773`，分别连接 Codex 桌面共享 socket、Claude Code CLI 和 Antigravity。手机订阅项目与会话更新；打开消息中的文件链接时，服务只读取该会话工作区内的文件。[引擎配对与连接说明](docs/setup.md)
 
 ## 统一分发
 
@@ -155,6 +154,6 @@ Android 调试使用 USB 真机，先用 `adb devices -l` 确认设备在线且�
 ## 相关项目与致谢
 
 - 感谢 **T3 Tools 和 T3 Code 社区**提供原生客户端、会话与连接运行时、WorkLog 和 Markdown 样式，MobileLink 在这个基础上独立维护手机端和 Mac 桥接服务。[上游源码基线](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [MobileLink 桌面队列实现](bridge/desktop-queue.cjs)
-- 感谢 **Codex、Claude Code 和 DeepSeek Harness** 提供 Mac 上的开发工具，也感谢 **Tailscale** 为自建连接提供支持。[外部集成说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
+- 感谢 **Codex、Claude Code 和 Antigravity** 提供 Mac 上的开发工具，也感谢 **Tailscale** 为自建连接提供支持。[外部集成说明](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
 - **Yep Anywhere** 是同类项目参考，也关注离开桌面后如何继续开发会话。[Yep Anywhere](https://github.com/kzahel/yepanywhere#features)
 - 感谢 **markdown-it、Hono、React、React Native、Expo** 和其他依赖的维护者与贡献者，为消息渲染、服务端和移动端提供了基础。[完整致谢与许可说明](THIRD-PARTY-NOTICES.md)

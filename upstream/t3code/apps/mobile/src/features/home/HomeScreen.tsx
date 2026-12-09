@@ -11,6 +11,9 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { useReducedMotion } from "react-native-reanimated";
+import { localThreadResultReadsAtom } from "../../state/thread-result-reads";
+import { unseenThreadRunResultAt } from "./recent-run-results";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
 import {
   type EnvironmentProject,
@@ -30,6 +33,7 @@ import {
   type ComponentProps,
 } from "react";
 import {
+  Animated,
   Platform,
   ScrollView,
   useWindowDimensions,
@@ -461,6 +465,58 @@ export function HomeScreen(props: HomeScreenProps) {
     onSelectThread(thread);
   };
   useThreadJumpShortcuts(threadListV2Items, selectThread, props.onSelectPendingTask);
+  const localReads = useAtomValue(localThreadResultReadsAtom);
+  const [highlightedThreadKey, setHighlightedThreadKey] = useState<string | null>(null);
+  const [highlightOpacity] = useState(() => new Animated.Value(1));
+  const reduceMotion = useReducedMotion();
+  const unreadJumpRequest = workspace?.unreadJumpRequest ?? 0;
+  const lastHandledUnreadJumpRef = useRef(unreadJumpRequest);
+  const highlightFadeRef = useRef<Animated.CompositeAnimation | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears highlight animation on unmount
+  useEffect(() => () => highlightFadeRef.current?.stop(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to and highlights the first unread thread on double-tap of Chats
+  useEffect(() => {
+    if (!props.visible || unreadJumpRequest <= lastHandledUnreadJumpRef.current) return;
+    lastHandledUnreadJumpRef.current = unreadJumpRequest;
+    const index = threadListV2Items.findIndex(
+      (item) =>
+        item.type === "v2-thread" &&
+        unseenThreadRunResultAt(
+          item.item.thread,
+          localReads[scopedThreadKey(item.item.thread.environmentId, item.item.thread.id)],
+        ) > 0,
+    );
+    if (index === -1) return;
+    const target = threadListV2Items[index]!;
+    void listRef.current?.scrollToIndex({
+      index,
+      viewPosition: 0.25,
+      animated: !reduceMotion,
+    });
+    highlightFadeRef.current?.stop();
+    setHighlightedThreadKey(target.key);
+    highlightOpacity.setValue(1);
+    const fade = Animated.timing(highlightOpacity, {
+      toValue: 0,
+      delay: 500,
+      duration: reduceMotion ? 0 : 650,
+      useNativeDriver: true,
+      isInteraction: false,
+    });
+    highlightFadeRef.current = fade;
+    fade.start(({ finished }) => {
+      if (finished) {
+        setHighlightedThreadKey((current) => (current === target.key ? null : current));
+      }
+    });
+  }, [
+    highlightOpacity,
+    localReads,
+    props.visible,
+    reduceMotion,
+    threadListV2Items,
+    unreadJumpRequest,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
     if (swipeEnabled) activateVisibleRows(threadListV2Items);
@@ -589,7 +645,6 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
         pinningSupported={
               pinningEnvironmentIds.has(thread.environmentId) ||
-              (thread.modelSelection.instanceId === "dsh" && thread.id.startsWith("dsh:")) ||
               (thread.modelSelection.instanceId === "claudeAgent" && thread.id.startsWith("claude:"))
             }
         autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
@@ -611,6 +666,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}
         activationKey={item.key}
+        highlightOpacity={item.key === highlightedThreadKey ? highlightOpacity : undefined}
       />
     );
   };
@@ -620,6 +676,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ExtraData = useMemo(
     () => ({
       activeNewTask,
+      highlightedThreadKey,
       projectByKey,
       projectTitleByProjectKey: v2ProjectTitleByProjectKey,
       listEnvironments,
@@ -631,6 +688,7 @@ export function HomeScreen(props: HomeScreenProps) {
     }),
     [
       activeNewTask,
+      highlightedThreadKey,
       projectByKey,
       v2ProjectTitleByProjectKey,
       listEnvironments,

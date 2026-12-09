@@ -209,9 +209,7 @@ async function deepSeekBalance(key) {
 }
 
 export function usageAccountReader({
-  openDesktop, claude, harness, antigravity, key = (process.env.MOBILELINK_DEEPSEEK_API_KEY ?? process.env.MOBILECODEX_DEEPSEEK_API_KEY),
-  goKey = (process.env.MOBILELINK_OPENCODE_GO_API_KEY ?? process.env.MOBILECODEX_OPENCODE_GO_API_KEY),
-  dshHome = process.env.DSH_HOME || join(homedir(), '.dsh'),
+  openDesktop, claude, antigravity,
 }) {
   let current = {}, updated = 0, pending
   const unavailable = reason => ({ checkedAt: checkedAt(), windows: [], unavailable: { reason } })
@@ -224,7 +222,6 @@ export function usageAccountReader({
     refresh() {
       if (Date.now() - updated < 60_000) return Promise.resolve(current)
       if (pending) return pending
-      const dshCredential = harness || goKey ? readGoCredential(dshHome, goKey) : null
       const goProbes = new Map()
       // One key answers for both providers; probe once and tag each caller's windows.
       const goLimits = (credential, providerIds) => {
@@ -242,21 +239,10 @@ export function usageAccountReader({
         }),
         ...(claude ? [read('claudeAgent', async () => {
           const credential = await claude.goCredential?.()
-          if (credential) {
-            const limits = await goLimits(credential)
-            return credential === await dshCredential?.catch(() => undefined)
-              ? { ...limits, sharedWith: 'dsh' }
-              : limits
-          }
+          if (credential) return goLimits(credential)
           const windows = claudeLimits(await claude.usageReport?.())
           return windows ? { windows } : { windows: [], unavailable: { reason: 'unsupported' },
             externalUsage: { label: 'Claude Code', url: 'https://claude.ai/settings/usage' } }
-        })] : []),
-        ...(harness || key || goKey ? [read('dsh', async () => {
-          const credential = await dshCredential
-          if (credential) return goLimits(credential, ['opencode-go'])
-          if (key) return { windows: [], balances: await deepSeekBalance(key) }
-          return { windows: [], unavailable: { reason: 'unsupported' } }
         })] : []),
         ...(antigravity ? [read('antigravity', async () => {
           const windows = antigravityLimits(await antigravity.usageReport?.())

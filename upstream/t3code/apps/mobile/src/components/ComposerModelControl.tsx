@@ -44,7 +44,7 @@ export function ComposerModelControl(props: {
   const badge = props.modelOption?.providerBadge;
   const instanceId = props.selection?.instanceId;
   const iconProvider =
-    instanceId === "dsh" || instanceId === "codex"
+    instanceId === "codex"
       ? instanceId
       : (props.modelOption?.providerDriver ?? props.provider);
   const label = props.modelOption?.label ?? props.selection?.model ?? gt("Choose model");

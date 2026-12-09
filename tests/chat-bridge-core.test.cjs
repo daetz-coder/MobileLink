@@ -75,3 +75,54 @@ test("bounded detail pages keep only the requested turns and page back by cursor
   assert.equal(page({ bounded: false }).projection.runs.length, 10);
   assert.equal(page({ bounded: true }).projection.runs.length, 10);
 });
+
+test("dispatchBridgeCommand promotes queued messages to steer immediately", async () => {
+  const { dispatchBridgeCommand } = await import("../bridge/chat-bridge-core.mjs");
+  const { queueRunId } = await import("../bridge/t3-desktop.mjs");
+  const first = { id: "q-1", requestId: "req-1", text: "first" };
+  const second = { id: "q-2", requestId: "req-2", text: "second" };
+  let terminated = false;
+  let kicked = 0;
+  const row = {
+    running: {
+      turn: { id: "turn-1" },
+      stopping: false,
+      promoteQueued: false,
+      terminate: () => {
+        terminated = true;
+      },
+    },
+    data: { held: true, queue: [first, second] },
+  };
+  const update = (_id, target, patch) => {
+    target.data = { ...target.data, ...patch };
+  };
+  const handled = dispatchBridgeCommand(
+    {
+      type: "queued-message.promote-to-steer",
+      queuedRunId: queueRunId(second),
+      targetRunId: "turn-1",
+    },
+    { id: "thread", row, update, kick: () => { kicked++; }, touch: () => {}, label: "Test" },
+  );
+  assert.equal(handled, true);
+  assert.equal(row.data.held, false);
+  assert.deepEqual(row.data.queue, [second, first]);
+  assert.equal(row.running.promoteQueued, true);
+  assert.equal(row.running.stopping, true);
+  assert.equal(terminated, true);
+  assert.equal(kicked, 0);
+
+  row.running = null;
+  const handledIdle = dispatchBridgeCommand(
+    {
+      type: "queued-message.promote-to-steer",
+      queuedRunId: queueRunId(first),
+      targetRunId: "turn-1",
+    },
+    { id: "thread", row, update, kick: () => { kicked++; }, touch: () => {}, label: "Test" },
+  );
+  assert.equal(handledIdle, true);
+  assert.deepEqual(row.data.queue, [first, second]);
+  assert.equal(kicked, 1);
+});

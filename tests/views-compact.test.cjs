@@ -17,12 +17,12 @@ test("bridge threads keep their turn items in compacted snapshots", async () => 
   const { createThreadViews } = await import("../bridge/native-host/views.mjs");
   const views = createThreadViews({
     openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
-    queue: {}, pins: null, harness: null, claude: null, antigravity: null,
+    queue: {}, pins: null, claude: null, antigravity: null,
     bridgeFor: () => null,
-    isBridgeThread: (id) => ["antigravity:", "claude:", "dsh:"].some((prefix) => id?.startsWith(prefix)),
+    isBridgeThread: (id) => ["antigravity:", "claude:"].some((prefix) => id?.startsWith(prefix)),
     defaultModel: async () => "default",
   });
-  for (const id of ["antigravity:203220a5-08ab-41e9-b3bf-cc202e3931c9", "claude:abc", "dsh:abc"]) {
+  for (const id of ["antigravity:203220a5-08ab-41e9-b3bf-cc202e3931c9", "claude:abc"]) {
     const input = snapshot(id, "completed");
     const output = views.compactSnapshot(input, true);
     assert.equal(output, input, id + " should not be compacted");
@@ -34,7 +34,7 @@ test("desktop threads still drop locally visible turn items", async () => {
   const { createThreadViews } = await import("../bridge/native-host/views.mjs");
   const views = createThreadViews({
     openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
-    queue: {}, pins: null, harness: null, claude: null, antigravity: null,
+    queue: {}, pins: null, claude: null, antigravity: null,
     bridgeFor: () => null,
     isBridgeThread: () => false,
     defaultModel: async () => "default",
@@ -49,7 +49,7 @@ test("snapshots are left alone when the client did not ask for compaction", asyn
   const { createThreadViews } = await import("../bridge/native-host/views.mjs");
   const views = createThreadViews({
     openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
-    queue: {}, pins: null, harness: null, claude: null, antigravity: null,
+    queue: {}, pins: null, claude: null, antigravity: null,
     bridgeFor: () => null,
     isBridgeThread: () => false,
     defaultModel: async () => "default",

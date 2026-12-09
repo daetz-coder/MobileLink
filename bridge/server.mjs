@@ -10,11 +10,8 @@ import { desktopClient } from './t3-desktop.mjs'
 import { installNativeHost } from './t3-connection.mjs'
 import { installSignedThreadAssets } from './thread-assets.mjs'
 import { installThreadUploads } from './thread-uploads.mjs'
-import { loadHarnessClient } from './harness-client.mjs'
-import { harnessConversations } from './harness-conversations.mjs'
 import { loadClaudeConversations } from './claude-conversations.mjs'
 import { loadAntigravityConversations } from './antigravity-conversations.mjs'
-import { discoverHarness } from './harness.mjs'
 import queue from './desktop-queue.cjs'
 import { resolveStateDir } from './state-dir.mjs'
 
@@ -69,14 +66,6 @@ app.use('/api/*',async(c,next)=>{
   await next()
 })
 app.get('/api/session', c=>c.json({ok:true}))
-app.get('/api/mobilecodex/harness', async c => {
-  try {
-    const entry = await discoverHarness(process.env.DSH_HOME || join(homedir(), '.dsh'))
-    return entry ? c.json(entry) : c.json({error:'请在这台 Mac 的 Harness 移动访问中启用 FRP。'}, 404)
-  } catch {
-    return c.json({error:'无法读取这台 Mac 的 Harness FRP 配置。'}, 503)
-  }
-})
 let queueConnection
 const desktopQueue=queue.createDesktopQueue({
   submissionsPath:join(state,'queue-submissions'),
@@ -93,20 +82,13 @@ const desktopQueue=queue.createDesktopQueue({
   },
 })
 queue.installDesktopQueueRoutes(app,{queue:desktopQueue})
-let harness
-try {
-  const client = await loadHarnessClient(state)
-  if (client) harness = harnessConversations(client)
-} catch {
-  console.error('Unable to load the local Harness bridge credential')
-}
 const claude = await loadClaudeConversations(state).catch(() => {
   console.error('Unable to load the local Claude Code bridge')
 })
 const antigravity = await loadAntigravityConversations(state).catch(() => {
   console.error('Unable to load the local Antigravity bridge')
 })
-const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,harness,claude,antigravity,signedAssets,uploads,state})
+const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,claude,antigravity,signedAssets,uploads,state})
 const server = serve({fetch:app.fetch,hostname:'127.0.0.1',port})
 server.on('upgrade',(req,socket,head)=>{
   if(upgradeNative(req,socket,head))return

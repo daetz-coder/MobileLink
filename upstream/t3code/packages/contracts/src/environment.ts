@@ -88,7 +88,6 @@ export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
-  harnessChats: Schema.optionalKey(Schema.Boolean),
   claudeChats: Schema.optionalKey(Schema.Boolean),
   antigravityChats: Schema.optionalKey(Schema.Boolean),
   mobileCodexWorkspace: Schema.optionalKey(Schema.Boolean),

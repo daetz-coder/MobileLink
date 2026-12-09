@@ -12,7 +12,7 @@
   <p>
     <a href="#supported-agents"><img alt="Codex desktop conversations" src="https://img.shields.io/badge/Codex-desktop%20chats-dde8da?labelColor=263d33"></a>
     <a href="docs/setup.md#claude-code-原生对话"><img alt="Claude Code development build" src="https://img.shields.io/badge/Claude%20Code-development-e8d9c8?labelColor=54463a"></a>
-    <a href="#supported-agents"><img alt="DeepSeek Harness conversations" src="https://img.shields.io/badge/DeepSeek%20Harness-chats-dce7ee?labelColor=334a60"></a>
+    <a href="#supported-agents"><img alt="Codex and Claude Code conversations" src="https://img.shields.io/badge/Codex%20%26%20Claude-chats-dce7ee?labelColor=334a60"></a>
     <a href="docs/setup.md#手机连接同一台-mac"><img alt="Self-hosted bridge on your Mac" src="https://img.shields.io/badge/Bridge-self--hosted-dde8da?labelColor=263d33"></a>
   </p>
   <p>
@@ -32,7 +32,7 @@ Say you leave Codex fixing a bug and Claude Code running tests on your Mac. You 
 
 ## What you can do
 
-1. **See several agents in one project.** Follow Codex, Claude Code, and DeepSeek Harness (DSH) from the same project page.
+1. **See several agents in one project.** Follow Codex, Claude Code, and Antigravity from the same project page.
 2. **Pick up a Mac conversation on your phone.** Open the original chat and continue where you left off.
 3. **Queue the next instruction while one is running.** Edit or cancel an instruction queued in Codex on your Mac before it starts.
 4. **Review a finished task on your phone.** Inspect code changes and recorded test results, or ask another agent to review with the branch, changed-file list, and test records filled in.
@@ -81,9 +81,8 @@ This table describes a development build with all three adapters.
 | --- | --- | --- |
 | Codex | Read chat history and tool output, send text or attachments in an existing chat, stop the current turn, and edit or cancel instructions queued on the desktop | Connect to the shared desktop backend. Legacy settings-based queues are read-only. Editing a sent message adds a correction and preserves the original. |
 | Claude Code | Read local history, resume conversations with attachments, handle interactive approvals, stop the current turn, and edit or cancel queued text | Configure Claude Code on the Mac; phone turns default to full access and can switch to supervised, auto-accept edits, or auto in the chat settings. |
-| DeepSeek Harness | Start or resume a conversation from the same project list, edit or cancel queued text, and handle one-time approvals | Enable LAN mobile access in Harness and pair on the Mac. Attachments are passed to the agent as paths on the Mac. |
 
-The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, or Harness LAN gateway. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and connection setup (Chinese)](docs/setup.md)
+The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, or Antigravity. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and connection setup (Chinese)](docs/setup.md)
 
 ## Builds and distribution
 
@@ -153,6 +152,6 @@ Use a physical Android device connected over USB. Confirm it is authorized and o
 ## Credits
 
 - Thanks to **T3 Tools and the T3 Code community** for the native client, conversation and connection runtime, WorkLog, and Markdown styling. MobileLink independently maintains its mobile changes and Mac bridge on that foundation. [Upstream baseline](https://github.com/pingdotgg/t3code/tree/4c89cd59b3faef4d5a1038cbeb0329e4e142793e) · [Desktop queue integration](bridge/desktop-queue.cjs)
-- Thanks to **Codex, Claude Code, and DeepSeek Harness** for the development tools running on the Mac, and to **Tailscale** for self-hosted connection support. [External integrations (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
+- Thanks to **Codex, Claude Code, and Antigravity** for the development tools running on the Mac, and to **Tailscale** for self-hosted connection support. [External integrations (Chinese)](THIRD-PARTY-NOTICES.md#外部集成与原创部分)
 - **Yep Anywhere** is a related project that also helps developers continue conversations away from their desks. [Yep Anywhere](https://github.com/kzahel/yepanywhere#features)
 - Thanks to the maintainers of **markdown-it, Hono, React, React Native, Expo**, and the other dependencies that support message rendering, the bridge, and the mobile UI. [Full notices (Chinese)](THIRD-PARTY-NOTICES.md)

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { compress } from "hono/compress";
 import { hostname } from "node:os";
 import { createPrivateEndpoints } from "./tailscale-endpoint.mjs";
-import { isHarnessThread } from "./harness-conversations.mjs";
 import { isClaudeThread } from "./claude-conversations.mjs";
 import { isAntigravityThread } from "./antigravity-conversations.mjs";
 import { mobileRequests } from "./t3-requests.mjs";
@@ -24,16 +23,15 @@ import { installThreadRoutes } from "./native-host/thread-routes.mjs";
 import { installUsageRoutes } from "./native-host/usage.mjs";
 import { createThreadViews } from "./native-host/views.mjs";
 
-export function installNativeHost(app, { key, matches, nativeToken, queue, harness, claude, antigravity, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
+export function installNativeHost(app, { key, matches, nativeToken, queue, claude, antigravity, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
   uploads, state,
-  readUsage: providedReadUsage, usageAccounts = usageAccountReader({ openDesktop, claude, harness, antigravity }),
+  readUsage: providedReadUsage, usageAccounts = usageAccountReader({ openDesktop, claude, antigravity }),
 }) {
   const bridgeFor = (id) =>
-    isHarnessThread(id) ? harness
-    : isClaudeThread(id) ? claude
+    isClaudeThread(id) ? claude
     : isAntigravityThread(id) ? antigravity
     : null;
-  const isBridgeThread = (id) => isHarnessThread(id) || isClaudeThread(id) || isAntigravityThread(id);
+  const isBridgeThread = (id) => isClaudeThread(id) || isAntigravityThread(id);
   const claudeProvider = claude?.providerInfo();
   const pins = state ? codexThreadPins(state) : null;
   const environment = {
@@ -48,7 +46,6 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
       vcsBranchStatus: true,
       ...(pins ? { threadPinning: true } : {}),
       ...(uploads ? { attachmentUploads: true, fileAttachments: { maxUploadBytes: 50 * 1024 * 1024 } } : {}),
-      ...(harness ? { harnessChats: true } : {}),
       ...(claude ? { claudeChats: true } : {}),
       ...(antigravity ? { antigravityChats: true } : {}),
     },
@@ -67,19 +64,16 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
 
   const codexModels = createCodexModels();
   const views = createThreadViews({
-    openDesktop, queue, pins, harness, claude, antigravity, bridgeFor, isBridgeThread,
+    openDesktop, queue, pins, claude, antigravity, bridgeFor, isBridgeThread,
     defaultModel: codexModels.defaultModel,
   });
   const catalogs = createCatalogSync({
     openDesktop, requestSources, readCatalogShell: views.readDesktopShell,
     readArchivedShell: (client) => views.shell(client, true),
-    harness, claude, antigravity, configWatchers,
+    claude, antigravity, configWatchers,
   });
   const usage = installUsageRoutes(app, {
     readUsage, usageAccounts,
-    onAccountsRefreshed: () => {
-      for (const notify of configWatchers) notify(catalogs.harnessProvider());
-    },
   });
 
   async function workspaceForThread(id) {
@@ -132,7 +126,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
   }
 
   const host = {
-    openDesktop, queue, harness, claude, antigravity, bridgeFor, isBridgeThread, workspaceForThread,
+    openDesktop, queue, claude, antigravity, bridgeFor, isBridgeThread, workspaceForThread,
     environment, auth, scopes, privateEndpoints, signedAssets, uploads, takeTicket,
     readUsage, usageError: usage.usageError, refreshUsageAccounts: usage.refreshUsageAccounts,
     withUsageLimits: usage.withUsageLimits,
@@ -142,8 +136,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, harne
     catalog: catalogs.catalog, readCatalog: catalogs.readCatalog, knownWorkspace: catalogs.knownWorkspace,
     catalogWatchers: catalogs.catalogWatchers, refreshCatalogWatchers: catalogs.refreshCatalogWatchers,
     detailWatchers: catalogs.detailWatchers,
-    refreshRequestWatchers: catalogs.refreshRequestWatchers, refreshHarnessProvider: catalogs.refreshHarnessProvider,
-    harnessProvider: catalogs.harnessProvider,
+    refreshRequestWatchers: catalogs.refreshRequestWatchers,
     shell: views.shell, detail: views.detail, withDesktop: views.withDesktop, compactSnapshot: views.compactSnapshot,
     ...createDetailFingerprints({ compactSnapshot: views.compactSnapshot }),
     threadSearch, dispatch,

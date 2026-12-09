@@ -608,8 +608,7 @@ function ThreadRouteContent(
     : null;
   const reviewThreadKey = reviewThread ? scopedThreadKey(reviewThread.environmentId, reviewThread.threadId) : null;
   const otherReviewEngine = selectedThread.modelSelection.instanceId !== "codex" ? "codex" :
-    serverConfig?.environment.capabilities.claudeChats ? "claude" :
-    serverConfig?.environment.capabilities.harnessChats ? "dsh" : null;
+    serverConfig?.environment.capabilities.claudeChats ? "claude" : null;
   return (
     <>
       {inspectorHeader}
@@ -653,7 +652,7 @@ function ThreadRouteContent(
               onOpenQueue={
                 selectedThreadDetailRef?.environmentId.startsWith("mobilecodex-") &&
                 (selectedThread.modelSelection.instanceId === "codex" ||
-                  selectedThreadDetailRef.threadId.startsWith("dsh:") ||
+                  selectedThreadDetailRef.threadId.startsWith("antigravity:") ||
                   isClaudeBridge)
                   ? () => navigation.navigate("ThreadQueue", selectedThreadDetailRef)
                   : undefined

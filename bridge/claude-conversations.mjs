@@ -635,13 +635,13 @@ export async function loadClaudeConversations(state, {
       : null
     try {
       await index(true)
-      update(id, row, { held: status !== 'completed', last: { ...job, status, endedAt: timestamp(), error } })
+      update(id, row, { held: status !== 'completed' && !running.promoteQueued, last: { ...job, status, endedAt: timestamp(), error } })
     } finally {
       active.delete(id)
       revision++
       notify(id, true)
     }
-    if (status === 'completed') kick(id)
+    if (status === 'completed' || running.promoteQueued) kick(id)
   }
   function kick(id) {
     void deliverNext(id).catch(error => console.error('Claude Code bridge:', error.code ?? error.name))

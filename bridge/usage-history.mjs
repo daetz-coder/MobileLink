@@ -79,33 +79,6 @@ export function usageRecords(provider, rows, file = '', priceClaude = true) {
       if (previous) for (const field of fields) tokens[field] = Math.max(tokens[field], previous.tokens[field])
       const costUsd = priceClaude ? claudeCost(model, usage, tokens) : undefined
       record = { at: previous?.at ?? timestamp(row.timestamp), model, session: row.sessionId || session, tokens, costUsd }
-    } else if (provider === 'dsh') {
-      const event = row.data
-      if (row.type === 'session') {
-        session = row.id ?? session
-        seeded = row.isSeeded === true
-      } else if (row.type === 'session/end-seed') {
-        seeded = false
-      } else if (row.type === 'request/header') {
-        model = modelName(event?.header?.config?.model)
-      } else if (row.type === 'subagent/descriptor' && model === 'unknown') {
-        model = modelName(event?.agentModel)
-      } else if (row.type === 'llm/retry-started') {
-        lastAttempt = null
-      }
-      if (seeded || !['assistant/message', 'assistant/attempt'].includes(row.type)) continue
-      const usage = event?.usage ?? (Array.isArray(event?.stream) ? event.stream : [])
-        .findLast(part => part.chunk?.type === 'usage')?.chunk.usage
-      if (!usage) continue
-      const tokens = {
-        uncachedInputTokens: count(usage.inputTokens), cachedInputTokens: count(usage.cacheReadTokens),
-        cacheCreationTokens: count(usage.cacheWriteTokens), outputTokens: count(usage.outputTokens),
-        reasoningTokens: count(usage.reasoningTokens),
-      }
-      const step = `${event.turn}:${event.step}`
-      key = lastAttempt?.step === step ? lastAttempt.key : `${session}:${row.seq}`
-      lastAttempt = { step, key }
-      record = { at: timestamp(row.time), model, session, tokens }
     } else if (provider === 'antigravity') {
       const conversation = row.session ?? (
         file.endsWith(join('.system_generated', 'logs', 'transcript.jsonl'))
@@ -189,11 +162,6 @@ async function readRecords(provider, path, priceClaude) {
             input_tokens: row.input_tokens, cache_read_tokens: row.cache_read_tokens,
             output_tokens: row.output_tokens, thinking_tokens: row.thinking_tokens,
           })
-        } else if (provider === 'dsh') {
-          const { turn, step, usage, header, agentModel, stream } = row.data ?? {}
-          const chunk = Array.isArray(stream) ? stream.findLast(part => part.chunk?.type === 'usage')?.chunk : null
-          rows.push({ type: row.type, time: row.time, seq: row.seq, id: row.id, isSeeded: row.isSeeded,
-            data: { turn, step, usage: usage ?? chunk?.usage, agentModel, header: { config: { model: header?.config?.model } } } })
         }
       } catch { malformed++ }
     }
@@ -212,7 +180,6 @@ const invalidWindow = () => Object.assign(Error('Choose a valid usage period of 
 export function usageSummaryReader({
   codexHome = process.env.CODEX_HOME || join(homedir(), '.codex'),
   claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
-  dshHome = process.env.DSH_HOME || join(homedir(), '.dsh'),
   antigravityHome = process.env.ANTIGRAVITY_HOME || join(homedir(), '.gemini/antigravity'),
   antigravityState,
   // Distinguishes Macs that share a hostname and username, so the phone does not
@@ -224,7 +191,6 @@ export function usageSummaryReader({
   const locations = {
     codex: [[join(codexHome, 'sessions'), '**/rollout-*.jsonl'], [join(codexHome, 'archived_sessions'), 'rollout-*.jsonl']],
     claude: [[join(claudeHome, 'projects'), '**/*.jsonl']],
-    dsh: [[join(dshHome, 'sessions'), '**/session.v4.jsonl.zstd']],
     antigravity: [
       [join(antigravityHome, 'brain'), '*/.system_generated/logs/transcript.jsonl'],
       ...(antigravityState ? [[join(antigravityState, 'antigravity'), 'usage.jsonl']] : []),

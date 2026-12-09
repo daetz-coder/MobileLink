@@ -1960,7 +1960,6 @@ function ThreadDetailBody(
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={
                           props.canSwitchThreadProvider &&
-                          props.selectedThread.modelSelection.instanceId !== "dsh" &&
                           !props.selectedThread.id.startsWith("claude:")
                         }
                         onHeightChange={handleComposerHeightChange}

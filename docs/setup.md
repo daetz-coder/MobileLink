@@ -14,7 +14,7 @@ Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列�
 
 点击「最近 → 待验收」中的任务会进入对话。要查看验收详情，点击对话标题栏的分支图标，在工作区选择「成果」，即可查看最终回复、产物链接、记录到的测试命令和变更文件。浏览会话仍会标为已读，验收后可单独点击「标为已验收」。在结果页也可以选择由另一个引擎复核，发送前可编辑预填的指令，复核会话使用原会话的工作目录。
 
-已有会话的输入框可以上传图片或文件。Codex 和 Claude Code 会收到图像输入，普通文件会附上 Mac 上的路径。DeepSeek Harness 收到附件的 Mac 路径，使用引擎可用的本机文件工具读取。已发送附件保存在桥接服务的状态目录下，供队列和历史继续使用。
+已有会话的输入框可以上传图片或文件。Codex 和 Claude Code 会收到图像输入，普通文件会附上 Mac 上的路径。已发送附件保存在桥接服务的状态目录下，供队列和历史继续使用。
 
 原生 App 提供简体中文和英文。连接 Mac 时使用该 Mac 的配对码。
 
@@ -27,23 +27,6 @@ curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/in
 离线使用或想先检查脚本时，解压 `MobileLink-bridge-macos.tar.gz` 后运行 `bash install-mac.sh`。从源码安装使用 `bash tools/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
 
 安装移动端依赖后，设置 `CHECK_HOST` 为已部署服务地址，运行 `node upstream/t3code/apps/mobile/scripts/check-mobilecodex-host.mjs` 可验证 T3 原版数据格式和分页。运行 `node tools/native-roundtrip.mjs` 会创建临时目录和隔离的桌面会话，验证追加更正、编辑队列及版本冲突，并归档该测试会话。
-
-## 在同一个 App 使用 DeepSeek Harness
-
-原生文本对话使用下节的局域网配对。Harness 的网页访问需要在 Harness 自身的「移动访问 → 远程访问」中单独生成配对码。
-
-Mac 服务支持 dsh-mobile 0.8.3 的 FRP 配置，从 `$DSH_HOME/mobile-access/remote`（默认 `~/.dsh/mobile-access/remote`）读取实际入口和端口。手机只接收 HTTPS 地址及证书类型。自签 FRP 需要手机系统信任该 Mac 的远程 CA。如果目前只有 DSH Android 客户端信任证书，可从 Mac 传送公开证书 `~/.dsh/mobile-access/remote/ingress/ca.pem`。iOS 可将该 PEM 用 `openssl x509 -in ~/.dsh/mobile-access/remote/ingress/ca.pem -outform der -out Harness-Remote.cer` 转成证书文件，安装后在「通用 → 关于本机 → 证书信任设置」启用完全信任。Android 可在系统安全设置中安装 CA 证书。使用系统已信任的公网 HTTPS 证书可直接配对。
-
-### 原生 DSH 对话
-
-先在这台 Mac 的 Harness 中启用「移动访问 → 局域网」。用 Harness 桌面当前的本机服务地址执行配对，然后重启 MobileLink Mac 服务。原生 App 在「新建对话」中会出现 Codex 和 DeepSeek Harness 两个选项，DSH 会话会进入同一个项目列表和「最近」。
-
-```sh
-node bridge/harness-setup.mjs pair http://127.0.0.1:<Harness端口>
-node bridge/harness-setup.mjs status
-```
-
-用实际端口替换 `<Harness端口>`。可先使用 `check` 验证连接，命令退出时会撤销临时设备。Mac 服务和配对命令共用 `MOBILELINK_STATE`（默认 `~/.mobilelink`；旧名 `MOBILECODEX_STATE` 和旧目录 `~/.mobilecodex` 仍兼容）。要解除配对，使用 `revoke` 和 Harness 当前的本机地址，再重启 MobileLink 服务。原生对话通过 Mac 的 Harness 局域网网关连接，支持编辑和撤回待处理的文本消息，以及在手机回答问题和处理单次审批。
 
 ## Claude Code 原生对话
 
@@ -136,9 +119,7 @@ MOBILELINK_NODE_HEAP_MB=1536 npm run distribution
 
 ### 用量统计
 
-原生 App 的「设置 → 用量统计」可以查看这台 Mac 上 Codex、Claude Code 和 DeepSeek Harness 记录的 Token。账号额度取决于各引擎的登录方式。
-
-如果 DSH 使用 OpenCode Go，Mac 桥接会使用 DSH 在本机已保存的 `OPENCODE_GO_API_KEY`，显示 5 小时、每周和每月剩余额度及重置时间。Claude Code 经 CC Switch 使用同一个 OpenCode Go 密钥时，额度只显示一组，两个引擎的 Token 各自统计。自定义凭据名称时，可在 Mac 桥接进程中用 `MOBILELINK_OPENCODE_GO_API_KEY` 指定同一个 Go 密钥。直接使用 DeepSeek 官方 API 的环境仍可用 `MOBILELINK_DEEPSEEK_API_KEY` 显示余额。旧名 `MOBILECODEX_*` 仍兼容。
+原生 App 的「设置 → 用量统计」可以查看这台 Mac 上 Codex、Claude Code 和 Antigravity 记录的 Token。账号额度取决于各引擎的登录方式。
 
 ### 锁屏任务通知
 
