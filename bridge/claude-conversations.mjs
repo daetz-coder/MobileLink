@@ -118,29 +118,51 @@ function compactToolOutput(toolName, output, isError) {
   return truncateText(output, limit)
 }
 
+// Claude writes task notifications either as their own row or wrapped in a system reminder
+// while a turn is busy; the wrapped rows carry no timestamp, so callers detect them early.
+function taskNotification(row, notice) {
+  if (row.subtype === 'task_notification') {
+    return { toolId: row.tool_use_id, status: row.status, summary: row.summary }
+  }
+  if (typeof notice !== 'string' || notice.length === 0) return null
+  if (!notice.startsWith('<task-notification>') &&
+      !(notice.startsWith('<system-reminder>') && notice.includes('<task-notification>'))) return null
+  return {
+    toolId: row.tool_use_id ?? /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(notice)?.[1],
+    status: row.status ?? /<status>([^<]+)<\/status>/.exec(notice)?.[1],
+    summary: row.summary ?? /<summary>([\s\S]*?)<\/summary>/.exec(notice)?.[1],
+  }
+}
+
+function applyTaskNotification(row, calls) {
+  const notice = row.type === 'user' ? textOf(blocks(row.message)).trim() : ''
+  const notification = taskNotification(row, notice)
+  if (!notification) return false
+  const item = calls.get(notification.toolId)
+  const status = notification.status
+  if (item && ['completed', 'failed', 'stopped'].includes(status)) {
+    const at = typeof row.timestamp === 'string' && Number.isFinite(Date.parse(row.timestamp))
+      ? row.timestamp : timestamp()
+    const summary = (notification.summary ?? '').slice(0, 16000)
+    if (item.type === 'providerSubagent') {
+      item.status = status === 'stopped' ? 'interrupted' : status
+      item.output = summary
+      item.at = at
+      item.completedAtMs = Date.parse(at)
+    } else if (item.type === 'commandExecution' && item.status === 'inProgress') {
+      item.status = status === 'stopped' ? 'interrupted' : status
+      item.at = at
+      item.completedAtMs = Date.parse(at)
+      if (summary) item.aggregatedOutput = [item.aggregatedOutput, summary].filter(Boolean).join('\n')
+    }
+  }
+  return true
+}
+
 function appendRow(turn, row, calls) {
   if (!row || row.isSidechain) return
+  if (applyTaskNotification(row, calls)) return
   const at = typeof row.timestamp === 'string' && Number.isFinite(Date.parse(row.timestamp)) ? row.timestamp : timestamp()
-  const notice = row.type === 'user' ? textOf(blocks(row.message)).trim() : ''
-  if (notice.startsWith('<task-notification>') || row.subtype === 'task_notification') {
-    const item = calls.get(row.tool_use_id ?? /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(notice)?.[1])
-    const status = row.status ?? /<status>([^<]+)<\/status>/.exec(notice)?.[1]
-    if (item && ['completed', 'failed', 'stopped'].includes(status)) {
-      const summary = (row.summary ?? /<summary>([\s\S]*?)<\/summary>/.exec(notice)?.[1] ?? '').slice(0, 16000)
-      if (item.type === 'providerSubagent') {
-        item.status = status === 'stopped' ? 'interrupted' : status
-        item.output = summary
-        item.at = at
-        item.completedAtMs = Date.parse(at)
-      } else if (item.type === 'commandExecution' && item.status === 'inProgress') {
-        item.status = status === 'stopped' ? 'interrupted' : status
-        item.at = at
-        item.completedAtMs = Date.parse(at)
-        if (summary) item.aggregatedOutput = [item.aggregatedOutput, summary].filter(Boolean).join('\n')
-      }
-    }
-    return
-  }
   if (typeof row.uuid !== 'string' || !['user', 'assistant'].includes(row.type)) return
   const key = 'claude-item:' + row.uuid
   let seenIds = turnItemIds.get(turn)
@@ -253,7 +275,9 @@ async function readTurnsIncremental(path, id, info, previous = null) {
     let position = offset
     const processLine = (line) => {
       const row = parse(line)
-      if (!row || row.sessionId !== sessionId(id) || !Number.isFinite(Date.parse(row.timestamp))) return
+      if (!row || row.sessionId !== sessionId(id) || row.isSidechain) return
+      if (applyTaskNotification(row, calls)) return
+      if (!Number.isFinite(Date.parse(row.timestamp))) return
       if (row.type === 'queue-operation') {
         applyQueueOperation(desktopQueue, row)
         return
@@ -304,6 +328,15 @@ async function readSession(path, id, info, wantedId) {
   for await (const line of lines) {
     const row = parse(line)
     if (row?.sessionId !== id || row.isSidechain) continue
+    const notice = row.type === 'user' ? textOf(blocks(row.message)).trim() : ''
+    const notification = taskNotification(row, notice)
+    if (notification) {
+      if (notification.toolId && ['completed', 'failed', 'stopped'].includes(notification.status)) {
+        activeSubagents.delete(notification.toolId)
+        backgroundTasks.delete(notification.toolId)
+      }
+      continue
+    }
     if (row.type === 'custom-title' && row.customTitle) title = row.customTitle
     if (!Number.isFinite(Date.parse(row.timestamp))) continue
     if (row.type === 'queue-operation') {
@@ -331,30 +364,20 @@ async function readSession(path, id, info, wantedId) {
         }
       }
     }
-    if (row.type === 'user' || row.subtype === 'task_notification') {
-      const notice = row.type === 'user' ? textOf(blocks(row.message)).trim() : ''
-      if (notice.startsWith('<task-notification>') || row.subtype === 'task_notification') {
-        const toolId = row.tool_use_id ?? /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(notice)?.[1]
-        const status = row.status ?? /<status>([^<]+)<\/status>/.exec(notice)?.[1]
-        if (toolId && ['completed', 'failed', 'stopped'].includes(status)) {
-          activeSubagents.delete(toolId)
-          backgroundTasks.delete(toolId)
-        }
-      } else if (row.type === 'user') {
-        for (const block of blocks(row.message)) {
-          if (block.type === 'tool_result' && activeSubagents.has(block.tool_use_id)) {
-            if (block.is_error || row.toolUseResult?.status !== 'async_launched') {
-              activeSubagents.delete(block.tool_use_id)
-            }
+    if (row.type === 'user') {
+      for (const block of blocks(row.message)) {
+        if (block.type === 'tool_result' && activeSubagents.has(block.tool_use_id)) {
+          if (block.is_error || row.toolUseResult?.status !== 'async_launched') {
+            activeSubagents.delete(block.tool_use_id)
           }
-          const task = block.type === 'tool_result' ? backgroundTasks.get(block.tool_use_id) : undefined
-          if (task) {
-            if (block.is_error || typeof row.toolUseResult?.backgroundTaskId !== 'string') {
-              backgroundTasks.delete(block.tool_use_id)
-            } else if (typeof row.toolUseResult.backgroundOutputPath === 'string' &&
-                isAbsolute(row.toolUseResult.backgroundOutputPath)) {
-              task.outputPath = row.toolUseResult.backgroundOutputPath
-            }
+        }
+        const task = block.type === 'tool_result' ? backgroundTasks.get(block.tool_use_id) : undefined
+        if (task) {
+          if (block.is_error || typeof row.toolUseResult?.backgroundTaskId !== 'string') {
+            backgroundTasks.delete(block.tool_use_id)
+          } else if (typeof row.toolUseResult.backgroundOutputPath === 'string' &&
+              isAbsolute(row.toolUseResult.backgroundOutputPath)) {
+            task.outputPath = row.toolUseResult.backgroundOutputPath
           }
         }
       }
