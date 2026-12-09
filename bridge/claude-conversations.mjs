@@ -56,13 +56,20 @@ function modelSupportsEffort(slug) {
   return Boolean(models.find(entry => entry.slug === slug)?.capabilities?.optionDescriptors?.[0]?.options?.length)
 }
 
+// The desktop app resuming a session replays the previous transcript tail inside the
+// first prompt, ending it with this marker; only what follows is the user's new prompt.
+const CONTINUATION_MARKER = 'Continue where you left off.'
+
 function userText(row) {
   if (row?.type !== 'user' || row.isSidechain || row.isCompactSummary || row.isVisibleInTranscriptOnly)
     return ''
   if (row.origin?.kind === 'peer' && typeof row.origin.body === 'string') return row.origin.body.trim()
-  const text = textOf(blocks(row.message)).trim()
+  let text = textOf(blocks(row.message)).trim()
   if (/^<(?:local-command-caveat|command-name|local-command-stdout|local-command-stderr|system-reminder|task-notification)>/.test(text))
     return ''
+  const continuation = text.lastIndexOf(CONTINUATION_MARKER)
+  if (continuation !== -1) text = text.slice(continuation + CONTINUATION_MARKER.length).trim()
+  if (!text) return ''
   // Older transcripts record a cross-session message without its origin block.
   const peer = /^Another Claude session sent a message:\s*\n<cross-session-message[^>]*>\n?([\s\S]*?)\n?<\/cross-session-message>/.exec(text)
   if (peer) return peer[1].trim()

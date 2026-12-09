@@ -742,3 +742,42 @@ test('Claude streams thinking_delta live and counts active desktop subagents', a
   child.stdout.end(JSON.stringify({ type: 'result', is_error: false }) + '\n');
   child.emit('close', 0);
 });
+
+test('Claude unwraps a desktop continuation envelope into the new prompt', async (t) => {
+  const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-continue-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  await mkdir(logDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const prompt = '这里这个 Background 是不是有 bug？';
+  const envelope = [
+    '我们刚刚是不是修改了这个作色？',
+    '',
+    '改动我都核对完了，下面是最新配色。',
+    '',
+    'Background task stopped',
+    '· Background shell command didn\'t finish before the previous session ended',
+    '',
+    'Continue where you left off.' + prompt,
+  ].join('\n');
+  await writeFile(join(logDirectory, sessionId + '.jsonl'), [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: past,
+      message: { role: 'user', content: envelope } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId,
+      timestamp: new Date(Date.parse(past) + 1000).toISOString(),
+      message: { role: 'assistant', content: [{ type: 'text', text: '回答' }], stop_reason: 'end_turn' } },
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId,
+      timestamp: new Date(Date.parse(past) + 2000).toISOString(),
+      message: { role: 'user', content: 'Continue where you left off.' } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+
+  const bridge = await loadClaudeConversations(join(root, 'state'), { home, configuredBinary: process.execPath });
+  t.after(() => bridge.close());
+  const { projection } = await bridge.detail(threadId);
+  assert.deepEqual(projection.messages.map(message => message.text), [prompt, '回答']);
+});
+
