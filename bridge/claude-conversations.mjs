@@ -114,7 +114,8 @@ function compactToolInput(name, input) {
 function compactToolOutput(toolName, output, isError) {
   if (!output) return ''
   if (isError) return output.length > 2000 ? '…' + output.slice(-2000) : output
-  const limit = readOnlyTools.has(toolName) ? 400 : 1600
+  const limit = readOnlyTools.has(toolName) ? 400
+    : toolName === 'Agent' || toolName === 'Task' ? 8000 : 1600
   return truncateText(output, limit)
 }
 
@@ -328,7 +329,7 @@ async function readSession(path, id, info, wantedId) {
   const lines = createInterface({ input, crlfDelay: Infinity })
   let first, recent, title, result, resultText, detectedModel, detectedEffort, permissionMode, seen = false
   const desktopQueue = []
-  const activeSubagents = new Set()
+  const activeSubagents = new Map()
   const backgroundTasks = new Map()
   for await (const line of lines) {
     const row = parse(line)
@@ -356,7 +357,15 @@ async function readSession(path, id, info, wantedId) {
       for (const block of blocks(row.message)) {
         if (block.type === 'tool_use' && block.id &&
             (block.name === 'Agent' || (block.name === 'Task' && typeof block.input?.prompt === 'string'))) {
-          activeSubagents.add(block.id)
+          const label = typeof block.input?.description === 'string' && block.input.description.trim()
+            ? block.input.description.trim()
+            : typeof block.input?.subagent_type === 'string' && block.input.subagent_type.trim()
+              ? block.input.subagent_type.trim()
+              : ''
+          activeSubagents.set(block.id, {
+            taskId: block.id, kind: 'subagent',
+            ...(label ? { description: truncateText(label, 200) } : {}),
+          })
         }
         if (block.type === 'tool_use' && block.id && block.name === 'Bash' &&
             block.input?.run_in_background === true) {
@@ -407,6 +416,7 @@ async function readSession(path, id, info, wantedId) {
     branch: first.gitBranch, result, resultText, detectedModel, detectedEffort, permissionMode, seen,
     desktopQueueCount: desktopQueue.length,
     activeSubagentCount: activeSubagents.size,
+    backgroundSubagents: [...activeSubagents.values()],
     backgroundTasks: [...backgroundTasks.values()],
   }
 }
@@ -576,7 +586,10 @@ export async function loadClaudeConversations(state, {
       desktopQueueCount: log?.desktopQueueCount ?? 0,
       desktopActiveSubagentCount: log?.activeSubagentCount ?? 0,
       pendingBackground,
-      pendingBackgroundTasks: pendingBackground.map(({ outputPath, ...task }) => task),
+      pendingBackgroundTasks: [
+        ...pendingBackground.map(({ outputPath, ...task }) => task),
+        ...(log?.backgroundSubagents ?? []),
+      ],
       result: log?.result, data, running: active.get(id),
     }
   }
@@ -593,7 +606,7 @@ export async function loadClaudeConversations(state, {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     thread.pendingBackgroundTasks = row.running || row.live ? (row.pendingBackgroundTasks ?? []) : []
     const activeSubagents = row.running?.activeSubagentCount ??
-      ((liveBusy || followers.get(row.id)?.busy) ? (row.desktopActiveSubagentCount ?? 0) : 0)
+      ((row.live || liveBusy || followers.get(row.id)?.busy) ? (row.desktopActiveSubagentCount ?? 0) : 0)
     applyRunSummary(thread, row, { activeSubagents })
     if (row.desktopQueueCount) thread.queuedMessageCount += row.desktopQueueCount
     if (!row.running && (liveBusy || followers.get(row.id)?.busy) &&
@@ -868,8 +881,15 @@ export async function loadClaudeConversations(state, {
               changed = true
               const prevUserId = row.latestUserMessageId
               const prevQueued = row.desktopQueueCount ?? 0
+              const prevBackground = row.pendingBackground?.length ?? 0
+              const prevSubagents = row.desktopActiveSubagentCount ?? 0
               const updated = await refreshSessionFile(id, row.path, info).catch(() => null)
-              if (updated && (updated.latestUserMessageId !== prevUserId || (updated.desktopQueueCount ?? 0) !== prevQueued)) {
+              if (updated && (
+                updated.latestUserMessageId !== prevUserId ||
+                (updated.desktopQueueCount ?? 0) !== prevQueued ||
+                (updated.backgroundTasks?.length ?? 0) !== prevBackground ||
+                (updated.activeSubagentCount ?? 0) !== prevSubagents
+              )) {
                 shellChanged = true
               }
             }

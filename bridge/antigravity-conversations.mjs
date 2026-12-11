@@ -373,7 +373,8 @@ const readOnlyAntigravityTools = new Set([
 function compactAntigravityOutput(toolName, text, isError = false) {
   if (!text) return ''
   if (isError) return text.length > 2000 ? '…' + text.slice(-2000) : text
-  const limit = readOnlyAntigravityTools.has(toolName) ? 400 : 1600
+  const limit = readOnlyAntigravityTools.has(toolName) ? 400
+    : toolName === 'invoke_subagent' ? 8000 : 1600
   return text.length > limit ? text.slice(0, limit) + '…' : text
 }
 
@@ -551,9 +552,10 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
       LIMIT 200
     `).all()
     const childCounts = new Map()
+    const childTasks = new Map()
     try {
       const activeChildren = db.prepare(`
-        SELECT parent_conversation_id
+        SELECT conversation_id, parent_conversation_id, title
         FROM conversation_summaries
         WHERE parent_conversation_id != '' AND parent_conversation_id IS NOT NULL
           AND killed = 0
@@ -564,6 +566,13 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
         if (typeof pid !== 'string' || !uuid.test(pid)) continue
         const key = prefix + pid
         childCounts.set(key, (childCounts.get(key) ?? 0) + 1)
+        const list = childTasks.get(key) ?? []
+        const taskId = typeof child.conversation_id === 'string' && child.conversation_id
+          ? child.conversation_id
+          : `subagent:${list.length + 1}`
+        const description = typeof child.title === 'string' && child.title.trim() ? child.title.trim() : undefined
+        list.push({ taskId, kind: 'subagent', ...(description ? { description } : {}) })
+        childTasks.set(key, list)
       }
     } catch {}
     const map = new Map()
@@ -588,6 +597,7 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
         preview: typeof row.preview === 'string' ? row.preview.trim() : '',
         ideRunning: typeof row.status === 'string' && row.status.toUpperCase().includes('RUNNING'),
         activeSubagentCount: childCounts.get(prefix + cid) ?? 0,
+        activeSubagentTasks: childTasks.get(prefix + cid) ?? [],
         createdAt: Math.min(createdAtMs, updatedAtMs) / 1000,
         updatedAt: updatedAtMs / 1000,
         latestUserMessageAt: Number.isFinite(userInputMs) && userInputMs > 0
@@ -1027,9 +1037,8 @@ export async function loadAntigravityConversations(state, {
       if (!dir || dbWatchers.has(dir)) continue
       try {
         if (!existsSync(dir)) continue
-        const entry = { watcher: null, debounce: null }
-        const watcher = watchFs(dir, { persistent: false }, (_event, filename) => {
-          if (filename && !String(filename).startsWith('conversation_summaries.db')) return
+        const entry = { watchers: [], debounce: null }
+        const schedule = () => {
           if (entry.debounce) return
           entry.debounce = setTimeout(async () => {
             entry.debounce = null
@@ -1041,13 +1050,26 @@ export async function loadAntigravityConversations(state, {
             }
           }, 150)
           entry.debounce.unref?.()
-        })
-        watcher.on('error', () => {
+        }
+        const closeAll = () => {
           clearTimeout(entry.debounce)
-          try { watcher.close() } catch {}
+          for (const w of entry.watchers) { try { w.close() } catch {} }
           dbWatchers.delete(dir)
+        }
+        const dirWatcher = watchFs(dir, { persistent: false }, (_event, filename) => {
+          if (filename && !String(filename).startsWith('conversation_summaries.db')) return
+          schedule()
         })
-        entry.watcher = watcher
+        dirWatcher.on('error', () => { try { dirWatcher.close() } catch {} })
+        entry.watchers.push(dirWatcher)
+        const dbFile = join(dir, 'conversation_summaries.db')
+        if (existsSync(dbFile)) {
+          try {
+            const fileWatcher = watchFs(dbFile, { persistent: false }, () => schedule())
+            fileWatcher.on('error', () => { try { fileWatcher.close() } catch {} })
+            entry.watchers.push(fileWatcher)
+          } catch {}
+        }
         dbWatchers.set(dir, entry)
       } catch {}
     }
@@ -1115,6 +1137,7 @@ export async function loadAntigravityConversations(state, {
       preview: dbRow?.preview ?? '',
       ideRunning: Boolean(dbRow?.ideRunning),
       activeSubagentCount: Math.max(active.get(id)?.activeSubagentCount ?? 0, dbRow?.activeSubagentCount ?? 0),
+      pendingBackgroundTasks: dbRow?.activeSubagentTasks ?? [],
       providerInstanceId: driver,
       model,
       reasoningEffort,
@@ -1183,6 +1206,9 @@ export async function loadAntigravityConversations(state, {
   }
   function applySummary(thread, row) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
+    thread.pendingBackgroundTasks = !row.running && (row.pendingBackgroundTasks?.length ?? 0) > 0
+      ? row.pendingBackgroundTasks
+      : []
     applyRunSummary(thread, row, { activeSubagents: row.activeSubagentCount ?? 0, resultFallback: false })
     const meta = row.conversationId && (row.ideRunning || recentModelIds.has(row.id))
       ? conversationMeta(row.conversationId, row.appDataDir)
@@ -1753,7 +1779,7 @@ export async function loadAntigravityConversations(state, {
   function close() {
     for (const entry of dbWatchers.values()) {
       clearTimeout(entry.debounce)
-      try { entry.watcher?.close() } catch {}
+      for (const w of entry.watchers ?? []) { try { w.close() } catch {} }
     }
     dbWatchers.clear()
     for (const entry of [...followers.values()]) entry.stop()

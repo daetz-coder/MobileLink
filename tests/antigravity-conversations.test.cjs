@@ -934,6 +934,8 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   const parent1 = list1.threads.find(item => item.id === `antigravity:${parentId}`)
   assert.equal(parent1?.status, 'completed')
   assert.equal(parent1?.activeSubagentCount, 2)
+  assert.equal(parent1?.pendingBackgroundTasks?.length, 2)
+  assert.equal(parent1?.pendingBackgroundTasks?.every(task => task.kind === 'subagent'), true)
 
   // Verify DB watcher notifies catalogListeners when a done thread is appended to in IDE
   let catalogNotified = false

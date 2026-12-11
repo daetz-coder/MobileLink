@@ -239,6 +239,15 @@ async function applyActiveSubagentCounts(client, threads) {
       const parent = listed.get(parentId);
       if (parent) {
         parent.activeSubagentCount = (parent.activeSubagentCount ?? 0) + 1;
+        parent.pendingBackgroundTasks = [
+          ...(parent.pendingBackgroundTasks ?? []),
+          {
+            taskId: child.id,
+            kind: "subagent",
+            childThreadId: child.id,
+            ...(child.name ? { description: child.name } : {}),
+          },
+        ];
         break;
       }
       const ancestor = children.get(parentId);
@@ -321,14 +330,14 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       const active = turn.status === "inProgress";
       const terminal = ["completed", "interrupted", "failed", "cancelled", "rolled_back"].includes(turn.status);
       const timing = {
-        ...(row.status === "idle" && terminal ? { status: turn.status } : {}),
+        ...(active ? { status: "running" } : row.status === "idle" && terminal ? { status: turn.status } : {}),
         latestRunId: turn.id,
         latestRunStartedAt: turn.startedAt == null ? null : iso(turn.startedAt),
-        latestRunCompletedAt: turn.completedAt == null ? null : iso(turn.completedAt),
+        latestRunCompletedAt: active || turn.completedAt == null ? null : iso(turn.completedAt),
       };
       const cacheable = !active && row.status === "idle";
       Object.assign(row, timing);
-      if (active && row.status === "running") row.activeRunId = turn.id;
+      if (active) row.activeRunId = turn.id;
       if (!active && row.status !== "running") {
         activeTimedThreads.delete(row.id);
         activeTimedSince.delete(row.id);

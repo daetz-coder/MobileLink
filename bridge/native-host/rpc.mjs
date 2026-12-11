@@ -13,8 +13,8 @@ export function createRpcSocket(host) {
     openDesktop, requestSources, bridgeFor, isBridgeThread, readUsage, usageError,
     refreshUsageAccounts, models, invalidateModels, claude, antigravity,
     claudeProvider, withUsageLimits, privateEndpoints, knownWorkspace,
-    signedAssets, uploads, pins, queue, withCodexModelSettings, threadSearch, catalog,
-    readCatalog, catalogWatchers, detailWatchers, configWatchers, refreshRequestWatchers,
+    signedAssets, uploads, pins, visits, queue, withCodexModelSettings, threadSearch, catalog,
+    readCatalog, catalogWatchers, refreshCatalogWatchers, detailWatchers, configWatchers, refreshRequestWatchers,
     detailVersions, detailHash, detailFingerprint, rememberDetail,
     compactSnapshot, shell, detail, environment, auth, takeTicket,
   } = host;
@@ -561,6 +561,13 @@ export function createRpcSocket(host) {
             const command = payload.type === "message.dispatch" && payload.context?.records?.length
               ? { ...payload, text: withMobileContext(payload.text, payload.context.records), context: undefined }
               : payload;
+            if (command.type === "thread.visit") {
+              visits?.record(command.threadId, command.visitedAt);
+              catalog.invalidate?.();
+              refreshCatalogWatchers?.();
+              for (const notify of detailWatchers.get(command.threadId) ?? []) notify();
+              return result(id, { sequence: nextSequence() });
+            }
             const attachments = command.type === "message.dispatch" && uploads
               ? await uploads.inputs(payload.attachments)
               : undefined;
@@ -592,7 +599,10 @@ export function createRpcSocket(host) {
                 : null);
             } else {
               await dispatch(client, queue, await withCodexModelSettings(client, command), attachments);
-              if (command.type === "thread.delete") pins?.change(command.threadId, null);
+              if (command.type === "thread.delete") {
+                pins?.change(command.threadId, null);
+                visits?.clear(command.threadId);
+              }
             }
             const commandThreadId = command.threadId;
             const affectsWorkspace =

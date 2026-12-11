@@ -12,6 +12,7 @@ import { installThreadFilePreview } from "./thread-file-preview.mjs";
 import { installThreadGitReview } from "./thread-git-review.mjs";
 import { threadSearchReader } from "./thread-search.mjs";
 import { codexThreadPins } from "./codex-thread-pins.mjs";
+import { threadVisits } from "./thread-visits.mjs";
 import { installTaskPush } from "./task-push.mjs";
 import { desktopClient, dispatch } from "./t3-desktop.mjs";
 import { auth, installAuthRoutes, scopes } from "./native-host/auth.mjs";
@@ -34,6 +35,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   const isBridgeThread = (id) => isClaudeThread(id) || isAntigravityThread(id);
   const claudeProvider = claude?.providerInfo();
   const pins = state ? codexThreadPins(state) : null;
+  const visits = state ? threadVisits(state) : null;
   const environment = {
     environmentId: "mobilecodex-" + createHash("sha256").update(key).digest("hex").slice(0, 16),
     label: hostname().replace(/\.local$/i, "") || "Mac",
@@ -64,13 +66,13 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
 
   const codexModels = createCodexModels();
   const views = createThreadViews({
-    openDesktop, queue, pins, claude, antigravity, bridgeFor, isBridgeThread,
+    openDesktop, queue, pins, visits, claude, antigravity, bridgeFor, isBridgeThread,
     defaultModel: codexModels.defaultModel,
   });
   const catalogs = createCatalogSync({
     openDesktop, requestSources, readCatalogShell: views.readDesktopShell,
     readArchivedShell: (client) => views.shell(client, true),
-    claude, antigravity, configWatchers,
+    visits, claude, antigravity, configWatchers,
   });
   const usage = installUsageRoutes(app, {
     readUsage, usageAccounts,
@@ -132,7 +134,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     withUsageLimits: usage.withUsageLimits,
     models: codexModels.models, withCodexModelSettings: codexModels.withCodexModelSettings,
     invalidateModels: codexModels.invalidate,
-    pins, configWatchers, requestSources, claudeProvider,
+    pins, visits, configWatchers, requestSources, claudeProvider,
     catalog: catalogs.catalog, readCatalog: catalogs.readCatalog, knownWorkspace: catalogs.knownWorkspace,
     catalogWatchers: catalogs.catalogWatchers, refreshCatalogWatchers: catalogs.refreshCatalogWatchers,
     detailWatchers: catalogs.detailWatchers,

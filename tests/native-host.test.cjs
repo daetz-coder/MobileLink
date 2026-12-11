@@ -306,3 +306,56 @@ test("catalog sync reflects bridge revision changes immediately and allows archi
   const resolved = await sync.knownWorkspace(archivedDir);
   assert.ok(resolved.endsWith(archivedDir.split("/").pop()));
 });
+
+test("thread.visit short-circuits cleanly and refreshes catalog watchers even when thread is unavailable", async () => {
+  const { createRpcSocket } = await import("../bridge/native-host/rpc.mjs");
+  const recorded = [];
+  let invalidated = 0;
+  let refreshedCatalog = 0;
+  let notifiedDetail = 0;
+  const threadId = "claude:33333333-3333-4333-8333-333333333333";
+  const detailWatchers = new Map([[threadId, new Set([() => { notifiedDetail += 1; }])]]);
+  const rpc = createRpcSocket({
+    takeTicket: () => true,
+    detailWatchers,
+    catalogWatchers: new Set(),
+    refreshCatalogWatchers: () => { refreshedCatalog += 1; },
+    requestSources: new Map(),
+    refreshRequestWatchers: () => {},
+    isBridgeThread: (id) => id.startsWith("claude:"),
+    bridgeFor: () => ({ dispatch: async () => { throw Error("should not call bridge.dispatch"); } }),
+    openDesktop: () => ({ call: async () => { throw Error("should not call desktop"); }, close() {} }),
+    visits: { record: (id, visitedAt) => recorded.push({ id, visitedAt }) },
+    catalog: { since: () => null, invalidate: () => { invalidated += 1; } },
+  });
+  const server = createServer();
+  server.on("upgrade", rpc.upgrade);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws?wsTicket=ticket`);
+  const messages = [];
+  ws.on("message", (raw) => messages.push(JSON.parse(raw)));
+  try {
+    await new Promise((resolve, reject) => {
+      ws.once("open", resolve);
+      ws.once("error", reject);
+    });
+    const visitedAt = "2026-12-11T06:00:00.000Z";
+    ws.send(JSON.stringify({
+      _tag: "Request",
+      id: "visit-1",
+      tag: "orchestration.dispatchCommand",
+      payload: { type: "thread.visit", threadId, visitedAt },
+    }));
+    await waitFor(() => messages.some((m) => m._tag === "Exit" && m.requestId === "visit-1"));
+    const exit = messages.find((m) => m._tag === "Exit" && m.requestId === "visit-1");
+    assert.equal(exit.exit._tag, "Success");
+    assert.deepEqual(recorded, [{ id: threadId, visitedAt }]);
+    assert.equal(invalidated, 1);
+    assert.equal(refreshedCatalog, 1);
+    assert.equal(notifiedDetail, 1);
+  } finally {
+    ws.close();
+    await new Promise((resolve) => server.close(resolve));
+    rpc.close();
+  }
+});

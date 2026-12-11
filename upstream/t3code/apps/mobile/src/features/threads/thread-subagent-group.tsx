@@ -25,7 +25,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
 import { useServerConfigs } from "../../state/entities";
-import { SubagentRow } from "./SubagentRow";
+import { hasExpandableSubagentContent, SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { subagentThreadTarget } from "./threadAgentsPresentation";
 import { useLinkedThreadReach } from "../../state/linkedThread";
@@ -207,23 +207,31 @@ export function ThreadSubagentGroup(props: {
               reach.ownConnection,
               reach.isLinked,
             );
+            const canExpand = target === null && hasExpandableSubagentContent(agent);
+            const rowExpanded = canExpand && (props.expandedRows[agent.item.id] ?? false);
             return (
               <Pressable
                 key={agent.item.id}
                 accessible
-                accessibilityRole={target === null ? undefined : "link"}
+                accessibilityRole={target !== null ? "link" : canExpand ? "button" : undefined}
+                accessibilityState={canExpand ? { expanded: rowExpanded } : undefined}
                 accessibilityHint={
                   target === null
-                    ? gt("Provider-managed agent")
+                    ? canExpand
+                      ? gt("Expands this agent's prompt and output")
+                      : gt("Provider-managed agent")
                     : target.linked === undefined
                       ? gt("Opens this agent's thread")
                       : gt("Opens a read-only view of this agent's thread on {label}", {
                           label: target.linked.label,
                         })
                 }
-                disabled={target === null}
+                disabled={target === null && !canExpand}
                 onPress={() => {
-                  if (target === null) return;
+                  if (target === null) {
+                    if (canExpand) props.onToggleRow(agent.item.id, props.anchorKey);
+                    return;
+                  }
                   if (target.linked !== undefined) {
                     openLinkedRead(target, target.linked, agent.title, {
                       source: {
@@ -257,6 +265,8 @@ export function ThreadSubagentGroup(props: {
                   environmentId={props.environmentId}
                   subagent={agent}
                   canOpenRemote={target !== null}
+                  canExpand={canExpand}
+                  expanded={rowExpanded}
                   elapsed={<SubagentElapsed agents={[agent]} />}
                 />
               </Pressable>

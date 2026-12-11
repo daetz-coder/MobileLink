@@ -17,14 +17,14 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { environmentThreadDetails } from "../../state/threads";
-import { SubagentRow } from "./SubagentRow";
+import { hasExpandableSubagentContent, SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
@@ -155,6 +155,7 @@ function AgentRow(props: {
 }) {
   const { subagent } = props;
   const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
   const reach = useLinkedThreadReach(props.environmentId, [subagent]);
   const target = subagentThreadTarget(
     subagent,
@@ -162,6 +163,7 @@ function AgentRow(props: {
     reach.ownConnection,
     reach.isLinked,
   );
+  const canExpand = target === null && hasExpandableSubagentContent(subagent);
 
   const row = (
     <View className="py-3.5">
@@ -169,6 +171,8 @@ function AgentRow(props: {
         environmentId={props.environmentId}
         subagent={subagent}
         canOpenRemote={target !== null}
+        canExpand={canExpand}
+        expanded={canExpand && expanded}
         elapsed={<AgentElapsed subagent={subagent} tickSeconds={props.tickSeconds} />}
       />
     </View>
@@ -176,13 +180,25 @@ function AgentRow(props: {
 
   const content =
     target === null ? (
-      <View
-        accessible
-        className="min-w-0 flex-1"
-        accessibilityHint={gt("Provider-managed agent. Its work appears in the transcript.")}
-      >
-        {row}
-      </View>
+      canExpand ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          accessibilityHint={gt("Expands this agent's prompt and output")}
+          onPress={() => setExpanded((previous) => !previous)}
+          className="min-w-0 flex-1 active:opacity-70"
+        >
+          {row}
+        </Pressable>
+      ) : (
+        <View
+          accessible
+          className="min-w-0 flex-1"
+          accessibilityHint={gt("Provider-managed agent. Its work appears in the transcript.")}
+        >
+          {row}
+        </View>
+      )
     ) : (
       <Pressable
         accessibilityRole="link"

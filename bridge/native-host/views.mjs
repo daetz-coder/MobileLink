@@ -2,13 +2,16 @@ import { mergeShellCatalogs } from "../chat-bridge-core.mjs";
 import { detailSnapshot, nextSequence, shellSnapshot } from "../t3-desktop.mjs";
 
 // Desktop and bridge thread views shared by the HTTP routes and the RPC socket.
-export function createThreadViews({ openDesktop, queue, pins, claude, antigravity,
+export function createThreadViews({ openDesktop, queue, pins, visits, claude, antigravity,
   bridgeFor, isBridgeThread, defaultModel }) {
   const desktopCatalogs = new Map();
   async function readDesktopShell(client, archived, options) {
     try {
       const snapshot = await shellSnapshot(client, archived, await defaultModel(client), queue, options);
       if (pins) for (const thread of snapshot.threads) pins.apply(thread);
+      if (visits) {
+        snapshot.threads = snapshot.threads.map((thread) => visits.apply(thread));
+      }
       desktopCatalogs.set(Boolean(archived), snapshot);
       return snapshot;
     } catch (error) {
@@ -50,16 +53,37 @@ export function createThreadViews({ openDesktop, queue, pins, claude, antigravit
       claude?.catalog(archived).catch(() => undefined),
       antigravity?.catalog(archived).catch(() => undefined),
     ]);
-    return mergeShellCatalogs(snapshot, claudeSnapshot, antigravitySnapshot);
+    const merged = mergeShellCatalogs(snapshot, claudeSnapshot, antigravitySnapshot);
+    if (!visits) return merged;
+    return { ...merged, threads: merged.threads.map((thread) => visits.apply(thread)) };
   }
   async function detail(client, id, options) {
     if (isBridgeThread(id)) {
       const bridge = bridgeFor(id);
       if (!bridge) throw Error("Chat bridge is unavailable");
-      return bridge.detail(id, options);
+      const snapshot = await bridge.detail(id, options);
+      if (visits && snapshot?.projection?.thread) {
+        return {
+          ...snapshot,
+          projection: {
+            ...snapshot.projection,
+            thread: visits.apply(snapshot.projection.thread),
+          },
+        };
+      }
+      return snapshot;
     }
     const snapshot = await detailSnapshot(client, queue, id, await defaultModel(client), options);
     pins?.apply(snapshot.projection.thread);
+    if (visits && snapshot?.projection?.thread) {
+      return {
+        ...snapshot,
+        projection: {
+          ...snapshot.projection,
+          thread: visits.apply(snapshot.projection.thread),
+        },
+      };
+    }
     return snapshot;
   }
   return { readDesktopShell, withDesktop, compactSnapshot, shell, detail };

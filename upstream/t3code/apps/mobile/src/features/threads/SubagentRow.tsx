@@ -38,12 +38,23 @@ type SubagentRowSubagent = Pick<
   | "remoteChild"
 >;
 
+export function hasExpandableSubagentContent(
+  subagent: Pick<OrchestrationV2Subagent, "prompt" | "result" | "progress">,
+): boolean {
+  return Boolean(
+    subagent.prompt.trim() || subagent.result?.trim() || subagent.progress?.trim(),
+  );
+}
+
 export function SubagentRow(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
   readonly elapsed: ReactNode;
   /** The task runs in a linked environment this app is connected to. */
   readonly canOpenRemote?: boolean;
+  /** Allows inline expansion of prompt/output when no child thread exists. */
+  readonly canExpand?: boolean;
+  readonly expanded?: boolean;
 }) {
   const messages = useMessages();
   const presentation = resolveSubagentRowPresentation(
@@ -52,6 +63,9 @@ export function SubagentRow(props: {
     messages,
   );
   const detail = subagentCardDetail(presentation.detail);
+  const promptText = props.subagent.prompt.trim();
+  const resultText = props.subagent.result?.trim() ?? "";
+  const progressText = props.subagent.progress?.trim() ?? "";
   return (
     <View className="flex-row gap-3">
       <View className="h-5 justify-center">
@@ -92,10 +106,54 @@ export function SubagentRow(props: {
           {props.elapsed}
           {presentation.canOpenThread ? (
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
+          ) : props.canExpand ? (
+            <SymbolView
+              name={props.expanded ? "chevron.up" : "chevron.down"}
+              size={11}
+              tintColorClassName="accent-icon-subtle"
+            />
           ) : null}
         </View>
         <SubagentMetadata environmentId={props.environmentId} subagent={props.subagent} />
-        {detail ? (
+        {props.expanded ? (
+          <View className="mt-1.5 gap-2 rounded-lg border border-border/70 bg-subtle/40 px-2.5 py-2">
+            {promptText ? (
+              <View className="gap-0.5">
+                <Text className="text-2xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+                  <T>Prompt</T>
+                </Text>
+                <Text selectable className="text-xs leading-4 text-foreground">
+                  {promptText}
+                </Text>
+              </View>
+            ) : null}
+            {resultText ? (
+              <View className="gap-0.5">
+                <Text className="text-2xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+                  <T>Output</T>
+                </Text>
+                <Text
+                  selectable
+                  className={cn(
+                    "text-xs leading-4 text-foreground",
+                    presentation.tone === "failed" && SUBAGENT_TONE_TEXT_CLASS.failed,
+                  )}
+                >
+                  {resultText}
+                </Text>
+              </View>
+            ) : progressText ? (
+              <View className="gap-0.5">
+                <Text className="text-2xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+                  <T>Progress</T>
+                </Text>
+                <Text selectable className="text-xs leading-4 text-foreground-muted">
+                  {progressText}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        ) : detail ? (
           <Text
             numberOfLines={3}
             className={cn(
