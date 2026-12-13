@@ -53,6 +53,8 @@ struct View {
     var buttons = [AXUIElement]()
     var inputs = [AXUIElement]()
     var answers = [AXUIElement]()
+    var prompts = [String]()
+    var response: String { answers.map { $0.value }.filter { !$0.isEmpty }.joined(separator: "\n\n") }
     var chats = [AXUIElement]()
     init(_ app: NSRunningApplication, _ window: AXUIElement) {
         guard !app.isHidden, windows() == [window] else { fail("Gemini 窗口已变化") }
@@ -65,6 +67,11 @@ struct View {
             case "AXButton":
                 if el.id.hasPrefix("sidebar.conversation.") { chats.append(el) }
                 else { buttons.append(el) }
+            case "AXHeading":
+                prompts.append(el.label)
+                answers.removeAll()
+            case "AXStaticText":
+                if !prompts.isEmpty { answers.append(el) }
             case "AXTextArea":
                 if el.writable { inputs.append(el) } else { answers.append(el) }
             case "AXSheet", "AXDialog": fail("请先关闭 Gemini 弹窗")
@@ -140,8 +147,8 @@ if let id = target {
 usleep(650000)
 view = View(app, window)
 let baseline = view.copies.count
-let previous = view.answers.last?.value
-guard !cancelled, view.selected == target, target != nil || (baseline == 0 && view.answers.isEmpty) else { fail("未能确认 Gemini 会话") }
+let previous = view.prompts.count
+guard !cancelled, view.selected == target, target != nil || (baseline == 0 && !view.buttons.contains { $0.id == "chat.turnNavigationScrubber" }) else { fail("未能确认 Gemini 会话") }
 guard view.matching(["移除", "Remove", "Remove attachment"]).isEmpty else { fail("请先移除 Gemini 输入框中的附件") }
 let composer = view.composer()
 guard AXUIElementSetAttributeValue(composer, "AXValue" as CFString, text as CFString) == .success else { fail("Gemini 后台输入失败") }
@@ -170,13 +177,17 @@ while ProcessInfo.processInfo.systemUptime < deadline {
     }
     guard let id = target else { continue }
     guard view.selected == id else { fail("Gemini 会话已切换，已暂停") }
+    guard view.prompts.last == text, view.prompts.count > previous || view.copies.count > baseline else {
+        if cancelled { fail("无法验证中断目标") }
+        continue
+    }
     if cancelled {
         if view.stops.count == 1 { view.stops[0].press() }
         emit("interrupted")
         exit(0)
     }
-    guard let answer = view.answers.last?.value, !answer.isEmpty,
-          answer != previous || view.copies.count > baseline else { continue }
+    let answer = view.response
+    guard !answer.isEmpty else { continue }
     if answer != last {
         emit("snapshot", ["text": answer])
         last = answer
