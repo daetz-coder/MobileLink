@@ -34,13 +34,54 @@ let bundle = "com.google.GeminiMacOS"
 let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
 let trusted = AXIsProcessTrusted()
 let root = running.map { AXUIElementCreateApplication($0.processIdentifier) }
+let displayName = ProcessInfo.processInfo.environment["MOBILELINK_GEMINI_DISPLAY"] ?? ""
+func isolatedScreen() -> CGRect? {
+    let matches = NSScreen.screens.dropFirst().filter { $0.localizedName == displayName }
+    guard matches.count == 1, let screen = matches.first,
+          let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+    let bounds = CGDisplayBounds(number.uint32Value)
+    return bounds.intersects(CGDisplayBounds(CGMainDisplayID())) ? nil : bounds
+}
+func frame(_ el: AXUIElement) -> CGRect? {
+    var origin = CGPoint.zero
+    var size = CGSize.zero
+    guard let pos = el.attr("AXPosition"), let dim = el.attr("AXSize"),
+          CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(dim) == AXValueGetTypeID(),
+          AXValueGetValue(pos as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(dim as! AXValue, .cgSize, &size) else { return nil }
+    return CGRect(origin: origin, size: size)
+}
+func usageWindow(_ window: AXUIElement) -> Bool {
+    ["用量限额", "Usage limits", "设置", "Settings"].contains(window.string("AXTitle"))
+}
+func usage() -> [String: Int] {
+    guard let settings = (root?.attr("AXWindows") as? [AXUIElement])?.first(where: usageWindow) else { return [:] }
+    var stack = [settings], result = [String: Int]()
+    var section = ""
+    for _ in 0..<1500 {
+        guard let node = stack.popLast() else { break }
+        if node.string("AXRole") == "AXStaticText" {
+            let text = node.value.lowercased()
+            if text.contains("当前用量") || text.contains("current usage") { section = "session" }
+            if text.contains("每周限额") || text.contains("weekly limit") { section = "weekly" }
+            if !section.isEmpty, let range = text.range(of: #"[0-9]{1,3} *%"#, options: .regularExpression),
+               let percent = Int(text[range].filter { $0.isNumber }), percent <= 100 {
+                result[section] = percent
+                section = ""
+            }
+        }
+        stack.append(contentsOf: (node.attr("AXChildren") as? [AXUIElement] ?? []).reversed())
+    }
+    return result
+}
 func windows() -> [AXUIElement] {
     (root?.attr("AXWindows") as? [AXUIElement] ?? []).filter {
-        $0.string("AXSubrole") == "AXStandardWindow" && ($0.attr("AXMinimized") as? Bool) == false
+        !usageWindow($0) && $0.string("AXSubrole") == "AXStandardWindow" && ($0.attr("AXMinimized") as? Bool) == false
     }
 }
 if command == "probe" {
     emit("probe", ["trusted": trusted, "running": running != nil, "hidden": running?.isHidden ?? false,
+                   "displayAvailable": displayName.isEmpty || isolatedScreen() != nil,
                    "windows": trusted ? windows().count : 0])
     exit(0)
 }
@@ -59,6 +100,11 @@ struct View {
     var chats = [AXUIElement]()
     init(_ app: NSRunningApplication, _ window: AXUIElement) {
         guard !app.isHidden, windows() == [window] else { fail("Gemini 窗口已变化") }
+        if !displayName.isEmpty {
+            guard let bounds = isolatedScreen(), let rect = frame(window), bounds.contains(rect) else {
+                fail("Gemini 不在指定的隔离显示器内")
+            }
+        }
         var stack = [window]
         var count = 0
         while let el = stack.popLast() {
@@ -134,9 +180,20 @@ let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
 if ["send", "history"].contains(command) && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
     fail("Gemini 正由另一个桥接任务使用")
 }
+if !displayName.isEmpty && ["send", "history"].contains(command) {
+    guard let bounds = isolatedScreen(), let rect = frame(window),
+          rect.width <= bounds.width, rect.height <= bounds.height else { fail("请连接指定的隔离显示器并调整窗口大小") }
+    if !bounds.contains(rect) {
+        var origin = CGPoint(x: bounds.midX - rect.width / 2, y: bounds.midY - rect.height / 2)
+        guard let position = AXValueCreate(.cgPoint, &origin),
+              AXUIElementSetAttributeValue(window, "AXPosition" as CFString, position) == .success else { fail("无法移动 Gemini 窗口") }
+        usleep(300000)
+    }
+}
 var view = View(app, window)
 if command == "list" || command == "inspect" {
-    emit(command, ["chats": view.chats.map { ["id": $0.id, "title": $0.label] },
+    let model = view.buttons.first { $0.id == "tab_stop_model_selector" }?.label ?? ""
+    emit(command, ["model": model, "usage": usage(), "chats": view.chats.map { ["id": $0.id, "title": $0.label] },
                    "selected": view.selected ?? "", "busy": !view.stops.isEmpty])
     exit(0)
 }
