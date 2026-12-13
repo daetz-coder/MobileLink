@@ -13,7 +13,7 @@ export function threadSearchReader(readDetail) {
       const { projection, historyCursor } = await readDetail(threadId, client, cursor);
       pages.push(projection.visibleTurnItems.flatMap(({ item }) => {
         if (!["user_message", "assistant_message"].includes(item.type) || !item.text) return [];
-        return [{ id: item.messageId, runId: item.runId ?? null, text: item.text,
+        return [{ id: item.messageId, runId: item.runId ?? null, text: item.text, lowerText: item.text.toLowerCase(),
           source: item.type === "user_message" ? "user" : "assistant", createdAt: item.createdAt ?? null }];
       }));
       cursor = historyCursor;
@@ -31,7 +31,7 @@ export function threadSearchReader(readDetail) {
     if (key !== null && cache.has(key)) return Promise.resolve(cache.get(key).messages);
     if (key !== null && loading.has(key)) return loading.get(key);
     const request = readMessages(thread.id, client).then((messages) => {
-      const size = messages.reduce((sum, item) => sum + item.text.length * 2 + 128, 0);
+      const size = messages.reduce((sum, item) => sum + item.text.length * 4 + 128, 0);
       if (key !== null && size <= cacheLimit) {
         while (cacheSize + size > cacheLimit || cache.size >= 512) {
           const oldest = cache.keys().next().value;
@@ -59,11 +59,12 @@ export function threadSearchReader(readDetail) {
       let lastError;
       for (let index = 0; index < candidates.length && matches.length < limit && !signal.aborted; index += 4) {
         const batch = await Promise.allSettled(candidates.slice(index, index + 4).map(async (thread) => {
+          if (signal.aborted) return null;
           const messages = await read(thread, client);
           let hits = 0;
           let best;
           for (const message of messages) {
-            const position = message.text.toLowerCase().indexOf(query);
+            const position = message.lowerText.indexOf(query);
             if (position < 0) continue;
             hits++;
             best = { message, position };
@@ -90,7 +91,7 @@ export function threadSearchReader(readDetail) {
       const groups = [];
       let totalMatches = 0;
       for (const message of await read(thread, client)) {
-        const text = message.text.toLowerCase();
+        const text = message.lowerText;
         let count = 0;
         for (let offset = text.indexOf(query); offset !== -1; offset = text.indexOf(query, offset + query.length)) {
           count++;
