@@ -93,11 +93,88 @@ guard let app = running, !app.isHidden, windows().count == 1, let window = windo
     fail("请打开一个未隐藏、未最小化的 Gemini 主窗口")
 }
 
+struct DialogInfo {
+    let title: String
+    let detail: String
+    let buttons: [(label: String, element: AXUIElement)]
+    var fingerprint: String {
+        title + "\n" + detail + "\n" + buttons.map { $0.label }.joined(separator: "|")
+    }
+    func button(for decision: String) -> AXUIElement? {
+        let allowLabels = ["允许", "始终允许", "同意", "确认", "继续", "好", "好的", "执行", "运行",
+                           "allow", "always allow", "approve", "confirm", "continue", "ok", "yes", "run", "accept"]
+        let denyLabels = ["拒绝", "不允许", "取消", "跳过", "停止",
+                          "deny", "don't allow", "dont allow", "cancel", "decline", "reject", "no", "stop"]
+        let wanted = decision == "allow" ? allowLabels : denyLabels
+        if let exact = buttons.first(where: { wanted.contains($0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }) {
+            return exact.element
+        }
+        if let partial = buttons.first(where: { btn in
+            let lower = btn.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return wanted.contains(where: { lower.contains($0) })
+        }) {
+            return partial.element
+        }
+        return decision == "allow" ? buttons.last?.element : buttons.first?.element
+    }
+}
+func extractDialog(_ container: AXUIElement) -> DialogInfo {
+    var stack = [container]
+    var texts = [String]()
+    var title = container.label
+    var buttons = [(label: String, element: AXUIElement)]()
+    var count = 0
+    while let el = stack.popLast(), count < 500 {
+        count += 1
+        switch el.string("AXRole") {
+        case "AXHeading":
+            let text = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { if title.isEmpty { title = text } else { texts.append(text) } }
+        case "AXStaticText", "AXTextArea":
+            let text = (el.value.isEmpty ? el.label : el.value).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { texts.append(text) }
+        case "AXButton":
+            let lbl = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !lbl.isEmpty { buttons.append((lbl, el)) }
+        default: break
+        }
+        stack.append(contentsOf: (el.attr("AXChildren") as? [AXUIElement] ?? []).reversed())
+    }
+    if title.isEmpty, let first = texts.first {
+        title = first
+        texts.removeFirst()
+    }
+    return DialogInfo(title: title.isEmpty ? "Gemini Desktop 确认请求" : title, detail: texts.joined(separator: "\n"), buttons: buttons)
+}
+final class ApprovalInbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var responses = [String: String]()
+    func startReading() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            while let line = readLine(strippingNewline: true) {
+                guard let data = line.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      (json["type"] as? String) == "approval_response",
+                      let requestId = json["requestId"] as? String,
+                      let decision = json["decision"] as? String else { continue }
+                self.lock.lock()
+                self.responses[requestId] = decision
+                self.lock.unlock()
+            }
+        }
+    }
+    func take(_ requestId: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return responses.removeValue(forKey: requestId)
+    }
+}
 struct View {
     var buttons = [AXUIElement]()
     var inputs = [AXUIElement]()
     var answers = [AXUIElement]()
     var scrollBars = [AXUIElement]()
+    var dialog: DialogInfo?
     var prompts = [String]()
     var history = [[String: String]]()
     var response: String {
@@ -105,7 +182,7 @@ struct View {
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
     var chats = [AXUIElement]()
-    init(_ app: NSRunningApplication, _ window: AXUIElement) {
+    init(_ app: NSRunningApplication, _ window: AXUIElement, allowDialog: Bool = false) {
         guard !app.isHidden, windows() == [window] else { fail("Gemini 窗口已变化") }
         if !displayName.isEmpty {
             guard let bounds = isolatedScreen(), let rect = frame(window), bounds.contains(rect) else {
@@ -139,7 +216,12 @@ struct View {
                 if el.string("AXOrientation") == "AXVerticalOrientation", el.writable {
                     scrollBars.append(el)
                 }
-            case "AXSheet", "AXDialog": fail("请先关闭 Gemini 弹窗")
+            case "AXSheet", "AXDialog":
+                if allowDialog {
+                    if dialog == nil { dialog = extractDialog(el) }
+                    continue
+                }
+                fail("请先关闭 Gemini 弹窗")
             default: break
             }
             stack.append(contentsOf: (el.attr("AXChildren") as? [AXUIElement] ?? []).reversed())
@@ -259,8 +341,16 @@ if command == "list" || command == "inspect" {
                    "selected": view.selected ?? "", "busy": !view.stops.isEmpty])
     exit(0)
 }
-guard ["send", "history"].contains(command), let input = try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: String],
+func readInitialInput() -> [String: String]? {
+    guard let line = readLine(strippingNewline: true),
+          let data = line.data(using: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return nil }
+    return obj
+}
+guard ["send", "history"].contains(command), let input = readInitialInput(),
       let text = input["text"], !text.isEmpty || (command == "history" && input["desktopId"] != nil) else { fail("Invalid Gemini request") }
+let approvalInbox = ApprovalInbox()
+if command == "send" { approvalInbox.startReading() }
 var cancelled = false
 signal(SIGUSR1) { _ in cancelled = true }
 var target = input["desktopId"]
@@ -343,10 +433,43 @@ send[0].press()
 emit("submitted")
 var last = ""
 var stable = 0
+var pendingApproval: (id: String, fingerprint: String)?
 let deadline = ProcessInfo.processInfo.systemUptime + 600
 while ProcessInfo.processInfo.systemUptime < deadline {
     usleep(400000)
-    view = View(app, window)
+    view = View(app, window, allowDialog: true)
+    if let dialog = view.dialog {
+        if cancelled {
+            if let old = pendingApproval {
+                emit("approval_resolved", ["requestId": old.id])
+                pendingApproval = nil
+            }
+            emit("interrupted")
+            exit(0)
+        }
+        if pendingApproval?.fingerprint != dialog.fingerprint {
+            if let old = pendingApproval { emit("approval_resolved", ["requestId": old.id]) }
+            let reqId = UUID().uuidString
+            pendingApproval = (reqId, dialog.fingerprint)
+            emit("approval", [
+                "requestId": reqId,
+                "title": dialog.title,
+                "detail": dialog.detail,
+                "buttons": dialog.buttons.map { $0.label },
+            ])
+        }
+        if let activeApproval = pendingApproval, let decision = approvalInbox.take(activeApproval.id) {
+            if let button = dialog.button(for: decision) {
+                AXUIElementPerformAction(button, "AXPress" as CFString)
+            }
+            emit("approval_resolved", ["requestId": activeApproval.id])
+            pendingApproval = nil
+        }
+        continue
+    } else if let old = pendingApproval {
+        emit("approval_resolved", ["requestId": old.id])
+        pendingApproval = nil
+    }
     if target == nil, let selected = view.selected {
         guard !initialIDs.contains(selected), view.prompts.last == text else { fail("当前会话已切换") }
         target = selected

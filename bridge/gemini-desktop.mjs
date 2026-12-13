@@ -105,13 +105,22 @@ export function geminiDesktop(state) {
     const stop = () => child.kill('SIGUSR1')
     signal?.addEventListener('abort', stop, { once: true })
     child.stdin.on('error', () => {})
-    child.stdin.end(JSON.stringify(input))
+    const control = {
+      write(payload) {
+        if (child.stdin.destroyed || child.stdin.writableEnded) {
+          throw Error('This Gemini Desktop request has already closed.')
+        }
+        child.stdin.write(JSON.stringify(payload) + '\n')
+      },
+    }
+    if (command === 'send') child.stdin.write(JSON.stringify(input) + '\n')
+    else child.stdin.end(JSON.stringify(input) + '\n')
     let last
     try {
       for await (const line of createInterface({ input: child.stdout })) {
         last = JSON.parse(line)
         if (last.type === 'error') throw Error(last.message)
-        onEvent(last)
+        onEvent(last, control)
       }
       if (last?.type === 'interrupted') throw Error('Gemini 已中断')
       if (await closed !== 0 || last?.type !== (command === 'send' ? 'result' : command))
@@ -119,6 +128,9 @@ export function geminiDesktop(state) {
       return last
     } finally {
       signal?.removeEventListener('abort', stop)
+      if (!child.stdin.destroyed && !child.stdin.writableEnded) {
+        try { child.stdin.end() } catch {}
+      }
       if (child.exitCode === null && !child.signalCode) child.kill()
       await closed
     }

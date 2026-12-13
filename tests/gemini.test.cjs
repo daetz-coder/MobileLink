@@ -210,3 +210,52 @@ test('Gemini supports model selection, promote-to-steer, attachments and usage l
   assert.equal(calls[1].text, 'urgent')
   assert.equal(calls[1].model, 'Gemini 2.5 Flash')
 })
+
+test('Gemini surfaces desktop approval dialogs and forwards mobile responses', async t => {
+  const controlMessages = []
+  let releaseTurn
+  const { engine, id } = await setup(t, async (_, input, emit) => {
+    emit({ type: 'binding', desktopId: 'sidebar.conversation.c_approval' })
+    emit({ type: 'submitted' })
+    const control = {
+      write(payload) {
+        controlMessages.push(payload)
+        if (payload.type === 'approval_response') {
+          emit({ type: 'approval_resolved', requestId: payload.requestId })
+          releaseTurn?.()
+        }
+      },
+    }
+    emit({
+      type: 'approval',
+      requestId: 'req-dialog-1',
+      title: '允许 Gemini 运行命令？',
+      detail: 'git status',
+      buttons: ['拒绝', '允许'],
+    }, control)
+    await new Promise(resolve => { releaseTurn = resolve })
+    return { markdown: 'approved and done' }
+  })
+  await engine.prompt(id, randomUUID(), 'run command')
+  const catalogPending = (await engine.catalog()).threads[0].pendingRuntimeRequest
+  assert.equal(catalogPending?.id, 'req-dialog-1')
+  const detailPending = (await engine.detail(id)).projection.runtimeRequests
+  assert.equal(detailPending?.length, 1)
+  assert.equal(detailPending[0].id, 'req-dialog-1')
+
+  await engine.dispatch({
+    type: 'runtime-request.respond',
+    threadId: id,
+    requestId: 'req-dialog-1',
+    decision: 'accept',
+  })
+  await tick()
+  assert.deepEqual(controlMessages, [
+    { type: 'approval_response', requestId: 'req-dialog-1', decision: 'allow' },
+  ])
+  assert.equal((await engine.catalog()).threads[0].pendingRuntimeRequest, null)
+  const finalDetail = await engine.detail(id)
+  assert.equal(finalDetail.projection.thread.status, 'completed')
+  assert.match(JSON.stringify(finalDetail.projection), /approved and done/)
+})
+

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { geminiDesktop } from './gemini-desktop.mjs'
+import { geminiPermissionRequests } from './gemini-permissions.mjs'
 import { threadShell } from './t3-desktop.mjs'
 import { withAttachmentPaths } from './thread-uploads.mjs'
 import {
@@ -140,7 +141,8 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const job = { ...next, at: chatTimestamp(), status: 'running' }
     const turn = conversationTurn(id, job.id, job.text, job.at)
     const controller = new AbortController()
-    const current = active = { id, job, turn, terminate: () => controller.abort() }
+    const permissions = geminiPermissionRequests(id, turn.id)
+    const current = active = { id, job, turn, permissions, terminate: () => controller.abort() }
     update(id, row, { queue, last: job, title: row.data.title || job.text.trim().slice(0, 100) })
     let error = null
     try {
@@ -153,9 +155,10 @@ export async function loadGeminiConversations(state, { run } = {}) {
         text: promptText,
         desktopId: row.data.desktopId,
         ...(requestedModel ? { model: requestedModel } : {}),
-      }, event => {
+      }, (event, control) => {
         if (event.type === 'binding') update(id, row, { desktopId: event.desktopId })
         if (event.type === 'submitted') update(id, row, { submitted: true })
+        if (permissions.observe(event, control?.write)) notify(id, true)
         if (event.type === 'snapshot') {
           current.partial = event.text
           notify(id, false)
@@ -165,6 +168,8 @@ export async function loadGeminiConversations(state, { run } = {}) {
       current.partial = result.markdown
     } catch (cause) {
       if (!current.stopping) error = cause.message || 'Gemini Desktop unavailable'
+    } finally {
+      permissions.clear()
     }
     const endedAt = chatTimestamp()
     const status = current.stopping ? 'interrupted' : error ? 'failed' : 'completed'
