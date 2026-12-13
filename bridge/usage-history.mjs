@@ -264,22 +264,29 @@ export function usageSummaryReader({
         }
       }
       const groups = new Map(), sessions = new Set()
+      const minutePartsCache = new Map()
       for (const record of records.values()) {
         if (!Number.isFinite(record.at) || Math.abs(record.at) > 8.64e15) continue
         if (record.at < sinceTime || record.at > untilTime) continue
-        let year = '', month = '', dayPart = '', minute = '0'
-        for (const part of format.formatToParts(record.at)) {
-          if (part.type === 'year') year = part.value
-          else if (part.type === 'month') month = part.value
-          else if (part.type === 'day') dayPart = part.value
-          else if (part.type === 'minute') minute = part.value
+        const minuteBucket = Math.floor(record.at / 60_000)
+        let formatted = minutePartsCache.get(minuteBucket)
+        if (!formatted) {
+          let year = '', month = '', dayPart = '', minute = '0'
+          for (const part of format.formatToParts(record.at)) {
+            if (part.type === 'year') year = part.value
+            else if (part.type === 'month') month = part.value
+            else if (part.type === 'day') dayPart = part.value
+            else if (part.type === 'minute') minute = part.value
+          }
+          formatted = { day: `${year}-${month}-${dayPart}`, minuteNum: Number(minute) }
+          minutePartsCache.set(minuteBucket, formatted)
         }
-        const day = `${year}-${month}-${dayPart}`
+        const day = formatted.day
         if (day < input.sinceDay || day > input.untilDay) continue
         if (input.modelFilter?.include && !matches(input.modelFilter.include, provider, record.model) ||
           matches(input.modelFilter?.exclude, provider, record.model)) continue
         const hourStart = input.resolution === 'hour'
-          ? new Date(record.at - Number(minute) * 60000 - (record.at % 60000)).toISOString()
+          ? new Date(record.at - formatted.minuteNum * 60000 - (record.at % 60000)).toISOString()
           : undefined
         const key = `${day}\0${hourStart ?? ''}\0${record.model}\0${record.costUsd !== undefined}`
         let group = groups.get(key)
