@@ -43,6 +43,7 @@ export function geminiDesktop(state) {
         if (last.type === 'error') throw Error(last.message)
         onEvent(last)
       }
+      if (last?.type === 'interrupted') throw Error('Gemini 已中断')
       if (await closed !== 0 || last?.type !== (command === 'send' ? 'result' : command))
         throw Error('Gemini Desktop 未确认结果，请检查 Mac')
       return last

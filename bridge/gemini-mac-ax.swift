@@ -112,7 +112,7 @@ struct View {
             if count > 8000 { fail("Gemini 窗口内容过长") }
             switch el.string("AXRole") {
             case "AXButton":
-                if el.id == "copy-button", let prompt = prompts.last, !response.isEmpty {
+                if command == "history", el.id == "copy-button", let prompt = prompts.last, !response.isEmpty {
                     history.append(["text": prompt, "answer": response])
                 }
                 if el.id.hasPrefix("sidebar.conversation.") { chats.append(el) }
@@ -140,7 +140,9 @@ struct View {
         let active = chats.filter { ($0.attr("AXSelected") as? Bool) == true || ($0.attr("AXValue") as? Bool) == true }
         return active.count == 1 ? active[0].id : nil
     }
-    var copies: [AXUIElement] { matching(["复制回答", "复制回复", "Copy response"]) }
+    var copies: [AXUIElement] { buttons.filter { $0.id == "copy-button" } }
+    var modelSelector: AXUIElement? { buttons.first { $0.id == "tab_stop_model_selector" } }
+    var model: String { modelSelector?.label.components(separatedBy: CharacterSet(charactersIn: "，,")).first ?? "" }
     var stops: [AXUIElement] { buttons.filter { $0.id == "stop_button" || ["停止回答", "停止", "停止生成", "Stop", "Stop generating", "Stop response"].contains($0.label) } }
     func composer(_ expected: String = "") -> AXUIElement {
         guard stops.isEmpty, inputs.count == 1, (inputs[0].attr("AXValue") as? String) == expected else {
@@ -192,7 +194,7 @@ if !displayName.isEmpty && ["send", "history"].contains(command) {
 }
 var view = View(app, window)
 if command == "list" || command == "inspect" {
-    let model = view.buttons.first { $0.id == "tab_stop_model_selector" }?.label ?? ""
+    let model = view.model
     emit(command, ["model": model, "usage": usage(), "chats": view.chats.map { ["id": $0.id, "title": $0.label] },
                    "selected": view.selected ?? "", "busy": !view.stops.isEmpty])
     exit(0)
@@ -222,6 +224,32 @@ if command == "history" {
     emit("history", ["turns": view.history, "desktopId": target!, "partial": true])
     exit(0)
 }
+// Optional exact model selection is limited to an explicitly isolated screen.
+if let desired = ProcessInfo.processInfo.environment["MOBILELINK_GEMINI_MODEL"], !desired.isEmpty, desired != view.model {
+    guard !displayName.isEmpty, let selector = view.modelSelector, let bounds = isolatedScreen() else {
+        fail("切换模型需要指定隔离显示器")
+    }
+    _ = view.composer()
+    selector.press()
+    usleep(400000)
+    var stack = [window, selector], items = [AXUIElement]()
+    var seen = Set<AXUIElement>()
+    while let el = stack.popLast(), seen.count < 8000 {
+        guard seen.insert(el).inserted else { continue }
+        if el.string("AXRole") == "AXMenuItem", el.label == desired, let rect = frame(el), bounds.contains(rect) {
+            items.append(el)
+        }
+        stack.append(contentsOf: el.attr("AXChildren") as? [AXUIElement] ?? [])
+    }
+    guard !cancelled, items.count == 1 else {
+        AXUIElementPerformAction(selector, "AXCancel" as CFString)
+        fail("未找到唯一匹配的 Gemini 模型")
+    }
+    items[0].press()
+    usleep(400000)
+    view = View(app, window)
+    guard view.model == desired, view.selected == target else { fail("Gemini 模型或会话验证失败") }
+}
 guard view.matching(["移除", "Remove", "Remove attachment"]).isEmpty else { fail("请先移除 Gemini 输入框中的附件") }
 let composer = view.composer()
 guard AXUIElementSetAttributeValue(composer, "AXValue" as CFString, text as CFString) == .success else { fail("Gemini 后台输入失败") }
@@ -244,7 +272,7 @@ while ProcessInfo.processInfo.systemUptime < deadline {
     usleep(400000)
     view = View(app, window)
     if target == nil, let selected = view.selected {
-        guard !initialIDs.contains(selected) else { fail("当前会话已切换") }
+        guard !initialIDs.contains(selected), view.prompts.last == text else { fail("当前会话已切换") }
         target = selected
         emit("binding", ["desktopId": selected])
     }
@@ -256,6 +284,9 @@ while ProcessInfo.processInfo.systemUptime < deadline {
     guard view.prompts.last == text, view.prompts.count > previous || view.copies.count > baseline else {
         if cancelled { fail("无法验证中断目标") }
         continue
+    }
+    if let bar = view.buttons.first(where: { $0.id == "chat.scrollToBottomButton" }) {
+        AXUIElementPerformAction(bar, "AXPress" as CFString)
     }
     if cancelled {
         if view.stops.count == 1 { view.stops[0].press() }
@@ -271,7 +302,7 @@ while ProcessInfo.processInfo.systemUptime < deadline {
     }
     if view.stops.isEmpty, view.copies.count > baseline, let copy = view.copies.last {
         stable += 1
-        if stable >= 2 {
+        if stable >= 2 && view.selected == id {
             emit("result", ["markdown": markdown(copy, fallback: answer)])
             exit(0)
         }
