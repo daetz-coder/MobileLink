@@ -459,9 +459,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
               (desktopRunning.has(data.desktopId) || data.turns?.at(-1)?.status === 'inProgress')
             if (!isPending && !(isSelectedActive && Date.now() - (autoSyncedHistory.get(id) ?? 0) >= autoSyncIntervalMs)) continue
             if (isPending && info.busy && data.desktopId !== info.selected) continue
-            pendingHistorySync.delete(id)
             autoSyncedHistory.set(id, Date.now())
-            await syncHistory(id, { onlyIfSelected: isSelectedActive || Boolean(info.busy) }).catch(() => {})
+            const synced = await syncHistory(id, { onlyIfSelected: isSelectedActive || Boolean(info.busy) }).catch(() => null)
+            if (synced && !synced.skipped) pendingHistorySync.delete(id)
           }
         } finally {
           detailPollRunning = false
@@ -559,12 +559,17 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const controller = new AbortController()
     const permissions = geminiPermissionRequests(id, turn.id)
     const current = active = { id, job, turn, permissions, terminate: () => controller.abort() }
-    update(id, row, {
-      queue,
-      ...(direct ? { accepted: direct.accepted } : {}),
-      last: job,
-      title: row.data.title || job.text.trim().slice(0, 100),
-    })
+    try {
+      update(id, row, {
+        queue,
+        ...(direct ? { accepted: direct.accepted } : {}),
+        last: job,
+        title: row.data.title || job.text.trim().slice(0, 100),
+      })
+    } catch (cause) {
+      active = null
+      throw cause
+    }
     let error = null
     try {
       const imagePaths = (job.images ?? []).map(({ path }) => path).filter(Boolean)
@@ -593,6 +598,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       if (!current.stopping) error = cause.message || 'Gemini Desktop unavailable'
     } finally {
       permissions.clear()
+      active = null
     }
     const endedAt = chatTimestamp()
     const status = current.stopping ? 'interrupted' : error ? 'failed' : 'completed'
@@ -604,11 +610,11 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const last = { ...job, status, error, endedAt }
     const settled = { ...liveTurn(current), status, completedAt: chatSeconds(endedAt) }
     for (const item of settled.items) if (item.type === 'agentMessage') item.streaming = false
-    active = null
     const latest = overrides.get(id)
+    const baseTurns = Array.isArray(latest?.turns) ? latest.turns : (Array.isArray(row.data.turns) ? row.data.turns : [])
     update(id, row, {
       last,
-      turns: [...row.data.turns, settled],
+      turns: [...baseTurns, settled],
       held: status !== 'completed' && !current.promoteQueued && (latest?.queue?.length ?? 0) > 0,
     })
     kick()
@@ -869,9 +875,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
               continue
             }
             if (info.busy && data.desktopId !== info.selected) continue
-            pendingHistorySync.delete(id)
             autoSyncedHistory.set(id, Date.now())
-            await syncHistory(id, { onlyIfSelected: Boolean(info.busy) }).catch(() => {})
+            const synced = await syncHistory(id, { onlyIfSelected: Boolean(info.busy) }).catch(() => null)
+            if (synced && !synced.skipped) pendingHistorySync.delete(id)
           }
         }
         // Poll the currently selected chat when it is running on desktop or has an unresolved in-progress turn.
@@ -928,7 +934,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
         cwd, requestId, selection, prefix, label, session, save: store.save, defaultSlug: defaultModelSlug, extra,
       })
       if (!desktopId) return create({ turns: [] })
-      if (active || importing) throw Error('请等待当前 Gemini 任务结束')
+      if (active || importing || scanning) throw Error('请等待当前 Gemini 任务结束')
       importing = true
       try {
         const chat = (await desktopInfo()).chats.find(item => item.id === desktopId)
@@ -978,7 +984,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
           autoSyncedHistory.delete(id)
         })
       }
-      const turns = [...row.data.turns]
+      const turns = Array.isArray(row.data.turns) ? [...row.data.turns] : []
       if (row.running) turns.push(liveTurn(row.running))
       else if (row.desktopRunning && turns.at(-1)?.status !== 'inProgress') {
         const at = row.data.last?.at || chatTimestamp()
