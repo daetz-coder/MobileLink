@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { geminiDesktop } from './gemini-desktop.mjs'
 import { geminiPermissionRequests } from './gemini-permissions.mjs'
@@ -20,6 +21,7 @@ const defaultRuntimeMode = 'approval-required'
 const emptyWorkspaceTtlMs = 5 * 60_000
 const sidebarSyncIntervalMs = 30_000
 const desktopListIntervalMs = 5_000
+const idleDesktopListIntervalMs = 30_000
 const autoSyncIntervalMs = 6_000
 const detailPollIntervalMs = 5_000
 const turnDedupeWindow = 30
@@ -52,15 +54,30 @@ function createWorkspaceCache(filePath) {
       }
     }
   } catch {}
+  let writeChain = Promise.resolve()
+  let saveScheduled = false
   function save() {
-    try {
-      mkdirSync(join(filePath, '..'), { recursive: true, mode: 0o700 })
-      const temp = filePath + '.tmp'
-      writeFileSync(temp, JSON.stringify(Object.fromEntries(entries)), { mode: 0o600 })
-      renameSync(temp, filePath)
-    } catch {}
+    if (saveScheduled) return
+    saveScheduled = true
+    writeChain = writeChain.then(async () => {
+      saveScheduled = false
+      try {
+        await mkdir(join(filePath, '..'), { recursive: true, mode: 0o700 })
+        const temp = filePath + '.tmp'
+        await writeFile(temp, JSON.stringify(Object.fromEntries(entries)), { mode: 0o600 })
+        await rename(temp, filePath)
+      } catch {}
+    })
   }
-  return { entries, save }
+  function set(id, workspace, title) {
+    const prev = entries.get(id)
+    const nextWorkspace = typeof workspace === 'string' ? workspace.trim() : ''
+    const nextTitle = typeof title === 'string' ? title : (prev?.title ?? '')
+    const changed = !prev || prev.workspace !== nextWorkspace || prev.title !== nextTitle
+    entries.set(id, { workspace: nextWorkspace, title: nextTitle, checkedAt: Date.now() })
+    return changed
+  }
+  return { entries, set, save }
 }
 
 function buildModels(discoveredNames) {
@@ -689,12 +706,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
       const uniqueChats = chats.filter(chat => chat.id && chat.title && ids.get(chat.id) === 1)
       if (typeof selected === 'string' && selected && typeof workspace === 'string') {
         const chat = uniqueChats.find(item => item.id === selected)
-        workspaceCache.entries.set(selected, {
-          workspace: workspace.trim(),
-          title: chat?.title ?? workspaceCache.entries.get(selected)?.title ?? '',
-          checkedAt: Date.now(),
-        })
-        workspaceCache.save()
+        if (workspaceCache.set(selected, workspace, chat?.title)) {
+          workspaceCache.save()
+        }
       }
       const nextRunning = new Set()
       for (const chat of uniqueChats) {
@@ -764,12 +778,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
       if (history.skipped)
         return { synced: 0, total: row.data.turns?.length ?? 0, partial: true, skipped: true }
       if (typeof history.workspace === 'string') {
-        workspaceCache.entries.set(desktopId, {
-          workspace: history.workspace.trim(),
-          title: row.data.title ?? '',
-          checkedAt: Date.now(),
-        })
-        workspaceCache.save()
+        if (workspaceCache.set(desktopId, history.workspace, row.data.title ?? '')) {
+          workspaceCache.save()
+        }
       }
       const { turns, added, updated } = mergeImportedTurns(id, row.data.turns, history.turns)
       if (added > 0 || updated > 0 || !row.data.partialHistory) update(id, row, { turns, partialHistory: true })
@@ -784,7 +795,10 @@ export async function loadGeminiConversations(state, { run } = {}) {
   async function syncSidebarWorkspaces(projectRoots = [], { force = false, scan = process.env.MOBILELINK_GEMINI_AUTO_SCAN === '1' } = {}) {
     if (closed || active || importing || scanning || !Array.isArray(projectRoots) || projectRoots.length === 0) return
     const now = Date.now()
-    if (!force && now - lastDesktopListAt < desktopListIntervalMs) return
+    const listInterval = (watchedThreads.size > 0 || desktopRunning.size > 0 || pendingHistorySync.size > 0)
+      ? desktopListIntervalMs
+      : idleDesktopListIntervalMs
+    if (!force && now - lastDesktopListAt < listInterval) return
     if (sidebarSyncPromise) return await sidebarSyncPromise
     const shouldScan = scan && (force || now - lastSidebarSyncAt >= sidebarSyncIntervalMs)
     if (shouldScan) lastSidebarSyncAt = now
@@ -817,12 +831,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
             let cacheDirty = false
             await run('scan', { desktopIds: unseen, limit: 10 }, event => {
               if (event.type === 'chat' && typeof event.id === 'string') {
-                workspaceCache.entries.set(event.id, {
-                  workspace: typeof event.workspace === 'string' ? event.workspace.trim() : '',
-                  title: typeof event.title === 'string' ? event.title : '',
-                  checkedAt: Date.now(),
-                })
-                cacheDirty = true
+                if (workspaceCache.set(event.id, event.workspace, event.title)) {
+                  cacheDirty = true
+                }
               }
             }, bg.signal)
             if (cacheDirty) workspaceCache.save()
