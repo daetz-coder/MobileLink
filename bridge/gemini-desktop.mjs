@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { terminateChild } from './chat-bridge-core.mjs'
 
 const defaultVirtualDisplayName = 'MobileLink Gemini'
 
@@ -55,7 +56,7 @@ export function geminiDesktop(state) {
         if (!settled) { settled = true; clearTimeout(timer); reject(error) }
       })
       child.once('close', () => {
-        if (vdisplayChild === child) { vdisplayChild = null; activeDisplayName = '' }
+        if (vdisplayChild === child) { vdisplayChild = null; activeDisplayName = ''; vdisplayReady = null }
         if (!settled) { settled = true; clearTimeout(timer); reject(Error('虚拟显示器进程异常退出')) }
       })
       const rl = createInterface({ input: child.stdout })
@@ -118,7 +119,9 @@ export function geminiDesktop(state) {
     let last
     try {
       for await (const line of createInterface({ input: child.stdout })) {
-        last = JSON.parse(line)
+        let parsed
+        try { parsed = JSON.parse(line) } catch { continue }
+        last = parsed
         if (last.type === 'error') throw Error(last.message)
         onEvent(last, control)
       }
@@ -131,7 +134,7 @@ export function geminiDesktop(state) {
       if (!child.stdin.destroyed && !child.stdin.writableEnded) {
         try { child.stdin.end() } catch {}
       }
-      if (child.exitCode === null && !child.signalCode) child.kill()
+      if (child.exitCode === null && !child.signalCode) terminateChild(child)
       await closed
     }
   }
