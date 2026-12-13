@@ -96,3 +96,34 @@ test('explicit import binds by identifier, reuses the thread and never sends', a
   assert.match(JSON.stringify(await engine.detail(imported)), /prior response/)
   await assert.rejects(engine.create(dir, randomUUID(), { desktopId: 'missing' }))
 })
+
+test('native Gemini picker imports without sending and rejects changed request bindings', async t => {
+  const { Hono } = await import('hono')
+  const { installThreadRoutes } = await import('../bridge/native-host/thread-routes.mjs')
+  const desktopId = 'sidebar.conversation.c_123'
+  const { engine, dir } = await setup(t, async command => {
+    if (command === 'list') return { chats: [{ id: desktopId, title: 'Gemini test' }], model: 'Desktop' }
+    assert.equal(command, 'history')
+    return { desktopId, turns: Array.from({ length: 15 }, (_, i) => ({ text: 'q' + i, answer: 'a' + i })) }
+  })
+  const app = new Hono()
+  const projectId = 'a'.repeat(64)
+  installThreadRoutes(app, {
+    gemini: engine, openDesktop: () => ({ close() {} }),
+    readCatalog: async () => ({ projects: [{ id: projectId, workspaceRoot: dir }] }),
+  })
+  const picker = await (await app.request('/api/mobilecodex/gemini/chats')).json()
+  assert.equal(picker.model, 'Desktop')
+  const requestId = randomUUID()
+  const request = id => app.request('/api/mobilecodex/threads', {
+    method: 'POST', body: JSON.stringify({ engine: 'gemini', requestId, projectId, desktopId: id, text: '' }),
+  })
+  const { threadId } = await (await request(desktopId)).json()
+  assert.equal(threadId, 'gemini:' + requestId)
+  assert.equal((await request('sidebar.conversation.c_other')).status, 409)
+  assert.equal((await request(undefined)).status, 400)
+  const first = await engine.detail(threadId, { bounded: true })
+  assert.equal(first.projection.runs.length, 12)
+  const older = await engine.detail(threadId, { bounded: true, cursor: first.historyCursor })
+  assert.equal(older.projection.runs.length, 3)
+})
