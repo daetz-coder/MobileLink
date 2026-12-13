@@ -1,0 +1,185 @@
+import Cocoa
+import ApplicationServices
+
+// One process owns one turn. Never activate a window or synthesize global input.
+func emit(_ type: String, _ fields: [String: Any] = [:]) {
+    var payload = fields
+    payload["type"] = type
+    FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: payload) + Data([10]))
+}
+func fail(_ message: String) -> Never {
+    emit("error", ["message": message])
+    exit(1)
+}
+extension AXUIElement {
+    func attr(_ key: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(self, key as CFString, &value) == .success else { return nil }
+        return value
+    }
+    func string(_ key: String) -> String { attr(key) as? String ?? "" }
+    var value: String { string("AXValue") }
+    var label: String { string("AXTitle").isEmpty ? string("AXDescription") : string("AXTitle") }
+    var id: String { string("AXIdentifier") }
+    var writable: Bool {
+        var flag = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(self, "AXValue" as CFString, &flag) == .success && flag.boolValue
+    }
+    func press() {
+        guard AXUIElementPerformAction(self, "AXPress" as CFString) == .success else { fail("Gemini 控件操作失败，请检查桌面状态") }
+    }
+}
+let command = CommandLine.arguments.dropFirst().first ?? "probe"
+let bundle = "com.google.GeminiMacOS"
+let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+let trusted = AXIsProcessTrusted()
+let root = running.map { AXUIElementCreateApplication($0.processIdentifier) }
+func windows() -> [AXUIElement] {
+    (root?.attr("AXWindows") as? [AXUIElement] ?? []).filter {
+        $0.string("AXSubrole") == "AXStandardWindow" && ($0.attr("AXMinimized") as? Bool) == false
+    }
+}
+if command == "probe" {
+    emit("probe", ["trusted": trusted, "running": running != nil, "hidden": running?.isHidden ?? false,
+                   "windows": trusted ? windows().count : 0])
+    exit(0)
+}
+guard trusted else { fail("请在 Mac 系统设置中授予辅助功能权限") }
+guard let app = running, !app.isHidden, windows().count == 1, let window = windows().first else {
+    fail("请打开一个未隐藏、未最小化的 Gemini 主窗口")
+}
+
+struct View {
+    var buttons = [AXUIElement]()
+    var inputs = [AXUIElement]()
+    var answers = [AXUIElement]()
+    var chats = [AXUIElement]()
+    init(_ app: NSRunningApplication, _ window: AXUIElement) {
+        guard !app.isHidden, windows() == [window] else { fail("Gemini 窗口已变化") }
+        var stack = [window]
+        var count = 0
+        while let el = stack.popLast() {
+            count += 1
+            if count > 8000 { fail("Gemini 窗口内容过长") }
+            switch el.string("AXRole") {
+            case "AXButton":
+                if el.id.hasPrefix("sidebar.conversation.") { chats.append(el) }
+                else { buttons.append(el) }
+            case "AXTextArea":
+                if el.writable { inputs.append(el) } else { answers.append(el) }
+            case "AXSheet", "AXDialog": fail("请先关闭 Gemini 弹窗")
+            default: break
+            }
+            stack.append(contentsOf: (el.attr("AXChildren") as? [AXUIElement] ?? []).reversed())
+        }
+    }
+    func matching(_ labels: [String]) -> [AXUIElement] { buttons.filter { labels.contains($0.label) } }
+    func unique(_ labels: [String]) -> AXUIElement {
+        let found = matching(labels)
+        guard found.count == 1 else { fail("无法唯一定位 Gemini 控件 " + labels[0]) }
+        return found[0]
+    }
+    var selected: String? {
+        let active = chats.filter { ($0.attr("AXSelected") as? Bool) == true || ($0.attr("AXValue") as? Bool) == true }
+        return active.count == 1 ? active[0].id : nil
+    }
+    var copies: [AXUIElement] { matching(["复制回答", "Copy response"]) }
+    var stops: [AXUIElement] { matching(["停止", "停止生成", "Stop", "Stop generating", "Stop response"]) }
+    func composer(_ expected: String = "") -> AXUIElement {
+        guard stops.isEmpty, inputs.count == 1, (inputs[0].attr("AXValue") as? String) == expected else {
+            fail("Gemini 正忙、已有草稿或输入框不可用")
+        }
+        return inputs[0]
+    }
+}
+
+// Do not replace a clipboard modified concurrently or forward unrelated copied data.
+func markdown(_ button: AXUIElement, fallback: String) -> String {
+    let pb = NSPasteboard.general
+    let version = pb.changeCount
+    var saved = [NSPasteboardItem]()
+    for item in pb.pasteboardItems ?? [] {
+        let clone = NSPasteboardItem()
+        for type in item.types {
+            guard let data = item.data(forType: type), clone.setData(data, forType: type) else { return fallback }
+        }
+        saved.append(clone)
+    }
+    guard pb.changeCount == version, AXUIElementPerformAction(button, "AXPress" as CFString) == .success else { return fallback }
+    for _ in 0..<40 where pb.changeCount == version { usleep(50000) }
+    let changed = pb.changeCount
+    guard changed == version + 1, let text = pb.string(forType: .string) else { return fallback }
+    func normalized(_ s: String) -> String { String(s.filter { $0.isLetter || $0.isNumber }) }
+    let reference = normalized(fallback)
+    guard !reference.isEmpty, normalized(text) == reference, pb.changeCount == changed else { return fallback }
+    pb.clearContents()
+    if !saved.isEmpty { pb.writeObjects(saved) }
+    return text
+}
+
+var view = View(app, window)
+if command == "list" || command == "inspect" {
+    emit(command, ["chats": view.chats.map { ["id": $0.id, "title": $0.label] },
+                   "selected": view.selected ?? "", "busy": !view.stops.isEmpty])
+    exit(0)
+}
+guard command == "send", let input = try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: String],
+      let text = input["text"], !text.isEmpty else { fail("Invalid Gemini request") }
+var cancelled = false
+signal(SIGUSR1) { _ in cancelled = true }
+var target = input["desktopId"]
+let initialIDs = Set(view.chats.map { $0.id })
+_ = view.composer()
+if let id = target {
+    let matches = view.chats.filter { $0.id == id }
+    guard matches.count == 1 else { fail("未找到绑定的 Gemini 对话，请展开侧栏并检查会话") }
+    if view.selected != id { matches[0].press() }
+} else {
+    view.unique(["发起新对话", "新建对话", "New chat"]).press()
+}
+usleep(650000)
+view = View(app, window)
+let baseline = view.copies.count
+let previous = view.answers.last?.value
+guard !cancelled, view.selected == target, target != nil || (baseline == 0 && view.answers.isEmpty) else { fail("未能确认 Gemini 会话") }
+let composer = view.composer()
+guard AXUIElementSetAttributeValue(composer, "AXValue" as CFString, text as CFString) == .success else { fail("Gemini 后台输入失败") }
+usleep(250000)
+view = View(app, window)
+guard !cancelled, view.selected == target, view.composer(text) == composer else { fail("输入回读或会话验证失败") }
+view.unique(["发送", "Send", "Send message"]).press()
+emit("submitted")
+var last = ""
+var stable = 0
+let deadline = ProcessInfo.processInfo.systemUptime + 600
+while ProcessInfo.processInfo.systemUptime < deadline {
+    usleep(400000)
+    view = View(app, window)
+    if target == nil, let selected = view.selected {
+        guard !initialIDs.contains(selected) else { fail("当前会话已切换") }
+        target = selected
+        emit("binding", ["desktopId": selected])
+    }
+    guard let id = target else { continue }
+    guard view.selected == id else { fail("Gemini 会话已切换，已暂停") }
+    if cancelled {
+        if view.stops.count == 1 { view.stops[0].press() }
+        emit("interrupted")
+        exit(0)
+    }
+    guard let answer = view.answers.last?.value, !answer.isEmpty,
+          answer != previous || view.copies.count > baseline else { continue }
+    if answer != last {
+        emit("snapshot", ["text": answer])
+        last = answer
+        stable = 0
+    }
+    if view.stops.isEmpty, view.copies.count > baseline, let copy = view.copies.last {
+        stable += 1
+        if stable >= 2 {
+            emit("result", ["markdown": markdown(copy, fallback: answer)])
+            exit(0)
+        }
+    } else { stable = 0 }
+}
+fail("Gemini 回复超时，请在 Mac 确认发送状态")
