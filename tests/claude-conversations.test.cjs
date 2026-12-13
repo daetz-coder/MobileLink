@@ -857,4 +857,65 @@ test('Claude tracks live background shell tasks and stops them from the phone', 
     .map(item => item.status), ['completed', 'interrupted']);
 });
 
+test('Claude keeps background Agent dispatches running even without toolUseResult.status async_launched', async (t) => {
+  const { loadClaudeConversations } = await import('../bridge/claude-conversations.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'mobilecodex-claude-bg-agent-'));
+  const bridgeHolder = { current: null };
+  t.after(async () => {
+    bridgeHolder.current?.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const home = join(root, 'config');
+  const logDirectory = join(home, 'projects', 'project');
+  const sessionsDirectory = join(home, 'sessions');
+  await mkdir(logDirectory, { recursive: true });
+  await mkdir(sessionsDirectory, { recursive: true });
+  const sessionId = randomUUID();
+  const threadId = 'claude:' + sessionId;
+  const past = Date.now() - 60_000;
+  const at = (offset) => new Date(past + offset).toISOString();
+  const transcriptPath = join(logDirectory, sessionId + '.jsonl');
+  await writeFile(transcriptPath, [
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(0),
+      message: { role: 'user', content: 'Audit in background' } },
+    { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(1000),
+      message: { role: 'assistant', content: [
+        { type: 'tool_use', id: 'agent-bg-1', name: 'Agent',
+          input: { description: 'Audit logs', prompt: 'Check logs', run_in_background: true } },
+      ] } },
+    { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: at(2000),
+      message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'agent-bg-1', content: 'Async agent launched successfully.\nagentId: a123' },
+      ] } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+  await writeFile(join(sessionsDirectory, process.pid + '.json'),
+    JSON.stringify({ pid: process.pid, sessionId, cwd: root, status: 'idle' }));
+
+  const bridge = await loadClaudeConversations(join(root, 'state'), { home, configuredBinary: process.execPath });
+  bridgeHolder.current = bridge;
+
+  const shell = (await bridge.catalog()).threads.find(item => item.id === threadId);
+  assert.equal(shell.activeSubagentCount, 1);
+  assert.deepEqual(shell.pendingBackgroundTasks, [
+    { taskId: 'agent-bg-1', kind: 'subagent', description: 'Audit logs' },
+  ]);
+
+  let { projection } = await bridge.detail(threadId);
+  assert.equal(projection.subagents[0]?.status, 'running');
+  assert.equal(projection.turnItems.find(item => item.type === 'subagent')?.status, 'running');
+
+  await writeFile(transcriptPath, [
+    { type: 'queue-operation', operation: 'enqueue', sessionId, timestamp: at(3000),
+      content: '<task-notification><tool-use-id>agent-bg-1</tool-use-id><status>completed</status><summary>All clear</summary></task-notification>' },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n', { flag: 'a' });
+
+  const bridge2 = await loadClaudeConversations(join(root, 'state'), { home, configuredBinary: process.execPath });
+  t.after(() => bridge2.close());
+  const updatedShell = (await bridge2.catalog()).threads.find(item => item.id === threadId);
+  assert.equal(updatedShell.activeSubagentCount ?? 0, 0);
+  ({ projection } = await bridge2.detail(threadId));
+  assert.equal(projection.subagents[0]?.status, 'completed');
+  assert.equal(projection.subagents[0]?.result, 'All clear');
+});
+
 

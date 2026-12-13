@@ -141,6 +141,16 @@ function taskNotification(row) {
   }
 }
 
+function isAsyncSubagentLaunch(row, output, runInBackground = false) {
+  const result = row?.toolUseResult ?? row?.tool_use_result
+  if (result && typeof result === 'object') {
+    if (result.status === 'async_launched' || result.isAsync === true) return true
+  }
+  if (runInBackground) return true
+  return typeof output === 'string' &&
+    /\b(?:async_launched|Async agent launched|background agent)\b/i.test(output)
+}
+
 function applyTaskNotification(row, calls) {
   const notification = taskNotification(row)
   if (!notification) return false
@@ -203,6 +213,7 @@ function appendRow(turn, row, calls) {
         ...(subagent ? {
           title: block.input?.description ?? block.input?.subagent_type,
           prompt: block.input?.prompt, model: block.input?.model, startedAtMs: Date.parse(at),
+          ...(block.input?.run_in_background === true ? { runInBackground: true } : {}),
         } : {}),
       }
       calls.set(block.id, item)
@@ -217,9 +228,11 @@ function appendRow(turn, row, calls) {
         else item.output = compacted
         item.status = block.is_error ? 'failed' : 'completed'
         if (item.type === 'providerSubagent') {
-          const result = row.toolUseResult
+          const result = row.toolUseResult ?? row.tool_use_result
           if (typeof result?.resolvedModel === 'string') item.model = result.resolvedModel
-          if (!block.is_error && result?.status === 'async_launched') item.status = 'inProgress'
+          if (!block.is_error && isAsyncSubagentLaunch(row, output, item.runInBackground)) {
+            item.status = 'inProgress'
+          }
           item.at = at
           if (item.status !== 'inProgress') item.completedAtMs = Date.parse(at)
         } else if (item.type === 'commandExecution' && !block.is_error &&
@@ -330,6 +343,7 @@ async function readSession(path, id, info, wantedId) {
   let first, recent, title, result, resultText, detectedModel, detectedEffort, permissionMode, seen = false
   const desktopQueue = []
   const activeSubagents = new Map()
+  const backgroundSubagents = new Set()
   const backgroundTasks = new Map()
   for await (const line of lines) {
     const row = parse(line)
@@ -366,6 +380,7 @@ async function readSession(path, id, info, wantedId) {
             taskId: block.id, kind: 'subagent',
             ...(label ? { description: truncateText(label, 200) } : {}),
           })
+          if (block.input?.run_in_background === true) backgroundSubagents.add(block.id)
         }
         if (block.type === 'tool_use' && block.id && block.name === 'Bash' &&
             block.input?.run_in_background === true) {
@@ -380,7 +395,8 @@ async function readSession(path, id, info, wantedId) {
     if (row.type === 'user') {
       for (const block of blocks(row.message)) {
         if (block.type === 'tool_result' && activeSubagents.has(block.tool_use_id)) {
-          if (block.is_error || row.toolUseResult?.status !== 'async_launched') {
+          const output = typeof block.content === 'string' ? block.content : textOf(block.content ?? [])
+          if (block.is_error || !isAsyncSubagentLaunch(row, output, backgroundSubagents.has(block.tool_use_id))) {
             activeSubagents.delete(block.tool_use_id)
           }
         }
