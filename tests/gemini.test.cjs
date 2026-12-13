@@ -127,3 +127,86 @@ test('native Gemini picker imports without sending and rejects changed request b
   const older = await engine.detail(threadId, { bounded: true, cursor: first.historyCursor })
   assert.equal(older.projection.runs.length, 3)
 })
+
+test('Gemini syncHistory merges newly added desktop turns without duplicating existing history', async t => {
+  const { Hono } = await import('hono')
+  const { installThreadRoutes } = await import('../bridge/native-host/thread-routes.mjs')
+  const desktopId = 'sidebar.conversation.c_sync'
+  let desktopTurns = [{ text: 'q1', answer: 'a1' }]
+  const { engine, dir } = await setup(t, async command => {
+    if (command === 'list') return { chats: [{ id: desktopId, title: 'Sync Chat' }], model: 'Gemini 2.5 Pro', usage: { session: 25, weekly: 40 } }
+    if (command === 'history') return { desktopId, turns: desktopTurns, partial: true }
+    throw Error('unexpected ' + command)
+  })
+  const id = await engine.create(dir, randomUUID(), { desktopId })
+  desktopTurns = [
+    { text: 'q1', answer: 'a1' },
+    { text: 'q2 from mac', answer: 'a2 from mac' },
+  ]
+  const app = new Hono()
+  installThreadRoutes(app, {
+    gemini: engine, openDesktop: () => ({ close() {} }),
+    readCatalog: async () => ({ projects: [] }),
+  })
+  const res = await app.request(`/api/mobilecodex/threads/${encodeURIComponent(id)}/gemini-sync`, { method: 'POST' })
+  assert.equal(res.status, 200)
+  const body = await res.json()
+  assert.equal(body.synced, 1)
+  assert.equal(body.total, 2)
+  const detail = await engine.detail(id)
+  assert.equal(detail.projection.runs.length, 2)
+  assert.match(JSON.stringify(detail.projection), /a2 from mac/)
+  const second = await engine.syncHistory(id)
+  assert.equal(second.synced, 0)
+  assert.equal(second.total, 2)
+})
+
+test('Gemini supports model selection, promote-to-steer, attachments and usage limits', async t => {
+  const { geminiLimits } = await import('../bridge/usage-accounts.mjs')
+  const calls = []
+  const { engine, id } = await setup(t, async (command, input, emit, signal) => {
+    if (command === 'list') {
+      return { chats: [], model: 'Gemini 2.5 Pro', models: ['Gemini 2.5 Pro', 'Gemini 2.5 Flash'], usage: { session: 35, weekly: 60 } }
+    }
+    calls.push(input)
+    emit({ type: 'binding', desktopId: 'sidebar.conversation.c_feat' })
+    emit({ type: 'submitted' })
+    if (input.text.startsWith('slow')) {
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(Error('interrupted'))))
+    }
+    return { markdown: 'reply:' + input.text }
+  })
+  const info = await engine.desktopInfo()
+  assert.equal(info.model, 'Gemini 2.5 Pro')
+  assert.ok(engine.providerInfo().models.some(m => m.slug === 'Gemini 2.5 Flash'))
+  await engine.dispatch({
+    type: 'thread.model-selection.set',
+    threadId: id,
+    modelSelection: { instanceId: 'gemini', model: 'Gemini 2.5 Flash' },
+  })
+  const limits = geminiLimits(await engine.usageReport())
+  assert.equal(limits.length, 2)
+  assert.equal(limits[0].usedPercent, 35)
+  assert.equal(limits[1].usedPercent, 60)
+
+  await engine.dispatch(
+    { type: 'message.dispatch', threadId: id, messageId: randomUUID(), text: 'slow task' },
+    { files: [{ name: 'a.txt', path: '/tmp/a.txt' }], images: [{ path: '/tmp/img.png' }] },
+  )
+  await engine.dispatch({ type: 'message.dispatch', threadId: id, messageId: randomUUID(), text: 'urgent' })
+  const detailBefore = await engine.detail(id)
+  const queuedRun = detailBefore.projection.runs.find(r => r.status === 'queued')
+  assert.ok(queuedRun)
+  await engine.dispatch({
+    type: 'queued-message.promote-to-steer',
+    threadId: id,
+    queuedRunId: queuedRun.id,
+  })
+  await tick()
+  await tick()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].model, 'Gemini 2.5 Flash')
+  assert.match(calls[0].text, /Attached image: \/tmp\/img\.png/)
+  assert.equal(calls[1].text, 'urgent')
+  assert.equal(calls[1].model, 'Gemini 2.5 Flash')
+})

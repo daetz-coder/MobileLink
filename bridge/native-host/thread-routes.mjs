@@ -9,10 +9,22 @@ export function installThreadRoutes(app, host) {
     catalogWatchers, refreshCatalogWatchers, detailHash, detailFingerprint, rememberDetail,
   } = host;
   // Retried submissions share the in-flight operation and the resulting desktop thread.
-  if (gemini) app.get("/api/mobilecodex/gemini/chats", async (c) => {
-    try { return c.json(await gemini.desktopInfo()); }
-    catch (error) { return c.json({ error: error.message }, 503); }
-  });
+  if (gemini) {
+    app.get("/api/mobilecodex/gemini/chats", async (c) => {
+      try { return c.json(await gemini.desktopInfo()); }
+      catch (error) { return c.json({ error: error.message }, 503); }
+    });
+    app.post("/api/mobilecodex/threads/:threadId/gemini-sync", async (c) => {
+      const threadId = c.req.param("threadId");
+      try {
+        const result = await gemini.syncHistory(threadId);
+        refreshCatalogWatchers?.();
+        return c.json(result);
+      } catch (error) {
+        return c.json({ error: error.message }, 503);
+      }
+    });
+  }
   const creations = new Map();
   const forks = new Map();
   app.post("/api/mobilecodex/threads/:threadId/fork", async (c) => {
