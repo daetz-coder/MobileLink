@@ -96,7 +96,10 @@ struct View {
     var answers = [AXUIElement]()
     var prompts = [String]()
     var history = [[String: String]]()
-    var response: String { answers.map { $0.value }.filter { !$0.isEmpty }.joined(separator: "\n\n") }
+    var response: String {
+        answers.map { $0.id.contains("code-widget-") ? $0.label : $0.value }
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
     var chats = [AXUIElement]()
     init(_ app: NSRunningApplication, _ window: AXUIElement) {
         guard !app.isHidden, windows() == [window] else { fail("Gemini 窗口已变化") }
@@ -112,6 +115,10 @@ struct View {
             if count > 8000 { fail("Gemini 窗口内容过长") }
             switch el.string("AXRole") {
             case "AXButton":
+                // Native code widgets expose fenced Markdown in AXDescription.
+                if el.id.contains("code-widget-"), !prompts.isEmpty, !el.label.isEmpty {
+                    answers.append(el)
+                }
                 if command == "history", el.id == "copy-button", let prompt = prompts.last, !response.isEmpty {
                     history.append(["text": prompt, "answer": response])
                 }
@@ -154,6 +161,9 @@ struct View {
 
 // Do not replace a clipboard modified concurrently or forward unrelated copied data.
 func markdown(_ button: AXUIElement, fallback: String) -> String {
+    // Code widgets already provide Markdown. Clipboard access is opt-in for other rich text.
+    guard ProcessInfo.processInfo.environment["MOBILELINK_GEMINI_COPY_MARKDOWN"] == "1",
+          !fallback.contains("```") else { return fallback }
     let pb = NSPasteboard.general
     let version = pb.changeCount
     var saved = [NSPasteboardItem]()
@@ -165,14 +175,18 @@ func markdown(_ button: AXUIElement, fallback: String) -> String {
         saved.append(clone)
     }
     guard pb.changeCount == version, AXUIElementPerformAction(button, "AXPress" as CFString) == .success else { return fallback }
-    for _ in 0..<40 where pb.changeCount == version { usleep(50000) }
+    for _ in 0..<40 {
+        if pb.changeCount != version { break }
+        usleep(50000)
+    }
+    usleep(100000)
     let changed = pb.changeCount
-    guard changed == version + 1, let text = pb.string(forType: .string) else { return fallback }
+    guard changed > version, let text = pb.string(forType: .string) else { return fallback }
     func normalized(_ s: String) -> String { String(s.filter { $0.isLetter || $0.isNumber }) }
     let reference = normalized(fallback)
     guard !reference.isEmpty, normalized(text) == reference, pb.changeCount == changed else { return fallback }
     pb.clearContents()
-    if !saved.isEmpty { pb.writeObjects(saved) }
+    if !saved.isEmpty && !pb.writeObjects(saved) { emit("warning", ["message": "剪贴板恢复失败"]) }
     return text
 }
 
