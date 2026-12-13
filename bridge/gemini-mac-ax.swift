@@ -54,6 +54,7 @@ struct View {
     var inputs = [AXUIElement]()
     var answers = [AXUIElement]()
     var prompts = [String]()
+    var history = [[String: String]]()
     var response: String { answers.map { $0.value }.filter { !$0.isEmpty }.joined(separator: "\n\n") }
     var chats = [AXUIElement]()
     init(_ app: NSRunningApplication, _ window: AXUIElement) {
@@ -65,6 +66,9 @@ struct View {
             if count > 8000 { fail("Gemini 窗口内容过长") }
             switch el.string("AXRole") {
             case "AXButton":
+                if el.id == "copy-button", let prompt = prompts.last, !response.isEmpty {
+                    history.append(["text": prompt, "answer": response])
+                }
                 if el.id.hasPrefix("sidebar.conversation.") { chats.append(el) }
                 else { buttons.append(el) }
             case "AXHeading":
@@ -127,7 +131,7 @@ func markdown(_ button: AXUIElement, fallback: String) -> String {
 // The file descriptor remains open until exit, including when the Node host restarts.
 let lockPath = NSHomeDirectory() + "/Library/Caches/mobilelink-gemini.lock"
 let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-if command == "send" && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
+if ["send", "history"].contains(command) && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
     fail("Gemini 正由另一个桥接任务使用")
 }
 var view = View(app, window)
@@ -136,8 +140,8 @@ if command == "list" || command == "inspect" {
                    "selected": view.selected ?? "", "busy": !view.stops.isEmpty])
     exit(0)
 }
-guard command == "send", let input = try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: String],
-      let text = input["text"], !text.isEmpty else { fail("Invalid Gemini request") }
+guard ["send", "history"].contains(command), let input = try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: String],
+      let text = input["text"], !text.isEmpty || (command == "history" && input["desktopId"] != nil) else { fail("Invalid Gemini request") }
 var cancelled = false
 signal(SIGUSR1) { _ in cancelled = true }
 var target = input["desktopId"]
@@ -155,6 +159,12 @@ view = View(app, window)
 let baseline = view.copies.count
 let previous = view.prompts.count
 guard !cancelled, view.selected == target, target != nil || (baseline == 0 && !view.buttons.contains { $0.id == "chat.turnNavigationScrubber" }) else { fail("未能确认 Gemini 会话") }
+if command == "history" {
+    _ = view.composer()
+    guard view.selected == target else { fail("Gemini 会话已切换") }
+    emit("history", ["turns": view.history, "desktopId": target!, "partial": true])
+    exit(0)
+}
 guard view.matching(["移除", "Remove", "Remove attachment"]).isEmpty else { fail("请先移除 Gemini 输入框中的附件") }
 let composer = view.composer()
 guard AXUIElementSetAttributeValue(composer, "AXValue" as CFString, text as CFString) == .success else { fail("Gemini 后台输入失败") }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { geminiDesktop } from './gemini-desktop.mjs'
@@ -16,7 +17,7 @@ export const isGeminiThread = id => typeof id === 'string' && id.startsWith(pref
 export async function loadGeminiConversations(state, { run } = {}) {
   if (!run && (process.platform !== 'darwin' || !existsSync('/Applications/Gemini.app'))) return
   run ??= geminiDesktop(state)
-  let revision = 0, closed = false, active
+  let revision = 0, closed = false, importing = false, active
   const store = createSessionStore({
     directory: join(state, 'gemini', 'sessions'), prefix, isId: id => chatUuid.test(id),
     onSave: () => { revision++ },
@@ -87,7 +88,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     kick()
   }
   function kick() {
-    if (closed || active) return
+    if (closed || active || importing) return
     const next = [...overrides].filter(([, data]) => data.queue.length && !data.held && !(data.submitted && !data.desktopId))
       .sort((a, b) => a[1].queue[0].requestedAt.localeCompare(b[1].queue[0].requestedAt))[0]
     if (next) void start(next[0]).catch(error => {
@@ -112,9 +113,42 @@ export async function loadGeminiConversations(state, { run } = {}) {
       instanceId: 'gemini', driver: 'gemini', displayName: label, enabled: true, installed: true,
       version: null, status: 'ready', auth: { status: 'unknown' }, checkedAt: chatTimestamp(), models: [],
     }),
-    async create(cwd, requestId) {
+    async desktopChats() {
+      const { chats } = await run('list')
+      return chats.filter(chat => chat.id && chat.title && chats.filter(c => c.id === chat.id).length === 1)
+    },
+    async create(cwd, requestId, { desktopId } = {}) {
       if (!chatUuid.test(requestId)) throw Error('Invalid Gemini request')
-      return createBridgeThread({ cwd, requestId, prefix, label, session, save: store.save, extra: { turns: [] } })
+      const existing = session(prefix + requestId)
+      if (existing && existing.cwd !== cwd) throw Error('Gemini project mismatch')
+      if (existing && existing.data.importId !== desktopId) throw Error('Gemini request changed')
+      if (existing) return existing.id
+      const create = extra => createBridgeThread({ cwd, requestId, prefix, label, session, save: store.save, extra })
+      if (!desktopId) return create({ turns: [] })
+      if (active || importing) throw Error('请等待当前 Gemini 任务结束')
+      importing = true
+      try {
+        const chat = (await this.desktopChats()).find(item => item.id === desktopId)
+        if (!chat) throw Error('请刷新 Gemini 会话列表')
+        const bound = [...overrides].find(([, data]) => data.desktopId === desktopId)
+        if (bound) {
+          if (bound[1].cwd !== cwd || bound[1].archivedAt) throw Error('该对话已关联其他项目或已归档')
+          return bound[0]
+        }
+        const history = await run('history', { desktopId, text: '' })
+        if (history.desktopId !== desktopId) throw Error('Gemini 会话已切换')
+        const turns = history.turns.map(({ text, answer }) => {
+          const turn = conversationTurn(prefix + requestId, randomUUID(), text, chatTimestamp())
+          turn.items.push({ type: 'agentMessage', id: turn.id + ':answer', text: answer })
+          return turn
+        })
+        const id = await create({ desktopId, importId: desktopId, title: chat.title, turns, partialHistory: true })
+        notify(id, true)
+        return id
+      } finally {
+        importing = false
+        kick()
+      }
     },
     async catalog(archived = false) {
       const projects = new Map(), threads = []

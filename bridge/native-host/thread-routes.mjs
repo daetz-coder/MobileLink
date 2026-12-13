@@ -9,6 +9,10 @@ export function installThreadRoutes(app, host) {
     catalogWatchers, refreshCatalogWatchers, detailHash, detailFingerprint, rememberDetail,
   } = host;
   // Retried submissions share the in-flight operation and the resulting desktop thread.
+  if (gemini) app.get("/api/mobilecodex/gemini/chats", async (c) => {
+    try { return c.json({ chats: await gemini.desktopChats() }); }
+    catch (error) { return c.json({ error: error.message }, 503); }
+  });
   const creations = new Map();
   const forks = new Map();
   app.post("/api/mobilecodex/threads/:threadId/fork", async (c) => {
@@ -44,7 +48,7 @@ export function installThreadRoutes(app, host) {
   app.post("/api/mobilecodex/threads", async (c) => {
     const payload = await c.req.json().catch(() => null);
     if (!payload || typeof payload !== "object") return c.json({ error: "Invalid thread request" }, 400);
-    const { projectId, text, requestId, engine = "codex", model, effort, reviewSource } = payload;
+    const { projectId, text, requestId, engine = "codex", model, effort, reviewSource, desktopId } = payload;
     if (
       typeof projectId !== "string" || !/^[a-f0-9]{64}$/.test(projectId) ||
       typeof requestId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId) ||
@@ -53,13 +57,14 @@ export function installThreadRoutes(app, host) {
       (model !== undefined && (typeof model !== "string" || !model)) ||
       (effort !== undefined && (typeof effort !== "string" || !effort || !model)) ||
       typeof text !== "string" ||
-      !text.trim()
+      (desktopId !== undefined && (engine !== "gemini" || typeof desktopId !== "string" || !desktopId.startsWith("sidebar.conversation."))) ||
+      (!text.trim() && !desktopId)
     )
       return c.json({ error: "Invalid thread request" }, 400);
     const bridge = engine === "gemini" ? gemini : engine === "antigravity" ? antigravity : claude;
     if (engine !== "codex" && !bridge) return c.json({ error: "Chat bridge is unavailable" }, 503);
     const signature = createHash("sha256")
-      .update(JSON.stringify([projectId, engine, text, model, effort, reviewSource]))
+      .update(JSON.stringify([projectId, engine, text, model, effort, reviewSource, desktopId]))
       .digest("hex");
     const previous = creations.get(requestId);
     if (previous && previous.signature !== signature)
@@ -88,7 +93,8 @@ export function installThreadRoutes(app, host) {
             if (!cwd) throw Error("The source workspace is unavailable.");
           }
           if (engine !== "codex") {
-            const threadId = await bridge.create(cwd, requestId, { model, effort });
+            const threadId = await bridge.create(cwd, requestId, { model, effort, ...(desktopId ? { desktopId } : {}) });
+            if (desktopId && !text.trim()) return { threadId };
             try {
               await bridge.prompt(threadId, requestId, text);
               for (const schedule of catalogWatchers) schedule();

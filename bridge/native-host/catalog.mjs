@@ -163,11 +163,12 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         client.close();
       }
     } else {
-      const [claudeArchived, antigravityArchived] = await Promise.all([
+      const [claudeArchived, antigravityArchived, geminiArchived] = await Promise.all([
         claude?.catalog(true).catch(() => undefined),
         antigravity?.catalog(true).catch(() => undefined),
+        gemini?.catalog(true).catch(() => undefined),
       ]);
-      lastArchivedSnapshot = mergeShellCatalogs({ threads: [], projects: [] }, claudeArchived, antigravityArchived);
+      lastArchivedSnapshot = mergeShellCatalogs({ threads: [], projects: [] }, claudeArchived, antigravityArchived, geminiArchived);
     }
     archivedSnapshotAt = Date.now();
     return lastArchivedSnapshot;

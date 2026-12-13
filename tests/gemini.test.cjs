@@ -82,3 +82,17 @@ test('unconfirmed submission never auto-replays or starts a replacement chat', a
   assert.equal(calls, 1)
   next.close()
 })
+
+test('explicit import binds by identifier, reuses the thread and never sends', async t => {
+  const desktopId = 'sidebar.conversation.c_a'
+  const { engine, dir } = await setup(t, async (command, input) => {
+    if (command === 'list') return { chats: [desktopId, 'sidebar.conversation.c_b'].map(id => ({ id, title: 'Same' })) }
+    assert.equal(command, 'history')
+    assert.equal(input.desktopId, desktopId)
+    return { desktopId, turns: [{ text: 'prior question', answer: 'prior response' }] }
+  })
+  const imported = await engine.create(dir, randomUUID(), { desktopId })
+  assert.equal(await engine.create(dir, randomUUID(), { desktopId }), imported)
+  assert.match(JSON.stringify(await engine.detail(imported)), /prior response/)
+  await assert.rejects(engine.create(dir, randomUUID(), { desktopId: 'missing' }))
+})
