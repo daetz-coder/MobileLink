@@ -52,7 +52,10 @@ func frame(_ el: AXUIElement) -> CGRect? {
     return CGRect(origin: origin, size: size)
 }
 func usageWindow(_ window: AXUIElement) -> Bool {
-    ["用量限额", "Usage limits", "设置", "Settings"].contains(window.string("AXTitle"))
+    let title = window.string("AXTitle")
+    // Settings pages use short titles (常规, 外观, 用量限额 …); only the chat window is prefixed with the app name.
+    return ["用量限额", "Usage limits", "设置", "Settings"].contains(title) ||
+        (!title.isEmpty && !title.hasPrefix("Gemini - "))
 }
 func usage() -> [String: Int] {
     guard let settings = (root?.attr("AXWindows") as? [AXUIElement])?.first(where: usageWindow) else { return [:] }
