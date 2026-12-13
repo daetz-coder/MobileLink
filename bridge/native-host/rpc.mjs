@@ -276,6 +276,7 @@ export function createRpcSocket(host) {
     }
     ws.on("message", async (raw) => {
       let r;
+      let ownedConfigStream = null;
       try {
         r = JSON.parse(raw);
         if (r._tag === "Ping") {
@@ -319,14 +320,15 @@ export function createRpcSocket(host) {
               if (!streams.has(id) && streams.size >= 32) throw Error("Too many subscriptions");
               streams.get(id)?.stop();
               streams.set(id, configStream);
+              ownedConfigStream = configStream;
             }
-            if (refreshing && payload.refreshModels) invalidateModels();
+            if (refreshing && payload?.refreshModels) invalidateModels();
             const [codexModels, antigravityProvider, directEndpoints] = await Promise.all([
               models(client).catch((error) => {
                 if (!claude && !antigravity && !gemini) throw error;
                 return [];
               }),
-              antigravity?.providerInfo(refreshing && payload.refreshModels === true),
+              antigravity?.providerInfo(refreshing && payload?.refreshModels === true),
               refreshing ? undefined : privateEndpoints(),
               gemini?.probe(),
             ]);
@@ -348,7 +350,7 @@ export function createRpcSocket(host) {
               ...(antigravityProvider ? [antigravityProvider] : []),
             ]);
             if (refreshing) {
-              const workspaceSnapshots = payload.cwd
+              const workspaceSnapshots = payload?.cwd
                 ? [
                     {
                       cwd: payload.cwd,
@@ -360,7 +362,7 @@ export function createRpcSocket(host) {
                 : [];
               return result(id, {
                 providers:
-                  payload.omitProviders && !payload.cwd
+                  payload?.omitProviders && !payload?.cwd
                     ? []
                     : providers.map((item) => ({ ...item, workspaceSnapshots })),
               });
@@ -506,6 +508,9 @@ export function createRpcSocket(host) {
               payload.afterSequence,
             );
           case "orchestration.subscribeThread":
+            if (typeof payload?.threadId !== "string" || !payload.threadId.trim()) {
+              throw Error("Invalid thread subscription");
+            }
             return watch(
               id,
               payload.threadId,
@@ -588,7 +593,9 @@ export function createRpcSocket(host) {
                 : [...requestSources.keys()].find((candidate) =>
                     candidate.has(payload.threadId, payload.requestId),
                   ) ?? requests;
-              source.respond(requestSources.get(source), payload);
+              const targetConnection = requestSources.get(source);
+              if (!targetConnection) throw Error("This request has already closed.");
+              source.respond(targetConnection, payload);
               for (const candidate of requestSources.keys()) {
                 if (candidate.has(payload.threadId, payload.requestId)) {
                   candidate.observe({ method: "serverRequest/resolved", params: { requestId: payload.requestId } });
@@ -603,6 +610,9 @@ export function createRpcSocket(host) {
               pins.change(command.threadId, command.type === "thread.pin"
                 ? { pinnedAt: new Date().toISOString(), ...(order ? { pinOrderKey: order } : {}) }
                 : null);
+              catalog.invalidate?.();
+              refreshCatalogWatchers?.();
+              for (const notify of detailWatchers.get(command.threadId) ?? []) notify();
             } else {
               await dispatch(client, queue, await withCodexModelSettings(client, command), attachments);
               if (command.type === "thread.delete") {
@@ -612,6 +622,8 @@ export function createRpcSocket(host) {
             }
             const commandThreadId = command.threadId;
             const affectsWorkspace =
+              command.type === "message.dispatch" ||
+              command.type === "run.interrupt" ||
               command.type === "thread.turn.start" ||
               command.type === "thread.turn.interrupt" ||
               command.type === "thread.stop";
@@ -628,8 +640,8 @@ export function createRpcSocket(host) {
             throw Error("Unsupported MobileLink RPC: " + tag);
         }
       } catch (e) {
-        if (r?.tag === "subscribeServerConfig") {
-          streams.get(r.id)?.stop();
+        if (ownedConfigStream && streams.get(r?.id) === ownedConfigStream) {
+          ownedConfigStream.stop();
           streams.delete(r.id);
         }
         if (r?.id != null)
