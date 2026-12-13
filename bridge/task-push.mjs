@@ -63,9 +63,25 @@ export function installTaskPush(app, {
     devices = next;
   };
   let busy = false;
+  let closed = false;
   let nextAttempt = 0;
+  let timer = null;
+  let hasActiveWork = false;
+  function scheduleNext() {
+    if (!accessToken || closed || timer || Object.keys(devices).length === 0) return;
+    const delay = hasActiveWork ? 4_000 : 15_000;
+    timer = setTimeout(() => {
+      timer = null;
+      void tick();
+    }, delay);
+    timer.unref?.();
+  }
   async function tick() {
-    if (busy || Date.now() < nextAttempt) return;
+    if (busy || closed) return;
+    if (Date.now() < nextAttempt) {
+      scheduleNext();
+      return;
+    }
     if (Object.keys(devices).length === 0) {
       watchRequests(false);
       return;
@@ -74,6 +90,10 @@ export function installTaskPush(app, {
     try {
       watchRequests(true);
       const { threads } = await readCatalog();
+      hasActiveWork = threads.some((thread) =>
+        !thread.archivedAt && !thread.deletedAt &&
+        (thread.status === "running" || Boolean(thread.pendingRuntimeRequest?.id)),
+      );
       const messages = [];
       const now = Date.now();
       for (const thread of threads) {
@@ -119,6 +139,7 @@ export function installTaskPush(app, {
       nextAttempt = Date.now() + 15_000;
     } finally {
       busy = false;
+      scheduleNext();
     }
   }
 
@@ -151,7 +172,16 @@ export function installTaskPush(app, {
     void tick();
     return c.json({ registered: true, following: threadId ? Object.hasOwn(followed, threadId) : false });
   });
-  const timer = accessToken ? setInterval(() => void tick(), 4_000).unref() : null;
   void tick();
-  return { tick, close() { if (timer) clearInterval(timer); watchRequests(false); } };
+  return {
+    tick,
+    close() {
+      closed = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      watchRequests(false);
+    },
+  };
 }
