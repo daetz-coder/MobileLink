@@ -3,9 +3,14 @@ import { createHash } from "node:crypto";
 // Keep only fingerprints. A resume is valid for exactly the same thread window and content.
 export function createDetailFingerprints({ compactSnapshot }) {
   const detailVersions = new Map();
+  const hashCache = new WeakMap();
   function hashCompacted(compacted) {
+    const cached = hashCache.get(compacted);
+    if (cached !== undefined) return cached;
     const { snapshotSequence, ...body } = compacted;
-    return createHash("sha256").update(JSON.stringify(body)).digest("hex");
+    const hash = createHash("sha256").update(JSON.stringify(body)).digest("hex");
+    hashCache.set(compacted, hash);
+    return hash;
   }
   function detailHash(data) {
     return hashCompacted(compactSnapshot(data, true));
