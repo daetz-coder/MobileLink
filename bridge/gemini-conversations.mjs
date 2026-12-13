@@ -19,6 +19,7 @@ const runtimeModes = ['approval-required', 'full-access']
 const defaultRuntimeMode = 'approval-required'
 const emptyWorkspaceTtlMs = 5 * 60_000
 const sidebarSyncIntervalMs = 30_000
+const desktopListIntervalMs = 3_000
 const autoSyncIntervalMs = 4_000
 export const isGeminiThread = id => typeof id === 'string' && id.startsWith(prefix) && chatUuid.test(id.slice(prefix.length))
 
@@ -146,9 +147,18 @@ function applyProcessStatus(current, event) {
 function applyGeminiSummary(thread, row) {
   applyRunSummary(thread, row)
   const last = row.data?.turns?.at(-1)
-  if (!row.running && last?.status === 'inProgress') {
+  if (!row.running && (row.desktopRunning || last?.status === 'inProgress')) {
     thread.status = 'running'
-    thread.activeRunId = last.id
+    if (!thread.activeRunId) {
+      thread.activeRunId = last?.status === 'inProgress'
+        ? last.id
+        : (row.data?.last?.status === 'running' ? conversationTurn(row.id, row.data.last.id, '', row.data.last.at).id : (row.id + ':run:' + row.id + ':desktop'))
+    }
+    if (!thread.latestRunId) {
+      thread.latestRunId = thread.activeRunId
+      thread.latestRunStartedAt = row.data?.last?.at ?? new Date(row.updatedAt * 1000).toISOString()
+      thread.latestRunCompletedAt = null
+    }
   }
 }
 
@@ -234,6 +244,20 @@ function mergeImportedTurns(id, existingTurns, desktopTurns) {
       }
       continue
     }
+    const lastExisting = existing.at(-1)
+    if (lastExisting && lastExisting.status === 'completed' && normalized(turnPromptText(lastExisting)) === normText) {
+      const prevAns = normalized(turnAnswerText(lastExisting))
+      const nextAns = normalized(answer)
+      if (prevAns && nextAns && (nextAns.startsWith(prevAns) || prevAns.startsWith(nextAns))) {
+        const nextTurn = buildImportedTurn(id, entry, lastExisting)
+        if (nextAns.length > prevAns.length && turnFingerprint(nextTurn) !== turnFingerprint(lastExisting)) {
+          existing[existing.length - 1] = nextTurn
+          known.add(`${normText}\u0000${nextAns}`)
+          updated++
+        }
+        continue
+      }
+    }
     const key = `${normText}\u0000${normalized(answer)}`
     if (known.has(key)) continue
     known.add(key)
@@ -250,16 +274,68 @@ export async function loadGeminiConversations(state, { run } = {}) {
   const discoveredModels = new Set()
   let lastDesktopInfo = null
   let lastDesktopInfoAt = 0
+  let lastDesktopListAt = 0
   let lastSidebarSyncAt = 0
   let sidebarSyncPromise = null
   const autoSyncedHistory = new Map()
+  const desktopRunning = new Set()
+  const pendingHistorySync = new Set()
   const workspaceCache = createWorkspaceCache(join(state, 'gemini', 'workspace-cache.json'))
   const store = createSessionStore({
     directory: join(state, 'gemini', 'sessions'), prefix, isId: id => chatUuid.test(id),
     onSave: () => { revision++ },
   })
   const { overrides } = store
-  const { follow, notify, onCatalogChange } = createBridgeSubscriptions()
+  const { follow: baseFollow, notify, onCatalogChange } = createBridgeSubscriptions()
+  const watchedThreads = new Map()
+  let detailPollTimer = null
+  function syncDetailPolling() {
+    if (watchedThreads.size > 0 && !detailPollTimer && !closed) {
+      detailPollTimer = setInterval(() => {
+        if (watchedThreads.size === 0 || closed) {
+          clearInterval(detailPollTimer)
+          detailPollTimer = null
+          return
+        }
+        if (active || importing || scanning) return
+        void (async () => {
+          const info = await desktopInfo().catch(() => null)
+          if (!info || active || importing || scanning || closed) return
+          for (const id of watchedThreads.keys()) {
+            const data = overrides.get(id)
+            if (!data?.desktopId) continue
+            const isPending = pendingHistorySync.has(id)
+            const isSelectedActive = data.desktopId === info.selected &&
+              (desktopRunning.has(data.desktopId) || data.turns?.at(-1)?.status === 'inProgress')
+            if (!isPending && !(isSelectedActive && Date.now() - (autoSyncedHistory.get(id) ?? 0) >= autoSyncIntervalMs)) continue
+            if (isPending && info.busy && data.desktopId !== info.selected) continue
+            pendingHistorySync.delete(id)
+            autoSyncedHistory.set(id, Date.now())
+            await syncHistory(id, { onlyIfSelected: isSelectedActive || Boolean(info.busy) }).catch(() => {})
+          }
+        })()
+      }, 2_500)
+      detailPollTimer.unref?.()
+    } else if ((watchedThreads.size === 0 || closed) && detailPollTimer) {
+      clearInterval(detailPollTimer)
+      detailPollTimer = null
+    }
+  }
+  function follow(id, listener) {
+    watchedThreads.set(id, (watchedThreads.get(id) ?? 0) + 1)
+    const sub = baseFollow(id, listener)
+    syncDetailPolling()
+    return {
+      connect() { sub.connect() },
+      stop() {
+        sub.stop()
+        const next = (watchedThreads.get(id) ?? 0) - 1
+        if (next > 0) watchedThreads.set(id, next)
+        else watchedThreads.delete(id)
+        syncDetailPolling()
+      },
+    }
+  }
   function currentModels() {
     return buildModels(discoveredModels)
   }
@@ -267,13 +343,15 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const data = overrides.get(id)
     if (!data) return null
     const lastTurn = data.turns?.at(-1)
+    const isDesktopRunning = Boolean(data.desktopId && desktopRunning.has(data.desktopId))
     return {
       id, data, cwd: data.cwd, name: data.title || data.last?.text?.slice(0, 100) || label,
       preview: '', providerInstanceId: driver, model: data.model || defaultModelSlug, gitInfo: {},
       runtimeMode: data.runtimeMode ?? defaultRuntimeMode,
+      desktopRunning: isDesktopRunning,
       // Desktop runs imported into the thread keep it marked running until a sync
       // resolves the last in-progress turn.
-      status: lastTurn?.status === 'inProgress' ? { type: 'active' } : { type: 'idle' },
+      status: isDesktopRunning || lastTurn?.status === 'inProgress' ? { type: 'active' } : { type: 'idle' },
       createdAt: chatSeconds(data.createdAt), updatedAt: chatSeconds(data.updatedAt),
       latestUserMessageAt: data.last?.at ?? null, running: active?.id === id ? active : undefined,
     }
@@ -295,6 +373,10 @@ export async function loadGeminiConversations(state, { run } = {}) {
   for (const [id, data] of overrides) {
     if (data.last?.status !== 'running') continue
     const endedAt = chatTimestamp()
+    if (data.last.delegated) {
+      update(id, session(id), { last: { ...data.last, status: 'completed', endedAt } })
+      continue
+    }
     const last = { ...data.last, status: 'interrupted', endedAt, error: '请在 Mac 确认上次发送状态' }
     const turn = conversationTurn(id, last.id, last.text, last.at)
     update(id, session(id), { held: true, last, turns: [...data.turns, { ...turn, status: last.status, completedAt: chatSeconds(endedAt) }] })
@@ -400,6 +482,35 @@ export async function loadGeminiConversations(state, { run } = {}) {
       })
       workspaceCache.save()
     }
+    const nextRunning = new Set()
+    for (const chat of uniqueChats) {
+      if (chat.running) nextRunning.add(chat.id)
+    }
+    if (busy && typeof selected === 'string' && selected) nextRunning.add(selected)
+    const prevRunning = new Set(desktopRunning)
+    desktopRunning.clear()
+    for (const id of nextRunning) desktopRunning.add(id)
+    for (const [id, data] of overrides) {
+      if (!data.desktopId || active?.id === id) continue
+      const wasRunning = prevRunning.has(data.desktopId)
+      const isNowRunning = desktopRunning.has(data.desktopId)
+      if (wasRunning && !isNowRunning) {
+        pendingHistorySync.add(id)
+        if (data.last?.status === 'running') {
+          update(id, session(id), { last: { ...data.last, status: 'completed', endedAt: chatTimestamp() } })
+        } else {
+          notify(id, true)
+        }
+      } else if (!wasRunning && isNowRunning) {
+        if (data.last?.status !== 'running') {
+          update(id, session(id), {
+            last: { id: randomUUID(), at: chatTimestamp(), text: '', status: 'running', delegated: true },
+          })
+        } else {
+          notify(id, true)
+        }
+      }
+    }
     const info = {
       chats: uniqueChats,
       model,
@@ -410,6 +521,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     }
     lastDesktopInfo = info
     lastDesktopInfoAt = Date.now()
+    lastDesktopListAt = lastDesktopInfoAt
     return info
   }
   async function syncHistory(id, { onlyIfSelected = false } = {}) {
@@ -443,19 +555,20 @@ export async function loadGeminiConversations(state, { run } = {}) {
   async function syncSidebarWorkspaces(projectRoots = [], { force = false, scan = process.env.MOBILELINK_GEMINI_AUTO_SCAN === '1' } = {}) {
     if (closed || active || importing || scanning || !Array.isArray(projectRoots) || projectRoots.length === 0) return
     const now = Date.now()
-    if (!force && now - lastSidebarSyncAt < sidebarSyncIntervalMs) return
+    if (!force && now - lastDesktopListAt < desktopListIntervalMs) return
     if (sidebarSyncPromise) return await sidebarSyncPromise
-    lastSidebarSyncAt = now
+    const shouldScan = scan && (force || now - lastSidebarSyncAt >= sidebarSyncIntervalMs)
+    if (shouldScan) lastSidebarSyncAt = now
     sidebarSyncPromise = (async () => {
       try {
         const info = await desktopInfo()
-        if (info.busy || active || importing || closed) return
+        if (active || importing || closed) return
         const boundByDesktopId = new Map()
         for (const [id, data] of overrides) {
           if (data.desktopId) boundByDesktopId.set(data.desktopId, { id, data })
         }
         const unseen = []
-        if (scan) {
+        if (shouldScan && !info.busy) {
           for (const chat of info.chats) {
             if (boundByDesktopId.has(chat.id)) continue
             const cached = workspaceCache.entries.get(chat.id)
@@ -468,7 +581,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
             }
           }
         }
-        if (scan && unseen.length > 0 && !active && !importing && !closed) {
+        if (shouldScan && !info.busy && unseen.length > 0 && !active && !importing && !closed) {
           scanning = true
           try {
             let cacheDirty = false
@@ -523,12 +636,30 @@ export async function loadGeminiConversations(state, { run } = {}) {
           notify(threadId, true)
           createdAny = true
         }
-        // Resolve a stale in-progress turn when the Mac still has that chat selected;
-        // never switch conversations just to poll one in the background.
-        if (info.selected && !active && !importing && !closed) {
+        if (!active && !importing && !scanning && !closed) {
+          for (const id of [...pendingHistorySync]) {
+            const data = overrides.get(id)
+            if (!data?.desktopId) {
+              pendingHistorySync.delete(id)
+              continue
+            }
+            if (info.busy && data.desktopId !== info.selected) continue
+            pendingHistorySync.delete(id)
+            autoSyncedHistory.set(id, Date.now())
+            await syncHistory(id, { onlyIfSelected: Boolean(info.busy) }).catch(() => {})
+          }
+        }
+        // Poll the currently selected chat when it is running on desktop or has an unresolved in-progress turn.
+        if (info.selected && !active && !importing && !scanning && !closed) {
           for (const [id, data] of overrides) {
-            if (data.desktopId !== info.selected || data.turns?.at(-1)?.status !== 'inProgress') continue
-            await syncHistory(id, { onlyIfSelected: true }).catch(() => {})
+            if (data.desktopId !== info.selected) continue
+            const isRunningOrInProgress = desktopRunning.has(info.selected) || data.turns?.at(-1)?.status === 'inProgress'
+            if (!isRunningOrInProgress) continue
+            const lastSync = autoSyncedHistory.get(id) ?? 0
+            if (Date.now() - lastSync >= autoSyncIntervalMs) {
+              autoSyncedHistory.set(id, Date.now())
+              await syncHistory(id, { onlyIfSelected: true }).catch(() => {})
+            }
             break
           }
         }
@@ -545,6 +676,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     follow, onCatalogChange, prompt, syncHistory, syncSidebarWorkspaces, revision: () => revision,
     close() {
       closed = true
+      syncDetailPolling()
       active?.terminate()
       run.close?.()
     },
@@ -621,6 +753,24 @@ export async function loadGeminiConversations(state, { run } = {}) {
       }
       const turns = [...row.data.turns]
       if (row.running) turns.push(liveTurn(row.running))
+      else if (row.desktopRunning && turns.at(-1)?.status !== 'inProgress') {
+        const at = row.data.last?.at || chatTimestamp()
+        const runId = row.data.last?.id || (id + ':desktop')
+        turns.push({
+          id: id + ':run:' + runId,
+          startedAt: chatSeconds(at),
+          completedAt: null,
+          status: 'inProgress',
+          items: [{
+            type: 'reasoning',
+            id: id + ':run:' + runId + ':reasoning',
+            summary: [],
+            content: ['Gemini 正在桌面端运行…'],
+            status: 'inProgress',
+            at,
+          }],
+        })
+      }
       return paginateDetail({ id, row, turns, running: row.running, job: row.data.last,
         modelSlug: defaultModelSlug, bounded, cursor, label, applySummary: applyGeminiSummary })
     },

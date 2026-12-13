@@ -560,4 +560,57 @@ test('Gemini syncHistory imports in-progress desktop thinking turns and retries 
   assert.match(JSON.stringify(doneDetail.projection), /已完成抽离并验证通过/)
 })
 
+test('Gemini tracks desktop-initiated running state and auto-syncs history on completion', async t => {
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-desktop-run-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let running = true
+  let historyCalls = 0
+  const engine = await loadGeminiConversations(dir, {
+    async run(command) {
+      if (command === 'list') {
+        return {
+          chats: [{ id: 'sidebar.conversation.c_mac_run', title: 'Mac 端任务', running }],
+          selected: 'sidebar.conversation.c_mac_run',
+          workspace: 'sneeze-squad',
+          busy: running,
+        }
+      }
+      if (command === 'history') {
+        historyCalls++
+        return {
+          type: 'history',
+          desktopId: 'sidebar.conversation.c_mac_run',
+          workspace: 'sneeze-squad',
+          turns: running
+            ? [{ text: 'Mac 发起的问题', answer: '', summary: '正在分析', status: 'inProgress' }]
+            : [{ text: 'Mac 发起的问题', answer: 'Mac 已完成的回答' }],
+          partial: true,
+        }
+      }
+      throw Error(`unexpected command: ${command}`)
+    },
+  })
+  t.after(() => engine.close())
+
+  const roots = ['/work/sneeze-squad']
+  await engine.syncSidebarWorkspaces(roots, { force: true })
+
+  const runningCatalog = await engine.catalog()
+  assert.equal(runningCatalog.threads.length, 1)
+  assert.equal(runningCatalog.threads[0].status, 'running')
+  assert.ok(runningCatalog.threads[0].activeRunId)
+
+  // Transition to completed on Mac -> next syncSidebarWorkspaces marks idle/completed and pulls final turn
+  running = false
+  await engine.syncSidebarWorkspaces(roots, { force: true })
+  assert.ok(historyCalls >= 1)
+
+  const doneCatalog = await engine.catalog()
+  assert.equal(doneCatalog.threads[0].status, 'idle')
+  const doneDetail = await engine.detail(doneCatalog.threads[0].id)
+  assert.match(JSON.stringify(doneDetail.projection), /Mac 已完成的回答/)
+})
+
+
 

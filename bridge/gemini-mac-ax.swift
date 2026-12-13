@@ -472,12 +472,31 @@ if !displayName.isEmpty && ["send", "history", "scan"].contains(command) {
     }
 }
 var view = View(app, window)
+func parseChatLabel(_ raw: String) -> (title: String, running: Bool) {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    for suffix in ["”，进行中", "”, in progress", "”, running", "\", in progress", "\", running"] {
+        if trimmed.hasSuffix(suffix) {
+            var inner = String(trimmed.dropLast(suffix.count))
+            if inner.hasPrefix("“") || inner.hasPrefix("\"") {
+                inner = String(inner.dropFirst())
+            }
+            return (inner.trimmingCharacters(in: .whitespacesAndNewlines), true)
+        }
+    }
+    return (trimmed, false)
+}
 if command == "list" || command == "inspect" {
     let model = view.model
+    let selectedId = view.selected ?? ""
+    let windowBusy = !view.stops.isEmpty
     emit(command, ["model": model, "models": model.isEmpty ? [] : [model], "usage": usage(),
-                   "chats": view.chats.map { ["id": $0.id, "title": $0.label] },
-                   "selected": view.selected ?? "", "workspace": view.workspace,
-                   "busy": !view.stops.isEmpty])
+                   "chats": view.chats.map {
+                       let parsed = parseChatLabel($0.label)
+                       let isRunning = parsed.running || ($0.id == selectedId && windowBusy)
+                       return ["id": $0.id, "title": parsed.title, "running": isRunning]
+                   },
+                   "selected": selectedId, "workspace": view.workspace,
+                   "busy": windowBusy])
     exit(0)
 }
 func readInitialJSON() -> [String: Any]? {
@@ -523,7 +542,8 @@ if command == "scan" {
             }
         }
         guard !cancelled, view.selected == id else { continue }
-        emit("chat", ["id": id, "title": title, "workspace": view.workspace])
+        let parsed = parseChatLabel(title)
+        emit("chat", ["id": id, "title": parsed.title, "workspace": view.workspace, "running": parsed.running || !view.stops.isEmpty])
         scanned += 1
     }
     restoreInitial()

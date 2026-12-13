@@ -4,6 +4,12 @@
 
 ## 2026-12-13
 
+**版本：2.4.8（Gemini Desktop 运行态实时同步与轮询优化）**
+
+- `bridge/gemini-mac-ax.swift` 解析侧栏会话标签中的「进行中 / in progress / running」状态并结合窗口停止按钮状态，在 `list`、`inspect` 与 `scan` 输出中为每个会话返回 `running` 字段。
+- `bridge/gemini-conversations.mjs` 跟踪 Mac 端主动发起的运行态（3 秒列表节流）：桌面正在生成的会话在手机列表直接显示为运行中，已打开的详情页按 2.5 秒轮询实时刷新并在桌面完成后自动拉取最终回复；同一问题收到更完整的回答时原地更新最后一轮。
+- `tests/gemini.test.cjs` 新增桌面端主动发起运行态跟踪与完成后自动同步历史的单元测试。
+
 **版本：2.4.7（Gemini Desktop 接入与实时同步）**
 
 **Gemini Desktop 第四引擎接入与完整能力补齐**
