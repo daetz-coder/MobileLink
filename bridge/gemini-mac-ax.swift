@@ -124,6 +124,12 @@ func markdown(_ button: AXUIElement, fallback: String) -> String {
     return text
 }
 
+// The file descriptor remains open until exit, including when the Node host restarts.
+let lockPath = NSHomeDirectory() + "/Library/Caches/mobilelink-gemini.lock"
+let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+if command == "send" && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
+    fail("Gemini 正由另一个桥接任务使用")
+}
 var view = View(app, window)
 if command == "list" || command == "inspect" {
     emit(command, ["chats": view.chats.map { ["id": $0.id, "title": $0.label] },
@@ -175,7 +181,10 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         target = selected
         emit("binding", ["desktopId": selected])
     }
-    guard let id = target else { continue }
+    guard let id = target else {
+        if cancelled || deadline - ProcessInfo.processInfo.systemUptime < 570 { fail("未能绑定新会话，请在 Mac 确认发送状态") }
+        continue
+    }
     guard view.selected == id else { fail("Gemini 会话已切换，已暂停") }
     guard view.prompts.last == text, view.prompts.count > previous || view.copies.count > baseline else {
         if cancelled { fail("无法验证中断目标") }

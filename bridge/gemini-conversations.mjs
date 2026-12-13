@@ -83,12 +83,12 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const settled = { ...liveTurn(current), status, completedAt: chatSeconds(endedAt) }
     for (const item of settled.items) if (item.type === 'agentMessage') item.streaming = false
     active = null
-    update(id, row, { last, turns: [...row.data.turns, settled], held: status !== 'completed' })
+    update(id, row, { last, turns: [...row.data.turns, settled], held: status !== 'completed' && overrides.get(id).queue.length > 0 })
     kick()
   }
   function kick() {
     if (closed || active) return
-    const next = [...overrides].filter(([, data]) => data.queue.length && !data.held)
+    const next = [...overrides].filter(([, data]) => data.queue.length && !data.held && !(data.submitted && !data.desktopId))
       .sort((a, b) => a[1].queue[0].requestedAt.localeCompare(b[1].queue[0].requestedAt))[0]
     if (next) void start(next[0]).catch(error => {
       closed = true
@@ -99,6 +99,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const data = lookup(id).data
     if (!chatUuid.test(requestId) || typeof text !== 'string' || !text.trim() || images?.length)
       throw Error('Gemini Desktop requires a text message')
+    if (data.accepted?.includes(requestId)) return
     if (data.submitted && !data.desktopId) throw Error('请先确认 Mac 上未绑定的 Gemini 对话')
     return queuePrompt({ lookup, session, update, kick }, id, requestId, text)
   }

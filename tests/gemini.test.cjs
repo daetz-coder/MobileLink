@@ -44,3 +44,41 @@ test('Gemini projects snapshots, persists Markdown, reuses binding and deduplica
   assert.equal((await reopened.catalog(true)).threads.length, 1)
   reopened.close()
 })
+
+test('Gemini serializes distinct windows, ignores foreign stops and cancels the owner', async t => {
+  const calls = []
+  const { engine, dir, id } = await setup(t, async (_, input, emit, signal) => {
+    calls.push(input.text)
+    emit({ type: 'binding', desktopId: input.text })
+    if (input.text === 'A') await new Promise((_, reject) => signal.addEventListener('abort', () => reject(Error('stop'))))
+    return { markdown: 'ok' }
+  })
+  const other = await engine.create(dir, randomUUID())
+  await engine.prompt(id, randomUUID(), 'A')
+  await engine.prompt(other, randomUUID(), 'B')
+  await engine.dispatch({ type: 'thread.stop', threadId: other })
+  assert.deepEqual(calls, ['A'])
+  assert.equal((await engine.detail(other)).projection.thread.queuedMessageCount, 1)
+  await engine.dispatch({ type: 'run.interrupt', threadId: id })
+  await tick()
+  assert.deepEqual(calls, ['A', 'B'])
+  assert.equal((await engine.detail(id)).projection.thread.status, 'interrupted')
+  assert.equal((await engine.detail(other)).projection.thread.status, 'completed')
+})
+
+test('unconfirmed submission never auto-replays or starts a replacement chat', async t => {
+  let calls = 0
+  const { engine, id, load } = await setup(t, async (_, input, emit) => {
+    calls++
+    emit({ type: 'submitted' })
+    throw Error('lost desktop')
+  })
+  const request = randomUUID()
+  await engine.prompt(id, request, 'A')
+  await tick()
+  const next = await load()
+  await next.prompt(id, request, 'A')
+  await assert.rejects(async () => next.prompt(id, randomUUID(), 'B'), /未绑定/)
+  assert.equal(calls, 1)
+  next.close()
+})
