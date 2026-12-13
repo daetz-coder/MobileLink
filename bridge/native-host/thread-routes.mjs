@@ -4,7 +4,7 @@ import { threadResult } from "../thread-result.mjs";
 
 export function installThreadRoutes(app, host) {
   const {
-    openDesktop, models, claude, antigravity, workspaceForThread,
+    openDesktop, models, claude, antigravity, gemini, workspaceForThread,
     readCatalog, catalog, shell, detail, withDesktop, compactSnapshot,
     catalogWatchers, refreshCatalogWatchers, detailHash, detailFingerprint, rememberDetail,
   } = host;
@@ -48,7 +48,7 @@ export function installThreadRoutes(app, host) {
     if (
       typeof projectId !== "string" || !/^[a-f0-9]{64}$/.test(projectId) ||
       typeof requestId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId) ||
-      !["codex", "claude", "antigravity"].includes(engine) ||
+      !["codex", "claude", "antigravity", "gemini"].includes(engine) ||
       (reviewSource !== undefined && (typeof reviewSource !== "string" || reviewSource.length > 240)) ||
       (model !== undefined && (typeof model !== "string" || !model)) ||
       (effort !== undefined && (typeof effort !== "string" || !effort || !model)) ||
@@ -56,7 +56,7 @@ export function installThreadRoutes(app, host) {
       !text.trim()
     )
       return c.json({ error: "Invalid thread request" }, 400);
-    const bridge = engine === "antigravity" ? antigravity : claude;
+    const bridge = engine === "gemini" ? gemini : engine === "antigravity" ? antigravity : claude;
     if (engine !== "codex" && !bridge) return c.json({ error: "Chat bridge is unavailable" }, 503);
     const signature = createHash("sha256")
       .update(JSON.stringify([projectId, engine, text, model, effort, reviewSource]))

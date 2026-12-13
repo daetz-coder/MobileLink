@@ -11,6 +11,7 @@ import { installNativeHost } from './t3-connection.mjs'
 import { installSignedThreadAssets } from './thread-assets.mjs'
 import { installThreadUploads } from './thread-uploads.mjs'
 import { loadClaudeConversations } from './claude-conversations.mjs'
+import { loadGeminiConversations } from './gemini-conversations.mjs'
 import { loadAntigravityConversations } from './antigravity-conversations.mjs'
 import queue from './desktop-queue.cjs'
 import { resolveStateDir } from './state-dir.mjs'
@@ -88,7 +89,10 @@ const claude = await loadClaudeConversations(state).catch(() => {
 const antigravity = await loadAntigravityConversations(state).catch(() => {
   console.error('Unable to load the local Antigravity bridge')
 })
-const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,claude,antigravity,signedAssets,uploads,state})
+const gemini = await loadGeminiConversations(state).catch(() => {
+  console.error('Unable to load the Gemini Desktop bridge')
+})
+const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,claude,antigravity,gemini,signedAssets,uploads,state})
 const server = serve({fetch:app.fetch,hostname:'127.0.0.1',port})
 server.on('upgrade',(req,socket,head)=>{
   if(upgradeNative(req,socket,head))return
@@ -102,6 +106,7 @@ function shutdown(){
   uploads.close?.()
   claude?.close?.()
   antigravity?.close?.()
+  gemini?.close()
   queueConnection?.close?.()
   desktopQueue.close?.()
   server.close(()=>process.exit(0))

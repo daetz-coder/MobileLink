@@ -11,7 +11,7 @@ import { diffThreadProjection, threadEvent } from "./thread-deltas.mjs";
 export function createRpcSocket(host) {
   const {
     openDesktop, requestSources, bridgeFor, isBridgeThread, readUsage, usageError,
-    refreshUsageAccounts, models, invalidateModels, claude, antigravity,
+    refreshUsageAccounts, models, invalidateModels, claude, antigravity, gemini,
     claudeProvider, withUsageLimits, privateEndpoints, knownWorkspace,
     signedAssets, uploads, pins, visits, queue, withCodexModelSettings, threadSearch, catalog,
     readCatalog, catalogWatchers, refreshCatalogWatchers, detailWatchers, configWatchers, refreshRequestWatchers,
@@ -321,7 +321,7 @@ export function createRpcSocket(host) {
             if (refreshing && payload.refreshModels) invalidateModels();
             const [codexModels, antigravityProvider, directEndpoints] = await Promise.all([
               models(client).catch((error) => {
-                if (!claude && !antigravity) throw error;
+                if (!claude && !antigravity && !gemini) throw error;
                 return [];
               }),
               antigravity?.providerInfo(refreshing && payload.refreshModels === true),
@@ -341,6 +341,7 @@ export function createRpcSocket(host) {
             const providers = withUsageLimits([
               provider,
               ...(claudeProvider ? [claudeProvider] : []),
+              ...(gemini ? [gemini.providerInfo()] : []),
               ...(antigravityProvider ? [antigravityProvider] : []),
             ]);
             if (refreshing) {
@@ -377,9 +378,10 @@ export function createRpcSocket(host) {
                 otlpTracesEnabled: false,
                 otlpMetricsEnabled: false,
               },
-              settings: claude || antigravity ? { providerInstances: {
+              settings: claude || antigravity || gemini ? { providerInstances: {
                 codex: { driver: "codex", enabled: true },
                 ...(claude ? { claudeAgent: { driver: "claudeAgent", enabled: true, displayName: "Claude Code" } } : {}),
+                ...(gemini ? { gemini: { driver: "gemini", enabled: true, displayName: "Gemini Desktop" } } : {}),
                 ...(antigravity ? { antigravity: { driver: "antigravity", enabled: true, displayName: "Antigravity" } } : {}),
               } } : {},
               shellResumeCompletionMarker: true,
@@ -400,6 +402,7 @@ export function createRpcSocket(host) {
                 payload: { providers: withUsageLimits([
                   provider,
                   ...(claudeProvider ? [claudeProvider] : []),
+              ...(gemini ? [gemini.providerInfo()] : []),
                   ...(currentAntigravity ? [currentAntigravity] : []),
                 ]) },
               });

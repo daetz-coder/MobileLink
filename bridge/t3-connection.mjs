@@ -3,6 +3,7 @@ import { compress } from "hono/compress";
 import { hostname } from "node:os";
 import { createPrivateEndpoints } from "./tailscale-endpoint.mjs";
 import { isClaudeThread } from "./claude-conversations.mjs";
+import { isGeminiThread } from "./gemini-conversations.mjs";
 import { isAntigravityThread } from "./antigravity-conversations.mjs";
 import { mobileRequests } from "./t3-requests.mjs";
 import { installSignedThreadAssets, installThreadAssetResolver } from "./thread-assets.mjs";
@@ -24,15 +25,16 @@ import { installThreadRoutes } from "./native-host/thread-routes.mjs";
 import { installUsageRoutes } from "./native-host/usage.mjs";
 import { createThreadViews } from "./native-host/views.mjs";
 
-export function installNativeHost(app, { key, matches, nativeToken, queue, claude, antigravity, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
+export function installNativeHost(app, { key, matches, nativeToken, queue, claude, antigravity, gemini, openDesktop = desktopClient, signedAssets = installSignedThreadAssets(app, key),
   uploads, state,
   readUsage: providedReadUsage, usageAccounts = usageAccountReader({ openDesktop, claude, antigravity }),
 }) {
   const bridgeFor = (id) =>
     isClaudeThread(id) ? claude
+    : isGeminiThread(id) ? gemini
     : isAntigravityThread(id) ? antigravity
     : null;
-  const isBridgeThread = (id) => isClaudeThread(id) || isAntigravityThread(id);
+  const isBridgeThread = (id) => isClaudeThread(id) || isAntigravityThread(id) || isGeminiThread(id);
   const claudeProvider = claude?.providerInfo();
   const pins = state ? codexThreadPins(state) : null;
   const visits = state ? threadVisits(state) : null;
@@ -49,6 +51,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
       ...(pins ? { threadPinning: true } : {}),
       ...(uploads ? { attachmentUploads: true, fileAttachments: { maxUploadBytes: 50 * 1024 * 1024 } } : {}),
       ...(claude ? { claudeChats: true } : {}),
+      ...(gemini ? { geminiChats: true } : {}),
       ...(antigravity ? { antigravityChats: true } : {}),
     },
   };
@@ -66,13 +69,13 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
 
   const codexModels = createCodexModels();
   const views = createThreadViews({
-    openDesktop, queue, pins, visits, claude, antigravity, bridgeFor, isBridgeThread,
+    openDesktop, queue, pins, visits, claude, antigravity, gemini, bridgeFor, isBridgeThread,
     defaultModel: codexModels.defaultModel,
   });
   const catalogs = createCatalogSync({
     openDesktop, requestSources, readCatalogShell: views.readDesktopShell,
     readArchivedShell: (client) => views.shell(client, true),
-    visits, claude, antigravity, configWatchers,
+    visits, claude, antigravity, gemini, configWatchers,
   });
   const usage = installUsageRoutes(app, {
     readUsage, usageAccounts,
@@ -128,7 +131,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   }
 
   const host = {
-    openDesktop, queue, claude, antigravity, bridgeFor, isBridgeThread, workspaceForThread,
+    openDesktop, queue, claude, antigravity, gemini, bridgeFor, isBridgeThread, workspaceForThread,
     environment, auth, scopes, privateEndpoints, signedAssets, uploads, takeTicket,
     readUsage, usageError: usage.usageError, refreshUsageAccounts: usage.refreshUsageAccounts,
     withUsageLimits: usage.withUsageLimits,

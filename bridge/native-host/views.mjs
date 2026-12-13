@@ -2,7 +2,7 @@ import { mergeShellCatalogs } from "../chat-bridge-core.mjs";
 import { detailSnapshot, nextSequence, shellSnapshot } from "../t3-desktop.mjs";
 
 // Desktop and bridge thread views shared by the HTTP routes and the RPC socket.
-export function createThreadViews({ openDesktop, queue, pins, visits, claude, antigravity,
+export function createThreadViews({ openDesktop, queue, pins, visits, claude, antigravity, gemini,
   bridgeFor, isBridgeThread, defaultModel }) {
   const desktopCatalogs = new Map();
   async function readDesktopShell(client, archived, options) {
@@ -15,7 +15,7 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
       desktopCatalogs.set(Boolean(archived), snapshot);
       return snapshot;
     } catch (error) {
-      if (!claude && !antigravity) throw error;
+      if (!claude && !antigravity && !gemini) throw error;
       return desktopCatalogs.get(Boolean(archived)) ?? {
         schemaVersion: 1, snapshotSequence: nextSequence(), threads: [], projects: [], archivedThreads: [],
       };
@@ -49,11 +49,12 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
   }
   async function shell(client, archived) {
     const snapshot = await readDesktopShell(client, archived);
-    const [claudeSnapshot, antigravitySnapshot] = await Promise.all([
+    const [claudeSnapshot, antigravitySnapshot, geminiSnapshot] = await Promise.all([
       claude?.catalog(archived).catch(() => undefined),
       antigravity?.catalog(archived).catch(() => undefined),
+      gemini?.catalog(archived).catch(() => undefined),
     ]);
-    const merged = mergeShellCatalogs(snapshot, claudeSnapshot, antigravitySnapshot);
+    const merged = mergeShellCatalogs(snapshot, claudeSnapshot, antigravitySnapshot, geminiSnapshot);
     if (!visits) return merged;
     return { ...merged, threads: merged.threads.map((thread) => visits.apply(thread)) };
   }

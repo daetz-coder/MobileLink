@@ -5,7 +5,7 @@ import { mergeShellCatalogs } from "../chat-bridge-core.mjs";
 import { nextSequence } from "../t3-desktop.mjs";
 
 // Merges the Codex desktop, Claude Code, and Antigravity catalogs behind one snapshot.
-export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, readArchivedShell, visits, claude, antigravity, configWatchers }) {
+export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, readArchivedShell, visits, claude, antigravity, gemini, configWatchers }) {
   let catalogPollTimer = null;
   function syncCatalogPolling() {
     if (catalogWatchers.size > 0 && !catalogPollTimer) {
@@ -43,6 +43,10 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
     refreshCatalogWatchers();
     for (const notify of detailWatchers.get(threadId) ?? []) notify();
   }
+  gemini?.onCatalogChange(() => {
+    catalog.invalidate();
+    refreshCatalogWatchers();
+  });
   claude?.onCatalogChange(() => { for (const schedule of catalogWatchers) schedule(); });
   antigravity?.onCatalogChange(() => { for (const schedule of catalogWatchers) schedule(); });
   antigravity?.onProviderChange?.((provider) => {
@@ -76,6 +80,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         { ...snapshot, threads },
         claudeCatalog,
         antigravityCatalog,
+        await gemini?.catalog(),
       );
       if (!visits) return merged;
       return { ...merged, threads: merged.threads.map((thread) => visits.apply(thread)) };
