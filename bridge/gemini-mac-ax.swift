@@ -136,26 +136,28 @@ struct DialogInfo {
     let title: String
     let detail: String
     let buttons: [(label: String, element: AXUIElement)]
+    static let allowLabels = ["允许", "始终允许", "同意", "确认", "继续", "好", "好的", "执行", "运行",
+                              "allow", "always allow", "approve", "confirm", "continue", "ok", "yes", "run", "accept"]
+    static let denyLabels = ["拒绝", "不允许", "取消", "跳过", "停止",
+                             "deny", "don't allow", "dont allow", "cancel", "decline", "reject", "no", "stop"]
     var fingerprint: String {
         title + "\n" + detail + "\n" + buttons.map { $0.label }.joined(separator: "|")
     }
-    func button(for decision: String) -> AXUIElement? {
-        let allowLabels = ["允许", "始终允许", "同意", "确认", "继续", "好", "好的", "执行", "运行",
-                           "allow", "always allow", "approve", "confirm", "continue", "ok", "yes", "run", "accept"]
-        let denyLabels = ["拒绝", "不允许", "取消", "跳过", "停止",
-                          "deny", "don't allow", "dont allow", "cancel", "decline", "reject", "no", "stop"]
-        let wanted = decision == "allow" ? allowLabels : denyLabels
-        if let exact = buttons.first(where: { wanted.contains($0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }) {
+    private func matchedButton(_ labels: [String]) -> AXUIElement? {
+        if let exact = buttons.first(where: { labels.contains($0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }) {
             return exact.element
         }
-        if let partial = buttons.first(where: { btn in
+        return buttons.first(where: { btn in
             let lower = btn.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return wanted.contains(where: { lower.contains($0) })
-        }) {
-            return partial.element
-        }
-        return decision == "allow" ? buttons.last?.element : buttons.first?.element
+            return labels.contains(where: { lower.contains($0) })
+        })?.element
     }
+    func button(for decision: String) -> AXUIElement? {
+        let wanted = decision == "allow" ? DialogInfo.allowLabels : DialogInfo.denyLabels
+        return matchedButton(wanted) ?? (decision == "allow" ? buttons.last?.element : buttons.first?.element)
+    }
+    // full-access only presses a button that actually reads as an approval, never a fallback.
+    func allowButton() -> AXUIElement? { matchedButton(DialogInfo.allowLabels) }
 }
 func extractDialog(_ container: AXUIElement) -> DialogInfo {
     var stack = [container]
@@ -224,7 +226,7 @@ struct View {
     var dialog: DialogInfo?
     var status: StatusInfo?
     var prompts = [String]()
-    var history = [[String: String]]()
+    var history = [[String: Any]]()
     var response: String {
         let steps = Set(status?.steps ?? [])
         return answers.compactMap { element -> String? in
@@ -246,6 +248,16 @@ struct View {
         var count = 0
         var thinking: (summary: String, expanded: Bool, depth: Int)?
         var steps = [String]()
+        var lastTurnHasCopy = false
+        func currentAnswerText(_ stepList: [String]) -> String {
+            let stepSet = Set(stepList)
+            return answers.compactMap { element -> String? in
+                let text = element.id.contains("code-widget-") ? element.label : element.value
+                guard !text.isEmpty,
+                      !stepSet.contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+                return text
+            }.joined(separator: "\n\n")
+        }
         while let (el, depth) = stack.popLast() {
             count += 1
             if count > 8000 { fail("Gemini 窗口内容过长") }
@@ -255,16 +267,23 @@ struct View {
                 if el.id.contains("code-widget-"), !prompts.isEmpty, !el.label.isEmpty {
                     answers.append(el)
                 }
-                if command == "history", el.id == "copy-button", let prompt = prompts.last, !response.isEmpty {
-                    history.append(["text": prompt, "answer": response])
+                if command == "history", el.id == "copy-button", let prompt = prompts.last {
+                    let answerText = currentAnswerText(steps)
+                    if !answerText.isEmpty {
+                        var entry: [String: Any] = ["text": prompt, "answer": answerText, "status": "completed"]
+                        if let current = thinking, !current.summary.isEmpty { entry["summary"] = current.summary }
+                        if !steps.isEmpty { entry["steps"] = steps }
+                        history.append(entry)
+                        lastTurnHasCopy = true
+                    }
                 }
                 if el.id.hasPrefix("sidebar.conversation.") { chats.append(el) }
                 else { buttons.append(el) }
                 // Each reply opens with a collapsible row whose value toggles 已收起/已展开
                 // and whose description carries the live activity summary or the final headline.
                 let toggle = el.string("AXValue")
-                if toggle == "已收起" || toggle == "已展开", !el.label.isEmpty {
-                    thinking = (el.label, toggle == "已展开", depth)
+                if ["已收起", "已展开", "Collapsed", "Expanded"].contains(toggle), !el.label.isEmpty {
+                    thinking = (el.label, toggle == "已展开" || toggle == "Expanded", depth)
                     steps.removeAll()
                 }
             case "AXHeading":
@@ -272,6 +291,7 @@ struct View {
                 answers.removeAll()
                 thinking = nil
                 steps.removeAll()
+                lastTurnHasCopy = false
             case "AXStaticText":
                 if !prompts.isEmpty { answers.append(el) }
                 if let current = thinking, depth > current.depth + 1 {
@@ -299,6 +319,23 @@ struct View {
         }
         if let current = thinking {
             status = StatusInfo(summary: current.summary, expanded: current.expanded, steps: steps)
+        }
+        // Include the active/in-progress turn when reading history so mobile sees live thinking & steps.
+        if command == "history", !lastTurnHasCopy, let prompt = prompts.last {
+            let answerText = response
+            let inProgress = !stops.isEmpty
+            if !answerText.isEmpty || status != nil || inProgress {
+                var entry: [String: Any] = [
+                    "text": prompt,
+                    "answer": answerText,
+                    "status": inProgress ? "inProgress" : "completed",
+                ]
+                if let st = status {
+                    if !st.summary.isEmpty { entry["summary"] = st.summary }
+                    if !st.steps.isEmpty { entry["steps"] = st.steps }
+                }
+                history.append(entry)
+            }
         }
     }
     func matching(_ labels: [String]) -> [AXUIElement] { buttons.filter { labels.contains($0.label) } }
@@ -494,35 +531,52 @@ func readInitialInput() -> [String: String]? {
 }
 guard ["send", "history"].contains(command), let input = readInitialInput(),
       let text = input["text"], !text.isEmpty || (command == "history" && input["desktopId"] != nil) else { fail("Invalid Gemini request") }
+let runtimeMode = (input["mode"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+let autoApprove = runtimeMode == "full-access"
 let approvalInbox = ApprovalInbox()
 if command == "send" { approvalInbox.startReading() }
 var target = input["desktopId"]
 let initialIDs = Set(view.chats.map { $0.id })
-_ = view.composer()
+if command == "send" {
+    _ = view.composer()
+}
 if let id = target {
     let matches = view.chats.filter { $0.id == id }
     guard matches.count == 1 else { fail("未找到绑定的 Gemini 对话，请展开侧栏并检查会话") }
     if view.selected != id {
+        if command == "history", input["onlyIfSelected"] == "1" {
+            emit("history", ["turns": [], "desktopId": id, "partial": true, "skipped": true,
+                             "workspace": view.workspace, "busy": !view.stops.isEmpty])
+            exit(0)
+        }
+        if command == "history", !view.stops.isEmpty {
+            fail("Gemini 正在生成其他对话，暂不切换读取历史")
+        }
         // Gemini can invalidate the old sidebar element during a successful press.
         // Observe selection instead of retrying the click.
         AXUIElementPerformAction(matches[0], "AXPress" as CFString)
+        usleep(650000)
+        view = View(app, window, allowDialog: command == "history")
+        for _ in 0..<5 where view.selected != target && !cancelled {
+            usleep(250000)
+            view = View(app, window, allowDialog: command == "history")
+        }
     }
 } else {
     view.unique(["发起新对话", "新建对话", "New chat"]).press()
-}
-usleep(650000)
-view = View(app, window)
-for _ in 0..<5 where view.selected != target && !cancelled {
-    usleep(250000)
+    usleep(650000)
     view = View(app, window)
+    for _ in 0..<5 where view.selected != target && !cancelled {
+        usleep(250000)
+        view = View(app, window)
+    }
 }
 let baseline = view.copies.count
 let previous = view.prompts.count
 guard !cancelled, view.selected == target, target != nil || (baseline == 0 && !view.buttons.contains { $0.id == "chat.turnNavigationScrubber" }) else { fail("未能确认 Gemini 会话") }
 if command == "history" {
-    _ = view.composer()
     guard view.selected == target else { fail("Gemini 会话已切换") }
-    emit("history", ["turns": view.history, "desktopId": target!, "partial": true, "workspace": view.workspace])
+    emit("history", ["turns": view.history, "desktopId": target!, "partial": true, "workspace": view.workspace, "busy": !view.stops.isEmpty])
     exit(0)
 }
 // Optional exact model selection: allowed on an isolated display or when explicitly opted in on main display.
@@ -580,6 +634,7 @@ var last = ""
 var stable = 0
 var lastStatus = ""
 var pendingApproval: (id: String, fingerprint: String)?
+var autoApproved = ""
 let deadline = ProcessInfo.processInfo.systemUptime + 600
 while ProcessInfo.processInfo.systemUptime < deadline {
     usleep(400000)
@@ -593,6 +648,14 @@ while ProcessInfo.processInfo.systemUptime < deadline {
             emit("interrupted")
             exit(0)
         }
+        if autoApprove, let allow = dialog.allowButton() {
+            if autoApproved != dialog.fingerprint {
+                autoApproved = dialog.fingerprint
+                AXUIElementPerformAction(allow, "AXPress" as CFString)
+            }
+            continue
+        }
+        autoApproved = ""
         if pendingApproval?.fingerprint != dialog.fingerprint {
             if let old = pendingApproval { emit("approval_resolved", ["requestId": old.id]) }
             let reqId = UUID().uuidString
@@ -612,9 +675,12 @@ while ProcessInfo.processInfo.systemUptime < deadline {
             pendingApproval = nil
         }
         continue
-    } else if let old = pendingApproval {
-        emit("approval_resolved", ["requestId": old.id])
-        pendingApproval = nil
+    } else {
+        autoApproved = ""
+        if let old = pendingApproval {
+            emit("approval_resolved", ["requestId": old.id])
+            pendingApproval = nil
+        }
     }
     if let status = view.status, status.fingerprint != lastStatus {
         emit("status", ["summary": status.summary, "expanded": status.expanded, "steps": status.steps])

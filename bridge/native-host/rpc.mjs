@@ -222,10 +222,12 @@ export function createRpcSocket(host) {
       }
       // Desktop events drive normal updates; this interval is only a reconnect and
       // missed-event fallback, so keep it far below the old five-second cadence.
+      // Gemini Desktop emits no bridge events for turns started on the Mac, so poll
+      // watched Gemini threads faster to keep live desktop progress visible.
       const poll = setInterval(() => {
         follow?.connect();
         schedule();
-      }, threadId ? 30_000 : 60_000);
+      }, threadId?.startsWith('gemini:') ? 5_000 : threadId ? 30_000 : 60_000);
       let detailSubscriptions = null;
       try {
         const bridge = bridgeFor(threadId);

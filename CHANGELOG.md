@@ -12,6 +12,12 @@
 - 新增 `bridge/gemini-permissions.mjs`，把桌面弹窗接入与 Claude / Antigravity 一致的 `runtime-request.respond` 审批路由；`bridge/gemini-desktop.mjs` 为 `send` 提供 `control.write()` 回传通道。
 - 发送循环采样回复开头的思考状态行与计划步骤，以 `status` 事件推送；`bridge/gemini-conversations.mjs` 将其投影为 `reasoning` / `dynamic_tool` 条目，轮次结束时统一转为完成、失败或中断状态。
 - 新增只读采样命令 `dump-tree`（AX 节点 NDJSON，`MOBILELINK_GEMINI_DUMP_LIMIT` 限流）与 `status`（当前思考摘要与步骤），不获取发送锁、不操作控件。
+- 新增运行模式：`approval-required`（默认，弹窗推送到手机）与 `full-access`（`send` 自动点击可识别的「允许 / Allow」类按钮，无法识别时回退手机审批）；会话标题、模型能力与 `thread.runtime-mode.set` 均已接通。
+
+### 桌面轮次自动同步
+
+- `bridge/gemini-conversations.mjs` 对所有已绑定桌面对话在每次打开详情时触发增量同步（4 秒节流），不再只限于首次导入或末尾已标记为进行中的轮次；桌面正忙或扫描期间自动跳过，失败后清除冷却立即允许重试。
+- `bridge/native-host/rpc.mjs` 对正在手机端查看的 Gemini 会话使用 5 秒详情轮询，配合上述同步让 Mac 上直接发起的新提问、进行中的思考摘要与计划步骤持续出现在手机上。
 
 ### 按挂载文件夹自动同步
 

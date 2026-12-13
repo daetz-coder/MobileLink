@@ -15,8 +15,11 @@ const prefix = 'gemini:'
 const driver = 'gemini'
 const label = 'Gemini Desktop'
 const defaultModelSlug = 'gemini-desktop'
+const runtimeModes = ['approval-required', 'full-access']
+const defaultRuntimeMode = 'approval-required'
 const emptyWorkspaceTtlMs = 5 * 60_000
 const sidebarSyncIntervalMs = 30_000
+const autoSyncIntervalMs = 4_000
 export const isGeminiThread = id => typeof id === 'string' && id.startsWith(prefix) && chatUuid.test(id.slice(prefix.length))
 
 function deterministicUuid(seed) {
@@ -64,6 +67,7 @@ function buildModels(discoveredNames) {
     name: 'Desktop (Follow Mac)',
     isCustom: false,
     isDefault: true,
+    supportedRuntimeModes: runtimeModes,
     capabilities: null,
   }]
   const configured = [
@@ -80,6 +84,7 @@ function buildModels(discoveredNames) {
       name,
       isCustom: false,
       isDefault: false,
+      supportedRuntimeModes: runtimeModes,
       capabilities: null,
     })
   }
@@ -136,27 +141,95 @@ function applyProcessStatus(current, event) {
   return true
 }
 
+function buildImportedTurn(id, entry, previous = null) {
+  const text = typeof entry?.text === 'string' ? entry.text.trim() : ''
+  const answer = typeof entry?.answer === 'string' ? entry.answer.trim() : ''
+  const summary = typeof entry?.summary === 'string' ? entry.summary.trim().slice(0, 500) : ''
+  const steps = (Array.isArray(entry?.steps) ? entry.steps : [])
+    .filter(step => typeof step === 'string' && step.trim())
+    .map(step => step.trim().slice(0, 300)).slice(0, 20)
+  const inProgress = entry?.status === 'inProgress'
+  const now = chatTimestamp()
+  const base = previous
+    ? { ...previous, items: previous.items.filter(item => item.type === 'userMessage') }
+    : conversationTurn(id, randomUUID(), text, now)
+  const at = previous ? new Date(previous.startedAt * 1000).toISOString() : now
+  const itemStatus = inProgress ? 'inProgress' : 'completed'
+  if (summary) {
+    base.items.push({
+      type: 'reasoning', id: base.id + ':reasoning', summary: [], content: [summary],
+      status: itemStatus, at,
+    })
+  }
+  steps.forEach((stepText, index) => {
+    base.items.push({
+      type: 'claudeTool', id: base.id + ':step:' + index, tool: stepText,
+      arguments: {}, output: '', status: itemStatus, at,
+    })
+  })
+  if (answer) {
+    base.items.push({
+      type: 'agentMessage', id: base.id + ':answer', text: answer, streaming: inProgress,
+    })
+  }
+  base.status = inProgress ? 'inProgress' : 'completed'
+  base.completedAt = inProgress ? null : chatSeconds(now)
+  return base
+}
+
+function turnFingerprint(turn) {
+  const normalized = value => String(value ?? '').replace(/\s+/g, ' ').trim()
+  const reasoning = (turn?.items ?? [])
+    .filter(item => item.type === 'reasoning')
+    .flatMap(item => item.content ?? [])
+    .map(normalized).join('\u0001')
+  const steps = (turn?.items ?? [])
+    .filter(item => item.type === 'claudeTool')
+    .map(item => normalized(item.tool)).join('\u0001')
+  return [
+    normalized(turnPromptText(turn)),
+    normalized(turnAnswerText(turn)),
+    turn?.status ?? 'completed',
+    reasoning,
+    steps,
+  ].join('\u0000')
+}
+
 function mergeImportedTurns(id, existingTurns, desktopTurns) {
   const existing = Array.isArray(existingTurns) ? [...existingTurns] : []
   if (!Array.isArray(desktopTurns) || desktopTurns.length === 0) {
-    return { turns: existing, added: 0 }
+    return { turns: existing, added: 0, updated: 0 }
   }
   const normalized = value => String(value ?? '').replace(/\s+/g, ' ').trim()
   const known = new Set(existing.map(turn => `${normalized(turnPromptText(turn))}\u0000${normalized(turnAnswerText(turn))}`))
-  let added = 0
+  let added = 0, updated = 0
   for (const entry of desktopTurns) {
     const text = typeof entry?.text === 'string' ? entry.text.trim() : ''
     const answer = typeof entry?.answer === 'string' ? entry.answer.trim() : ''
-    if (!text && !answer) continue
-    const key = `${normalized(text)}\u0000${normalized(answer)}`
+    const summary = typeof entry?.summary === 'string' ? entry.summary.trim() : ''
+    const hasSteps = Array.isArray(entry?.steps) && entry.steps.length > 0
+    if (!text && !answer && !summary && !hasSteps) continue
+    const normText = normalized(text)
+    const inProgressIdx = existing.findIndex(turn =>
+      normalized(turnPromptText(turn)) === normText &&
+      (turn.status === 'inProgress' || (!turnAnswerText(turn) && answer))
+    )
+    if (inProgressIdx >= 0) {
+      const nextTurn = buildImportedTurn(id, entry, existing[inProgressIdx])
+      if (turnFingerprint(nextTurn) !== turnFingerprint(existing[inProgressIdx])) {
+        existing[inProgressIdx] = nextTurn
+        known.add(`${normText}\u0000${normalized(answer)}`)
+        updated++
+      }
+      continue
+    }
+    const key = `${normText}\u0000${normalized(answer)}`
     if (known.has(key)) continue
     known.add(key)
-    const turn = conversationTurn(id, randomUUID(), text, chatTimestamp())
-    if (answer) turn.items.push({ type: 'agentMessage', id: turn.id + ':answer', text: answer })
-    existing.push(turn)
+    existing.push(buildImportedTurn(id, entry))
     added++
   }
-  return { turns: existing, added }
+  return { turns: existing, added, updated }
 }
 
 export async function loadGeminiConversations(state, { run } = {}) {
@@ -168,7 +241,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
   let lastDesktopInfoAt = 0
   let lastSidebarSyncAt = 0
   let sidebarSyncPromise = null
-  const autoSyncedHistory = new Set()
+  const autoSyncedHistory = new Map()
   const workspaceCache = createWorkspaceCache(join(state, 'gemini', 'workspace-cache.json'))
   const store = createSessionStore({
     directory: join(state, 'gemini', 'sessions'), prefix, isId: id => chatUuid.test(id),
@@ -185,6 +258,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     return {
       id, data, cwd: data.cwd, name: data.title || data.last?.text?.slice(0, 100) || label,
       preview: '', providerInstanceId: driver, model: data.model || defaultModelSlug, gitInfo: {},
+      runtimeMode: data.runtimeMode ?? defaultRuntimeMode,
       createdAt: chatSeconds(data.createdAt), updatedAt: chatSeconds(data.updatedAt),
       latestUserMessageAt: data.last?.at ?? null, running: active?.id === id ? active : undefined,
     }
@@ -230,6 +304,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       const result = await run('send', {
         text: promptText,
         desktopId: row.data.desktopId,
+        mode: row.data.runtimeMode ?? defaultRuntimeMode,
         ...(requestedModel ? { model: requestedModel } : {}),
       }, (event, control) => {
         if (event.type === 'binding') update(id, row, { desktopId: event.desktopId })
@@ -322,15 +397,17 @@ export async function loadGeminiConversations(state, { run } = {}) {
     lastDesktopInfoAt = Date.now()
     return info
   }
-  async function syncHistory(id) {
+  async function syncHistory(id, { onlyIfSelected = false } = {}) {
     const row = lookup(id)
     const desktopId = row.data.desktopId
     if (!desktopId) throw Error('该 Gemini 会话尚未绑定桌面对话')
     if (active || importing || scanning) throw Error('请等待当前 Gemini 任务结束')
     importing = true
     try {
-      const history = await run('history', { desktopId, text: '' })
+      const history = await run('history', { desktopId, text: '', ...(onlyIfSelected ? { onlyIfSelected: '1' } : {}) })
       if (history.desktopId !== desktopId) throw Error('Gemini 会话已切换')
+      if (history.skipped)
+        return { synced: 0, total: row.data.turns?.length ?? 0, partial: true, skipped: true }
       if (typeof history.workspace === 'string') {
         workspaceCache.entries.set(desktopId, {
           workspace: history.workspace.trim(),
@@ -339,10 +416,10 @@ export async function loadGeminiConversations(state, { run } = {}) {
         })
         workspaceCache.save()
       }
-      const { turns, added } = mergeImportedTurns(id, row.data.turns, history.turns)
-      if (added > 0 || !row.data.partialHistory) update(id, row, { turns, partialHistory: true })
+      const { turns, added, updated } = mergeImportedTurns(id, row.data.turns, history.turns)
+      if (added > 0 || updated > 0 || !row.data.partialHistory) update(id, row, { turns, partialHistory: true })
       else notify(id, false)
-      return { synced: added, total: turns.length, partial: Boolean(history.partial) }
+      return { synced: added + updated, total: turns.length, partial: Boolean(history.partial) }
     } finally {
       importing = false
       kick()
@@ -479,11 +556,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
         }
         const history = await run('history', { desktopId, text: '' })
         if (history.desktopId !== desktopId) throw Error('Gemini 会话已切换')
-        const turns = history.turns.map(({ text, answer }) => {
-          const turn = conversationTurn(prefix + requestId, randomUUID(), text, chatTimestamp())
-          turn.items.push({ type: 'agentMessage', id: turn.id + ':answer', text: answer })
-          return turn
-        })
+        const turns = history.turns.map(entry => buildImportedTurn(prefix + requestId, entry))
         const id = await create({ desktopId, importId: desktopId, title: chat.title, turns, partialHistory: true })
         notify(id, true)
         return id
@@ -506,10 +579,18 @@ export async function loadGeminiConversations(state, { run } = {}) {
     },
     async detail(id, { bounded, cursor } = {}) {
       const row = lookup(id)
-      if (row.data.desktopId && row.data.turns.length === 0 && !row.data.partialHistory &&
-          !autoSyncedHistory.has(id) && !active && !importing && !scanning) {
-        autoSyncedHistory.add(id)
-        void syncHistory(id).catch(() => {})
+      // Turns started on the Mac never raise bridge events, so refresh bound chats on
+      // every detail read (throttled) to surface new or in-progress desktop turns.
+      const needsAutoSync = Boolean(row.data.desktopId) && !row.data.archivedAt
+      const lastAutoSync = autoSyncedHistory.get(id) ?? 0
+      if (needsAutoSync && Date.now() - lastAutoSync >= autoSyncIntervalMs && !active && !importing && !scanning) {
+        autoSyncedHistory.set(id, Date.now())
+        // First open may switch the desktop once to fill an empty thread; later refreshes
+        // never steal the Mac's current conversation.
+        const onlyIfSelected = (row.data.turns?.length ?? 0) > 0
+        void syncHistory(id, { onlyIfSelected }).catch(() => {
+          autoSyncedHistory.delete(id)
+        })
       }
       const turns = [...row.data.turns]
       if (row.running) turns.push(liveTurn(row.running))
@@ -528,7 +609,17 @@ export async function loadGeminiConversations(state, { run } = {}) {
         if (command.deliveryIntent === 'steer' || command.dispatchMode?.type === 'steer_active') {
           throw Error('请将追问加入队列，或使用队列插队发送')
         }
+        if (command.runtimeMode !== undefined) {
+          if (!runtimeModes.includes(command.runtimeMode))
+            throw Error('That Gemini Desktop runtime mode is unavailable')
+          if (command.runtimeMode !== row.runtimeMode) update(id, row, { runtimeMode: command.runtimeMode })
+        }
         return prompt(id, command.messageId, withAttachmentPaths(command.text, attachments?.files), attachments?.images)
+      }
+      if (command.type === 'thread.runtime-mode.set') {
+        if (!runtimeModes.includes(command.runtimeMode))
+          throw Error('That Gemini Desktop runtime mode is unavailable')
+        return update(id, row, { runtimeMode: command.runtimeMode })
       }
       if (command.type === 'thread.model-selection.set') {
         const { chosen } = selectBridgeModel({

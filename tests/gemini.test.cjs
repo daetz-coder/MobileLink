@@ -369,4 +369,160 @@ test('Gemini syncSidebarWorkspaces syncs folder-matched chats in order, discards
   assert.match(JSON.stringify(populated.projection), /hi from gemini/)
 })
 
+test('Gemini exposes runtime modes and sends full-access to the desktop helper', async t => {
+  const calls = []
+  const { engine, id } = await setup(t, async (command, input, emit) => {
+    if (command === 'list') return { chats: [], model: 'Neon' }
+    calls.push(input)
+    emit({ type: 'binding', desktopId: 'sidebar.conversation.c_mode' })
+    emit({ type: 'submitted' })
+    return { markdown: 'ok' }
+  })
+  const models = engine.providerInfo().models
+  assert.ok(models.length > 0)
+  assert.ok(models.every(model =>
+    model.supportedRuntimeModes.includes('approval-required') &&
+    model.supportedRuntimeModes.includes('full-access')))
+  const { threads } = await engine.catalog()
+  assert.equal(threads[0].runtimeMode, 'approval-required')
+  await engine.dispatch({ type: 'thread.runtime-mode.set', threadId: id, runtimeMode: 'full-access' })
+  assert.equal((await engine.catalog()).threads[0].runtimeMode, 'full-access')
+  await assert.rejects(
+    engine.dispatch({ type: 'thread.runtime-mode.set', threadId: id, runtimeMode: 'auto' }),
+    /unavailable/,
+  )
+  await engine.prompt(id, randomUUID(), 'run it')
+  await tick()
+  assert.equal(calls[0].mode, 'full-access')
+})
+
+test('Gemini refreshes bound desktop threads for turns started on the Mac', async t => {
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-new-turn-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const desktopId = 'sidebar.conversation.c_new_turn'
+  let turns = [{ text: 'q1', answer: 'a1', status: 'completed' }]
+  const historyInputs = []
+  const run = async (command, input) => {
+    if (command === 'list') {
+      return { chats: [{ id: desktopId, title: 'Mac side' }], selected: desktopId, workspace: 'MobileCodex', busy: false }
+    }
+    if (command === 'history') {
+      historyInputs.push(input)
+      return { type: 'history', desktopId, workspace: 'MobileCodex', busy: true, partial: true, turns }
+    }
+    throw Error(`unexpected command: ${command}`)
+  }
+  const engine = await loadGeminiConversations(dir, { run })
+  t.after(() => engine.close())
+  const id = await engine.create(dir, randomUUID(), { desktopId })
+  assert.equal((await engine.detail(id)).projection.runs.length, 1)
+
+  // A turn started on the Mac after the import must be picked up by plain detail reads.
+  turns = [
+    ...turns,
+    { text: 'q2 from mac', answer: '', status: 'inProgress', summary: '正在深入思考', steps: ['分析截图', '修复同步'] },
+  ]
+  const reopened = await loadGeminiConversations(dir, { run })
+  t.after(() => reopened.close())
+  await reopened.detail(id)
+  await tick()
+  await tick()
+  const detail = await reopened.detail(id)
+  assert.equal(detail.projection.runs.length, 2)
+  assert.equal(detail.projection.runs.at(-1).status, 'running')
+  assert.match(JSON.stringify(detail.projection), /正在深入思考/)
+  assert.match(JSON.stringify(detail.projection), /修复同步/)
+  // Background refreshes must not switch the Mac's current conversation.
+  assert.equal(historyInputs.at(-1).onlyIfSelected, '1')
+})
+
+
+test('Gemini syncHistory imports in-progress desktop thinking turns and retries auto-sync after transient failure', async t => {
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-live-sync-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let phase = 'fail'
+  const engine = await loadGeminiConversations(dir, {
+    async run(command) {
+      if (command === 'list') {
+        return {
+          chats: [{ id: 'sidebar.conversation.c_live', title: '项目问题现状评估' }],
+          selected: 'sidebar.conversation.c_live',
+          workspace: 'sneeze-squad',
+          busy: false,
+        }
+      }
+      if (command === 'history') {
+        if (phase === 'fail') throw Error('Gemini 正在生成其他对话，暂不切换读取历史')
+        if (phase === 'thinking') {
+          return {
+            type: 'history',
+            desktopId: 'sidebar.conversation.c_live',
+            workspace: 'sneeze-squad',
+            busy: true,
+            partial: true,
+            turns: [{
+              text: '抽离 level_loader.gd',
+              answer: '',
+              status: 'inProgress',
+              summary: '正在深入思考',
+              steps: ['补读 _load_ldtk_level 缺失片段', '提取游戏关卡加载器到新脚本中'],
+            }],
+          }
+        }
+        return {
+          type: 'history',
+          desktopId: 'sidebar.conversation.c_live',
+          workspace: 'sneeze-squad',
+          busy: false,
+          partial: true,
+          turns: [{
+            text: '抽离 level_loader.gd',
+            answer: '已完成抽离并验证通过。',
+            status: 'completed',
+            summary: '完成了关卡加载器重构',
+            steps: ['补读 _load_ldtk_level 缺失片段', '提取游戏关卡加载器到新脚本中'],
+          }],
+        }
+      }
+      throw Error(`unexpected command: ${command}`)
+    },
+  })
+  t.after(() => engine.close())
+
+  await engine.syncSidebarWorkspaces(['/work/sneeze-squad'])
+  const { threads } = await engine.catalog()
+  assert.equal(threads.length, 1)
+  const threadId = threads[0].id
+
+  // First detail() triggers auto-sync which fails transiently; must NOT permanently block retries.
+  await engine.detail(threadId)
+  await tick()
+  assert.equal((await engine.detail(threadId)).projection.runs.length, 0)
+  await tick()
+
+  // Retry succeeds with an in-progress thinking turn (no copy-button / no final answer yet).
+  phase = 'thinking'
+  await engine.detail(threadId)
+  await tick()
+  const thinkingDetail = await engine.detail(threadId)
+  assert.equal(thinkingDetail.projection.runs.length, 1)
+  assert.equal(thinkingDetail.projection.runs[0].status, 'running')
+  const reasoning = thinkingDetail.projection.turnItems.find(item => item.type === 'reasoning')
+  assert.equal(reasoning?.text, '正在深入思考')
+  const steps = thinkingDetail.projection.turnItems.filter(item => item.type === 'dynamic_tool')
+  assert.deepEqual(steps.map(item => item.toolName), ['补读 _load_ldtk_level 缺失片段', '提取游戏关卡加载器到新脚本中'])
+
+  // Once Mac finishes, syncHistory updates the same turn in-place without duplicating it.
+  phase = 'done'
+  const synced = await engine.syncHistory(threadId)
+  assert.equal(synced.synced, 1)
+  assert.equal(synced.total, 1)
+  const doneDetail = await engine.detail(threadId)
+  assert.equal(doneDetail.projection.runs.length, 1)
+  assert.equal(doneDetail.projection.runs[0].status, 'completed')
+  assert.match(JSON.stringify(doneDetail.projection), /已完成抽离并验证通过/)
+})
+
 
