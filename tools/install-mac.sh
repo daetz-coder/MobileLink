@@ -37,6 +37,7 @@ if [[ "$layout" == source ]]; then
 else
   cp "$root/bridge.mjs" "$runtime/bridge.mjs"
   cp "$root/gemini-mac-ax.swift" "$runtime/"
+  [[ -f "$root/gemini-vdisplay.m" ]] && cp "$root/gemini-vdisplay.m" "$runtime/"
   printf '{"private":true,"type":"module"}\n' > "$runtime/package.json"
   rm -f "$runtime/package-lock.json"
   rm -rf "$runtime/node_modules"

@@ -6,28 +6,98 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+const defaultVirtualDisplayName = 'MobileLink Gemini'
+
 export function geminiDesktop(state) {
   const source = fileURLToPath(new URL('./gemini-mac-ax.swift', import.meta.url))
+  const vdisplaySource = fileURLToPath(new URL('./gemini-vdisplay.m', import.meta.url))
   const directory = join(state, 'gemini')
   const binary = join(directory, 'gemini-mac-ax')
-  let ready
-  async function compile() {
+  const vdisplayBinary = join(directory, 'gemini-vdisplay')
+  let ready, vdisplayReady, vdisplayChild = null, activeDisplayName = ''
+
+  async function compileHelper(src, out, compiler, args) {
     await mkdir(directory, { recursive: true, mode: 0o700 })
-    const digest = createHash('sha256').update(await readFile(source)).digest('hex')
-    const marker = binary + '.sha256'
+    const digest = createHash('sha256').update(await readFile(src)).digest('hex')
+    const marker = out + '.sha256'
     if ((await readFile(marker, 'utf8').catch(() => '')) === digest &&
-        await access(binary).then(() => true, () => false)) return
-    const temp = binary + '.' + randomUUID()
+        await access(out).then(() => true, () => false)) return
+    const temp = out + '.' + randomUUID()
     try {
-      await promisify(execFile)('/usr/bin/swiftc', [source, '-o', temp], { timeout: 90000 })
-      await rename(temp, binary)
+      await promisify(execFile)(compiler, [...args, src, '-o', temp], { timeout: 90000 })
+      await rename(temp, out)
       await writeFile(marker, digest)
     } finally { await rm(temp, { force: true }) }
   }
-  return async function run(command, input = {}, onEvent = () => {}, signal) {
-    await (ready ??= compile().catch(error => { ready = null; throw error }))
+
+  async function ensureVirtualDisplay() {
+    if (process.env.MOBILELINK_GEMINI_DISPLAY || process.env.MOBILELINK_GEMINI_VIRTUAL_DISPLAY !== '1') return ''
+    if (vdisplayChild && vdisplayChild.exitCode === null && !vdisplayChild.signalCode && activeDisplayName) {
+      return activeDisplayName
+    }
+    await compileHelper(vdisplaySource, vdisplayBinary, '/usr/bin/clang', [
+      '-fobjc-arc', '-framework', 'Foundation', '-framework', 'CoreGraphics',
+    ])
+    const name = process.env.MOBILELINK_GEMINI_VIRTUAL_DISPLAY_NAME?.trim() || defaultVirtualDisplayName
+    return await new Promise((resolve, reject) => {
+      const child = spawn(vdisplayBinary, [name], { stdio: ['pipe', 'pipe', 'ignore'] })
+      vdisplayChild = child
+      let settled = false
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true
+          try { child.kill() } catch {}
+          reject(Error('虚拟显示器启动超时'))
+        }
+      }, 10000)
+      timer.unref?.()
+      child.once('error', error => {
+        if (!settled) { settled = true; clearTimeout(timer); reject(error) }
+      })
+      child.once('close', () => {
+        if (vdisplayChild === child) { vdisplayChild = null; activeDisplayName = '' }
+        if (!settled) { settled = true; clearTimeout(timer); reject(Error('虚拟显示器进程异常退出')) }
+      })
+      const rl = createInterface({ input: child.stdout })
+      rl.once('line', line => {
+        clearTimeout(timer)
+        rl.close()
+        try {
+          const event = JSON.parse(line)
+          if (event.type === 'ready' && event.name) {
+            activeDisplayName = event.name
+            settled = true
+            resolve(event.name)
+            return
+          }
+          settled = true
+          try { child.kill() } catch {}
+          reject(Error(event.message || '无法创建虚拟显示器'))
+        } catch {
+          settled = true
+          try { child.kill() } catch {}
+          reject(Error('虚拟显示器返回无效状态'))
+        }
+      })
+    })
+  }
+
+  async function run(command, input = {}, onEvent = () => {}, signal) {
+    await (ready ??= compileHelper(source, binary, '/usr/bin/swiftc', []).catch(error => { ready = null; throw error }))
+    let virtualDisplay = ''
+    if (process.env.MOBILELINK_GEMINI_VIRTUAL_DISPLAY === '1' && !process.env.MOBILELINK_GEMINI_DISPLAY) {
+      virtualDisplay = await (vdisplayReady ??= ensureVirtualDisplay().catch(error => {
+        vdisplayReady = null
+        throw error
+      }))
+    }
     signal?.throwIfAborted()
-    const child = spawn(binary, [command], { timeout: command === 'send' ? 630000 : 15000, stdio: ['pipe','pipe','ignore'] })
+    const env = virtualDisplay ? { ...process.env, MOBILELINK_GEMINI_DISPLAY: virtualDisplay } : process.env
+    const child = spawn(binary, [command], {
+      env,
+      timeout: command === 'send' ? 630000 : 15000,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
     const closed = new Promise(resolve => {
       child.once('error', () => resolve(-1))
       child.once('close', resolve)
@@ -53,4 +123,15 @@ export function geminiDesktop(state) {
       await closed
     }
   }
+
+  run.close = () => {
+    vdisplayReady = null
+    activeDisplayName = ''
+    if (vdisplayChild && vdisplayChild.exitCode === null && !vdisplayChild.signalCode) {
+      try { vdisplayChild.stdin?.end() } catch {}
+      try { vdisplayChild.kill('SIGTERM') } catch {}
+    }
+    vdisplayChild = null
+  }
+  return run
 }

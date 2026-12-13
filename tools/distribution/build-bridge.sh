@@ -22,6 +22,7 @@ bundle() {
 }
 bundle "$root/bridge/server.mjs" "$pkg/bridge.mjs"
 cp "$root/bridge/gemini-mac-ax.swift" "$pkg/"
+cp "$root/bridge/gemini-vdisplay.m" "$pkg/"
 
 version="${MOBILELINK_VERSION#v}"
 [[ -n "$version" ]] || version=$(node -p "require('./package.json').version")
