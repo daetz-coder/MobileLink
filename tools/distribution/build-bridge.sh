@@ -21,6 +21,7 @@ bundle() {
     --outfile="$2"
 }
 bundle "$root/bridge/server.mjs" "$pkg/bridge.mjs"
+cp "$root/bridge/gemini-mac-ax.swift" "$pkg/"
 
 version="${MOBILELINK_VERSION#v}"
 [[ -n "$version" ]] || version=$(node -p "require('./package.json').version")
