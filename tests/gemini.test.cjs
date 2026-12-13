@@ -290,3 +290,83 @@ test('Gemini surfaces desktop approval dialogs and forwards mobile responses', a
   assert.match(JSON.stringify(finalDetail.projection), /approved and done/)
 })
 
+test('Gemini syncSidebarWorkspaces syncs folder-matched chats in order, discards unattached, and caches scans', async t => {
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-sync-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const scannedBatches = []
+  const historyCalls = []
+  const chats = [
+    { id: 'sidebar.conversation.c_1', title: 'MobileCodex 规划' },
+    { id: 'sidebar.conversation.c_2', title: '闲聊未挂目录' },
+    { id: 'sidebar.conversation.c_3', title: '未知目录对话' },
+    { id: 'sidebar.conversation.c_4', title: 'OtherApp 设计' },
+  ]
+  const workspaces = {
+    'sidebar.conversation.c_1': 'MobileCodex',
+    'sidebar.conversation.c_2': '',
+    'sidebar.conversation.c_3': 'UnregisteredRepo',
+    'sidebar.conversation.c_4': 'OtherApp',
+  }
+  const engine = await loadGeminiConversations(dir, {
+    async run(command, input, onEvent) {
+      if (command === 'list') {
+        return {
+          chats,
+          selected: 'sidebar.conversation.c_1',
+          workspace: 'MobileCodex',
+          busy: false,
+        }
+      }
+      if (command === 'scan') {
+        scannedBatches.push(input.desktopIds)
+        for (const id of input.desktopIds) {
+          const chat = chats.find(c => c.id === id)
+          onEvent({ type: 'chat', id, title: chat?.title ?? '', workspace: workspaces[id] ?? '' })
+        }
+        return { type: 'scan', scanned: input.desktopIds.length }
+      }
+      if (command === 'history') {
+        historyCalls.push(input.desktopId)
+        return {
+          type: 'history',
+          desktopId: input.desktopId,
+          workspace: workspaces[input.desktopId] ?? '',
+          turns: [{ text: 'hello from mac', answer: 'hi from gemini' }],
+          partial: true,
+        }
+      }
+      throw Error(`unexpected command: ${command}`)
+    },
+  })
+  t.after(() => engine.close())
+
+  const roots = ['/work/MobileCodex', '/work/OtherApp']
+  await engine.syncSidebarWorkspaces(roots)
+
+  // c_1 was already identified from list (selected + workspace), so scan only visits c_2, c_3, c_4
+  assert.deepEqual(scannedBatches, [
+    ['sidebar.conversation.c_2', 'sidebar.conversation.c_3', 'sidebar.conversation.c_4'],
+  ])
+
+  const { threads } = await engine.catalog()
+  assert.equal(threads.length, 2)
+  assert.equal(threads[0].title, 'MobileCodex 规划')
+  assert.equal(threads[1].title, 'OtherApp 设计')
+  assert.equal(await engine.workspaceForThread(threads[0].id), '/work/MobileCodex')
+  assert.equal(await engine.workspaceForThread(threads[1].id), '/work/OtherApp')
+
+  // Second forced sync should not re-scan cached empty/unmatched chats
+  await engine.syncSidebarWorkspaces(roots, { force: true })
+  assert.equal(scannedBatches.length, 1)
+
+  // Opening detail on a newly synced thread auto-fetches history
+  await engine.detail(threads[0].id)
+  await tick()
+  assert.deepEqual(historyCalls, ['sidebar.conversation.c_1'])
+  const populated = await engine.detail(threads[0].id)
+  assert.match(JSON.stringify(populated.projection), /hello from mac/)
+  assert.match(JSON.stringify(populated.projection), /hi from gemini/)
+})
+
+

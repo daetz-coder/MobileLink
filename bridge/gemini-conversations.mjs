@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { geminiDesktop } from './gemini-desktop.mjs'
 import { geminiPermissionRequests } from './gemini-permissions.mjs'
 import { threadShell } from './t3-desktop.mjs'
@@ -15,7 +15,47 @@ const prefix = 'gemini:'
 const driver = 'gemini'
 const label = 'Gemini Desktop'
 const defaultModelSlug = 'gemini-desktop'
+const emptyWorkspaceTtlMs = 5 * 60_000
+const sidebarSyncIntervalMs = 30_000
 export const isGeminiThread = id => typeof id === 'string' && id.startsWith(prefix) && chatUuid.test(id.slice(prefix.length))
+
+function deterministicUuid(seed) {
+  const hex = createHash('sha256').update(seed).digest('hex').slice(0, 32)
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+function matchProjectRoot(workspaceName, projectRoots) {
+  const target = typeof workspaceName === 'string' ? workspaceName.trim() : ''
+  if (!target || !Array.isArray(projectRoots) || projectRoots.length === 0) return null
+  const uniqueRoots = [...new Set(projectRoots.filter(root => typeof root === 'string' && root.trim()))]
+  const exactPath = uniqueRoots.find(root => root === target)
+  if (exactPath) return exactPath
+  const exactBase = uniqueRoots.find(root => basename(root) === target)
+  if (exactBase) return exactBase
+  const lower = target.toLowerCase()
+  return uniqueRoots.find(root => basename(root).toLowerCase() === lower) ?? null
+}
+
+function createWorkspaceCache(filePath) {
+  const entries = new Map()
+  try {
+    const raw = JSON.parse(readFileSync(filePath, 'utf8'))
+    if (raw && typeof raw === 'object') {
+      for (const [id, entry] of Object.entries(raw)) {
+        if (entry && typeof entry.workspace === 'string') entries.set(id, entry)
+      }
+    }
+  } catch {}
+  function save() {
+    try {
+      mkdirSync(join(filePath, '..'), { recursive: true, mode: 0o700 })
+      const temp = filePath + '.tmp'
+      writeFileSync(temp, JSON.stringify(Object.fromEntries(entries)), { mode: 0o600 })
+      renameSync(temp, filePath)
+    } catch {}
+  }
+  return { entries, save }
+}
 
 function buildModels(discoveredNames) {
   const seen = new Set([defaultModelSlug])
@@ -122,10 +162,14 @@ function mergeImportedTurns(id, existingTurns, desktopTurns) {
 export async function loadGeminiConversations(state, { run } = {}) {
   if (!run && (process.platform !== 'darwin' || !existsSync('/Applications/Gemini.app'))) return
   run ??= geminiDesktop(state)
-  let revision = 0, closed = false, importing = false, active
+  let revision = 0, closed = false, importing = false, scanning = false, active
   const discoveredModels = new Set()
   let lastDesktopInfo = null
   let lastDesktopInfoAt = 0
+  let lastSidebarSyncAt = 0
+  let sidebarSyncPromise = null
+  const autoSyncedHistory = new Set()
+  const workspaceCache = createWorkspaceCache(join(state, 'gemini', 'workspace-cache.json'))
   const store = createSessionStore({
     directory: join(state, 'gemini', 'sessions'), prefix, isId: id => chatUuid.test(id),
     onSave: () => { revision++ },
@@ -224,7 +268,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     kick()
   }
   function kick() {
-    if (closed || active || importing) return
+    if (closed || active || importing || scanning) return
     const next = [...overrides].filter(([, data]) => data.queue.length && !data.held && !(data.submitted && !data.desktopId))
       .sort((a, b) => a[1].queue[0].requestedAt.localeCompare(b[1].queue[0].requestedAt))[0]
     if (next) void start(next[0]).catch(error => {
@@ -247,7 +291,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     available = Boolean(state?.trusted && state.running && !state.hidden && state.windows === 1 && state.displayAvailable)
   }
   async function desktopInfo() {
-    const { chats = [], usage, model, models, busy } = await run('list')
+    const { chats = [], usage, model, models, busy, selected, workspace } = await run('list')
     if (typeof model === 'string' && model.trim()) discoveredModels.add(model.trim())
     if (Array.isArray(models)) {
       for (const entry of models) {
@@ -256,11 +300,23 @@ export async function loadGeminiConversations(state, { run } = {}) {
     }
     const ids = new Map()
     for (const { id } of chats) ids.set(id, (ids.get(id) ?? 0) + 1)
+    const uniqueChats = chats.filter(chat => chat.id && chat.title && ids.get(chat.id) === 1)
+    if (typeof selected === 'string' && selected && typeof workspace === 'string') {
+      const chat = uniqueChats.find(item => item.id === selected)
+      workspaceCache.entries.set(selected, {
+        workspace: workspace.trim(),
+        title: chat?.title ?? workspaceCache.entries.get(selected)?.title ?? '',
+        checkedAt: Date.now(),
+      })
+      workspaceCache.save()
+    }
     const info = {
-      chats: chats.filter(chat => chat.id && chat.title && ids.get(chat.id) === 1),
+      chats: uniqueChats,
       model,
       usage,
       busy,
+      selected,
+      workspace,
     }
     lastDesktopInfo = info
     lastDesktopInfoAt = Date.now()
@@ -270,13 +326,21 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const row = lookup(id)
     const desktopId = row.data.desktopId
     if (!desktopId) throw Error('该 Gemini 会话尚未绑定桌面对话')
-    if (active || importing) throw Error('请等待当前 Gemini 任务结束')
+    if (active || importing || scanning) throw Error('请等待当前 Gemini 任务结束')
     importing = true
     try {
       const history = await run('history', { desktopId, text: '' })
       if (history.desktopId !== desktopId) throw Error('Gemini 会话已切换')
+      if (typeof history.workspace === 'string') {
+        workspaceCache.entries.set(desktopId, {
+          workspace: history.workspace.trim(),
+          title: row.data.title ?? '',
+          checkedAt: Date.now(),
+        })
+        workspaceCache.save()
+      }
       const { turns, added } = mergeImportedTurns(id, row.data.turns, history.turns)
-      if (added > 0) update(id, row, { turns, partialHistory: true })
+      if (added > 0 || !row.data.partialHistory) update(id, row, { turns, partialHistory: true })
       else notify(id, false)
       return { synced: added, total: turns.length, partial: Boolean(history.partial) }
     } finally {
@@ -284,10 +348,98 @@ export async function loadGeminiConversations(state, { run } = {}) {
       kick()
     }
   }
+  async function syncSidebarWorkspaces(projectRoots = [], { force = false } = {}) {
+    if (closed || active || importing || scanning || !Array.isArray(projectRoots) || projectRoots.length === 0) return
+    const now = Date.now()
+    if (!force && now - lastSidebarSyncAt < sidebarSyncIntervalMs) return
+    if (sidebarSyncPromise) return await sidebarSyncPromise
+    lastSidebarSyncAt = now
+    sidebarSyncPromise = (async () => {
+      try {
+        const info = await desktopInfo()
+        if (info.busy || active || importing || closed) return
+        const boundByDesktopId = new Map()
+        for (const [id, data] of overrides) {
+          if (data.desktopId) boundByDesktopId.set(data.desktopId, { id, data })
+        }
+        const unseen = []
+        for (const chat of info.chats) {
+          if (boundByDesktopId.has(chat.id)) continue
+          const cached = workspaceCache.entries.get(chat.id)
+          if (!cached) {
+            unseen.push(chat.id)
+            continue
+          }
+          if (!cached.workspace && (cached.title !== chat.title || now - (cached.checkedAt ?? 0) >= emptyWorkspaceTtlMs)) {
+            unseen.push(chat.id)
+          }
+        }
+        if (unseen.length > 0 && !active && !importing && !closed) {
+          scanning = true
+          try {
+            let cacheDirty = false
+            await run('scan', { desktopIds: unseen, limit: 25 }, event => {
+              if (event.type === 'chat' && typeof event.id === 'string') {
+                workspaceCache.entries.set(event.id, {
+                  workspace: typeof event.workspace === 'string' ? event.workspace.trim() : '',
+                  title: typeof event.title === 'string' ? event.title : '',
+                  checkedAt: Date.now(),
+                })
+                cacheDirty = true
+              }
+            })
+            if (cacheDirty) workspaceCache.save()
+          } catch {
+          } finally {
+            scanning = false
+            kick()
+          }
+        }
+        const baseMs = Date.now()
+        let createdAny = false
+        for (let index = 0; index < info.chats.length; index++) {
+          const chat = info.chats[index]
+          const cached = workspaceCache.entries.get(chat.id)
+          const workspaceName = cached?.workspace?.trim() ?? ''
+          if (!workspaceName) continue
+          const matchedCwd = matchProjectRoot(workspaceName, projectRoots)
+          if (!matchedCwd) continue
+          const existing = boundByDesktopId.get(chat.id)
+          if (existing) {
+            if (chat.title && existing.data.title !== chat.title) {
+              update(existing.id, session(existing.id), { title: chat.title })
+            }
+            continue
+          }
+          const uuid = deterministicUuid('gemini-sidebar:' + chat.id)
+          const threadId = prefix + uuid
+          if (overrides.has(threadId)) continue
+          const timestamp = new Date(baseMs - index * 1000).toISOString()
+          store.save(threadId, {
+            cwd: matchedCwd,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            queue: [],
+            desktopId: chat.id,
+            importId: chat.id,
+            title: chat.title,
+            turns: [],
+            partialHistory: false,
+          })
+          notify(threadId, true)
+          createdAny = true
+        }
+        if (createdAny) lastDesktopInfoAt = Date.now()
+      } finally {
+        sidebarSyncPromise = null
+      }
+    })()
+    return await sidebarSyncPromise
+  }
   kick()
   return {
     probe,
-    follow, onCatalogChange, prompt, syncHistory, revision: () => revision,
+    follow, onCatalogChange, prompt, syncHistory, syncSidebarWorkspaces, revision: () => revision,
     close() {
       closed = true
       active?.terminate()
@@ -354,6 +506,11 @@ export async function loadGeminiConversations(state, { run } = {}) {
     },
     async detail(id, { bounded, cursor } = {}) {
       const row = lookup(id)
+      if (row.data.desktopId && row.data.turns.length === 0 && !row.data.partialHistory &&
+          !autoSyncedHistory.has(id) && !active && !importing && !scanning) {
+        autoSyncedHistory.add(id)
+        void syncHistory(id).catch(() => {})
+      }
       const turns = [...row.data.turns]
       if (row.running) turns.push(liveTurn(row.running))
       return paginateDetail({ id, row, turns, running: row.running, job: row.data.last,

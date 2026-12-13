@@ -311,6 +311,33 @@ struct View {
         let active = chats.filter { ($0.attr("AXSelected") as? Bool) == true || ($0.attr("AXValue") as? Bool) == true }
         return active.count == 1 ? active[0].id : nil
     }
+    var workspacePillIndex: Int? {
+        guard let attachIdx = buttons.firstIndex(where: {
+            ["附加", "Attach"].contains($0.label) || $0.string("AXHelp").contains("⌘U")
+        }) else { return nil }
+        let endIdx = buttons.firstIndex(where: { $0.id == "tab_stop_model_selector" })
+            ?? buttons.firstIndex(where: { ["共享屏幕", "Share screen"].contains($0.label) })
+            ?? buttons.count
+        guard attachIdx + 2 < endIdx else { return nil }
+        let ignored = ["共享屏幕", "Share screen", "附加", "Attach", "移除", "Remove"]
+        for i in (attachIdx + 1)..<(endIdx - 1) {
+            let removeBtn = buttons[i]
+            let isRemove = ["移除", "Remove"].contains(removeBtn.label) ||
+                ["移除此选择", "Remove this selection"].contains(removeBtn.string("AXHelp"))
+            if isRemove {
+                let candidate = buttons[i + 1]
+                let name = candidate.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty, candidate.id != "tab_stop_model_selector", !ignored.contains(name) {
+                    return i
+                }
+            }
+        }
+        return nil
+    }
+    var workspace: String {
+        guard let idx = workspacePillIndex else { return "" }
+        return buttons[idx + 1].label.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     var copies: [AXUIElement] { buttons.filter { $0.id == "copy-button" } }
     var modelSelector: AXUIElement? { buttons.first { $0.id == "tab_stop_model_selector" } }
     var model: String { modelSelector?.label.components(separatedBy: CharacterSet(charactersIn: "，,")).first ?? "" }
@@ -394,10 +421,10 @@ func markdown(_ button: AXUIElement, fallback: String) -> String {
 // The file descriptor remains open until exit, including when the Node host restarts.
 let lockPath = NSHomeDirectory() + "/Library/Caches/mobilelink-gemini.lock"
 let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-if ["send", "history"].contains(command) && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
+if ["send", "history", "scan"].contains(command) && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
     fail("Gemini 正由另一个桥接任务使用")
 }
-if !displayName.isEmpty && ["send", "history"].contains(command) {
+if !displayName.isEmpty && ["send", "history", "scan"].contains(command) {
     guard let bounds = isolatedScreen(), let rect = frame(window),
           rect.width <= bounds.width, rect.height <= bounds.height else { fail("请连接指定的隔离显示器并调整窗口大小") }
     if !bounds.contains(rect) {
@@ -412,21 +439,63 @@ if command == "list" || command == "inspect" {
     let model = view.model
     emit(command, ["model": model, "models": model.isEmpty ? [] : [model], "usage": usage(),
                    "chats": view.chats.map { ["id": $0.id, "title": $0.label] },
-                   "selected": view.selected ?? "", "busy": !view.stops.isEmpty])
+                   "selected": view.selected ?? "", "workspace": view.workspace,
+                   "busy": !view.stops.isEmpty])
+    exit(0)
+}
+func readInitialJSON() -> [String: Any]? {
+    guard let line = readLine(strippingNewline: true),
+          let data = line.data(using: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    return obj
+}
+var cancelled = false
+signal(SIGUSR1) { _ in cancelled = true }
+if command == "scan" {
+    let input = readInitialJSON() ?? [:]
+    guard view.stops.isEmpty else { fail("Gemini 正在生成，暂不扫描") }
+    let initialSelected = view.selected
+    let requestedIds = input["desktopIds"] as? [String]
+    let limit = (input["limit"] as? Int) ?? 50
+    let targetIds = Array((requestedIds ?? view.chats.map { $0.id }).prefix(max(1, limit)))
+    var scanned = 0
+    for id in targetIds {
+        if cancelled { break }
+        guard let match = view.chats.first(where: { $0.id == id }) else { continue }
+        let title = match.label
+        if view.selected != id {
+            AXUIElementPerformAction(match, "AXPress" as CFString)
+            usleep(300000)
+            view = View(app, window)
+            for _ in 0..<4 where view.selected != id && !cancelled {
+                usleep(200000)
+                view = View(app, window)
+            }
+        }
+        guard !cancelled, view.selected == id else { continue }
+        emit("chat", ["id": id, "title": title, "workspace": view.workspace])
+        scanned += 1
+    }
+    if let initialSelected, view.selected != initialSelected, !cancelled,
+       let restore = view.chats.first(where: { $0.id == initialSelected }) {
+        AXUIElementPerformAction(restore, "AXPress" as CFString)
+        usleep(200000)
+    }
+    emit("scan", ["scanned": scanned])
     exit(0)
 }
 func readInitialInput() -> [String: String]? {
-    guard let line = readLine(strippingNewline: true),
-          let data = line.data(using: .utf8),
-          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return nil }
-    return obj
+    guard let obj = readInitialJSON() else { return nil }
+    var out = [String: String]()
+    for (k, v) in obj {
+        if let s = v as? String { out[k] = s }
+    }
+    return out
 }
 guard ["send", "history"].contains(command), let input = readInitialInput(),
       let text = input["text"], !text.isEmpty || (command == "history" && input["desktopId"] != nil) else { fail("Invalid Gemini request") }
 let approvalInbox = ApprovalInbox()
 if command == "send" { approvalInbox.startReading() }
-var cancelled = false
-signal(SIGUSR1) { _ in cancelled = true }
 var target = input["desktopId"]
 let initialIDs = Set(view.chats.map { $0.id })
 _ = view.composer()
@@ -453,7 +522,7 @@ guard !cancelled, view.selected == target, target != nil || (baseline == 0 && !v
 if command == "history" {
     _ = view.composer()
     guard view.selected == target else { fail("Gemini 会话已切换") }
-    emit("history", ["turns": view.history, "desktopId": target!, "partial": true])
+    emit("history", ["turns": view.history, "desktopId": target!, "partial": true, "workspace": view.workspace])
     exit(0)
 }
 // Optional exact model selection: allowed on an isolated display or when explicitly opted in on main display.
@@ -490,7 +559,9 @@ if !requestedModel.isEmpty, requestedModel != "gemini-desktop", requestedModel !
     view = View(app, window)
     guard view.model == requestedModel, view.selected == target else { fail("Gemini 模型或会话验证失败") }
 }
-guard view.matching(["移除", "Remove", "Remove attachment"]).isEmpty else { fail("请先移除 Gemini 输入框中的附件") }
+let workspaceRemove = view.workspacePillIndex.map { view.buttons[$0] }
+let attachmentRemoves = view.matching(["移除", "Remove", "Remove attachment"]).filter { $0 != workspaceRemove }
+guard attachmentRemoves.isEmpty else { fail("请先移除 Gemini 输入框中的附件") }
 let composer = view.composer()
 guard AXUIElementSetAttributeValue(composer, "AXValue" as CFString, text as CFString) == .success else { fail("Gemini 后台输入失败") }
 usleep(250000)

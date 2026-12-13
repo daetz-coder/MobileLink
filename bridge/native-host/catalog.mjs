@@ -76,6 +76,12 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         const request = pending.get(thread.id);
         return request ? { ...thread, pendingRuntimeRequest: request } : thread;
       });
+      const geminiProjectRoots = [
+        ...snapshot.projects,
+        ...(claudeCatalog?.projects ?? []),
+        ...(antigravityCatalog?.projects ?? []),
+      ].map((project) => project.workspaceRoot).filter(Boolean);
+      void gemini?.syncSidebarWorkspaces?.(geminiProjectRoots)?.catch(() => {});
       const merged = mergeShellCatalogs(
         { ...snapshot, threads },
         claudeCatalog,

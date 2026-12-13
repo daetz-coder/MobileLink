@@ -13,6 +13,12 @@
 - 发送循环采样回复开头的思考状态行与计划步骤，以 `status` 事件推送；`bridge/gemini-conversations.mjs` 将其投影为 `reasoning` / `dynamic_tool` 条目，轮次结束时统一转为完成、失败或中断状态。
 - 新增只读采样命令 `dump-tree`（AX 节点 NDJSON，`MOBILELINK_GEMINI_DUMP_LIMIT` 限流）与 `status`（当前思考摘要与步骤），不获取发送锁、不操作控件。
 
+### 按挂载文件夹自动同步
+
+- `bridge/gemini-mac-ax.swift` 识别输入区「附加」与模型选择器之间的工作区标签，在 `list` / `inspect` / `history` 中返回 `workspace`；新增 `scan` 命令（复用发送锁、生成中跳过）依次点选侧栏会话读取工作区并恢复原选中会话；发送时不再把工作区标签的「移除」误判为待移除附件。
+- `bridge/gemini-conversations.mjs` 新增 `syncSidebarWorkspaces`：仅扫描尚未识别、疑似挂载文件夹的侧栏会话，工作区需按全路径或目录名匹配手机端项目根目录才建档，未挂载或未注册目录的对话直接丢弃；空结果缓存 5 分钟，30 秒节流；建档按侧栏顺序排序，首次打开时自动拉取一次桌面历史。
+- `bridge/native-host/catalog.mjs` 在目录刷新时汇总各引擎项目根目录并触发同步。
+
 ### Swift AX 与离屏虚拟显示器
 
 - `bridge/gemini-mac-ax.swift` 新增垂直 `AXScrollBar`（`AXValue = 1.0`）滚底兜底；优化 `MOBILELINK_GEMINI_COPY_MARKDOWN=1` 下的剪贴板多 UTI 快照与回退恢复（过滤瞬态/`dyn.*` 类型）；支持单次请求级 `model` 参数、`MOBILELINK_GEMINI_ALLOW_MAIN_DISPLAY_MODEL=1` 及模型列表输出。
