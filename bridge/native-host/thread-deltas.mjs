@@ -53,14 +53,36 @@ function nextOrdinal(items) {
  * - `snapshot`: a turn window shifted, an entity disappeared or reordered, or
  *   an unknown field changed. Send the full snapshot instead.
  */
+function sameVisibleTurnItems(previous, next, previousTurnItems, nextTurnItems) {
+  if (previous === next) return true;
+  if (!Array.isArray(previous) || !Array.isArray(next) || previous.length !== next.length) return false;
+  for (let i = 0; i < previous.length; i += 1) {
+    const a = previous[i];
+    const b = next[i];
+    if (a === b) continue;
+    if (!a || !b || a.position !== b.position || a.visibility !== b.visibility ||
+        a.sourceThreadId !== b.sourceThreadId || a.sourceItemId !== b.sourceItemId) {
+      return false;
+    }
+    if (a.item === b.item) continue;
+    // When events.length === 0, previousTurnItems[i] and nextTurnItems[i] are already verified deeply equal.
+    if (a.item === previousTurnItems[i] && b.item === nextTurnItems[i]) continue;
+    if (!isDeepStrictEqual(a.item, b.item)) return false;
+  }
+  return true;
+}
+
 export function diffThreadProjection(previous, next) {
+  if (previous === next) return { kind: "none" };
   if (!previous || !next || previous.thread?.id !== next.thread?.id) {
     return { kind: "snapshot" };
   }
 
   for (const key of new Set([...Object.keys(previous), ...Object.keys(next)])) {
     if (handledKeys.has(key)) continue;
-    if (!isDeepStrictEqual(previous[key], next[key])) return { kind: "snapshot" };
+    if (previous[key] !== next[key] && !isDeepStrictEqual(previous[key], next[key])) {
+      return { kind: "snapshot" };
+    }
   }
 
   const previousItems = previous.turnItems ?? [];
@@ -72,13 +94,14 @@ export function diffThreadProjection(previous, next) {
   }
 
   const events = [];
-  if (!isDeepStrictEqual(previous.thread, next.thread)) {
+  if (previous.thread !== next.thread && !isDeepStrictEqual(previous.thread, next.thread)) {
     events.push({ type: "thread.metadata-updated", payload: next.thread });
   }
 
   for (const key of arrayOrder) {
     const previousRows = previous[key] ?? [];
     const nextRows = next[key] ?? [];
+    if (previousRows === nextRows || (previousRows.length === 0 && nextRows.length === 0)) continue;
     const previousById = new Map(previousRows.map((row) => [row.id, row]));
     const nextById = new Map(nextRows.map((row) => [row.id, row]));
     for (const id of previousById.keys()) {
@@ -87,12 +110,12 @@ export function diffThreadProjection(previous, next) {
     for (const row of nextRows) {
       const old = previousById.get(row.id);
       if (!old) events.push(arrayEvents[key](row, true));
-      else if (!isDeepStrictEqual(old, row)) events.push(arrayEvents[key](row, false));
+      else if (old !== row && !isDeepStrictEqual(old, row)) events.push(arrayEvents[key](row, false));
     }
   }
 
   if (events.length === 0) {
-    return isDeepStrictEqual(previous.visibleTurnItems, next.visibleTurnItems)
+    return sameVisibleTurnItems(previous.visibleTurnItems, next.visibleTurnItems, previousItems, nextItems)
       ? { kind: "none" }
       : { kind: "snapshot" };
   }
