@@ -363,7 +363,9 @@ export function queueRunId(q) {
 }
 
 const agentStatuses = {
-  pendingInit: "pending", started: "running", running: "running",
+  pendingInit: "pending", pending_init: "pending", pending: "pending",
+  started: "running", running: "running", inProgress: "running", in_progress: "running", working: "running",
+  waiting: "waiting",
   completed: "completed", interrupted: "interrupted", errored: "failed",
   failed: "failed", shutdown: "cancelled", notFound: "cancelled",
 };
@@ -386,13 +388,15 @@ function subagentUpdates(raw) {
         id: id ?? raw.id, childThreadId: id,
         ...(isSpawn ? { prompt: raw.prompt, model: raw.model, effort: raw.reasoningEffort } : {}),
         status: agentStatuses[state?.status] ??
-          (isSpawn ? raw.status === "failed" ? "failed" : id ? "running" : "pending" : undefined),
+          (isSpawn
+            ? raw.status === "failed" ? "failed" : id ? "running" : "pending"
+            : raw.status === "inProgress" ? "running" : raw.status === "failed" ? "failed" : undefined),
         result: state?.message,
       };
     });
   }
   return raw.type === "providerSubagent" ? [{
-    id: raw.id, title: raw.title, prompt: raw.prompt, model: raw.model,
+    id: raw.id, childThreadId: raw.childThreadId ?? null, title: raw.title, prompt: raw.prompt, model: raw.model,
     status: raw.status === "inProgress" ? "running" : raw.status, result: raw.output,
   }] : null;
 }
@@ -486,6 +490,17 @@ export function projectTurns(t, turns, queued, defaultModel) {
               [t.id, thread.lineage.parentThreadId].includes(update.childThreadId))) continue;
           let agent = agents.get(update.id);
           const childThreadId = update.childThreadId ?? null;
+          if (!agent && childThreadId) {
+            const pending = [...agents.entries()].find(([, entry]) =>
+              entry.record.runId === turn.id && entry.record.childThreadId === null &&
+              (!update.prompt || !entry.record.prompt || entry.record.prompt === update.prompt));
+            if (pending) {
+              const [oldKey, existing] = pending;
+              agents.delete(oldKey);
+              agents.set(update.id, existing);
+              agent = existing;
+            }
+          }
           const at = raw.at ?? base.updatedAt;
           const itemStart = Number.isFinite(raw.startedAtMs) ? new Date(raw.startedAtMs).toISOString() : started;
           const itemEnd = Number.isFinite(raw.completedAtMs) ? new Date(raw.completedAtMs).toISOString() : at;
@@ -519,6 +534,7 @@ export function projectTurns(t, turns, queued, defaultModel) {
           const completedAt = running || agentStatus === "idle" ? null :
             record.status === agentStatus ? record.completedAt : itemEnd;
           Object.assign(record, {
+            childThreadId: childThreadId ?? record.childThreadId,
             title: update.title || record.title,
             model: update.model || record.model,
             prompt: update.prompt || record.prompt,
@@ -531,6 +547,7 @@ export function projectTurns(t, turns, queued, defaultModel) {
             options: [{ id: "reasoningEffort", value: update.effort }],
           };
           Object.assign(item, {
+            childThreadId: record.childThreadId,
             title: record.title, prompt: record.prompt, result: record.result,
             status: record.status,
             completedAt: record.completedAt, updatedAt: at,

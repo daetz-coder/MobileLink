@@ -521,3 +521,51 @@ test("an image-only queued message gets a visible label", async () => {
     input: [{ type: "localImage", path: "/tmp/a.png" }, { type: "localImage", path: "/tmp/b.png" }],
   }).text, "[图片 ×2]");
 });
+
+test("projectTurns merges pending spawnAgent subagents once receiverThreadId arrives", async () => {
+  const { projectTurns } = await import("../bridge/t3-desktop.mjs");
+  const parentId = randomUUID();
+  const childId = randomUUID();
+  const thread = {
+    id: parentId,
+    cwd: "/tmp/project",
+    createdAt: 1_776_000_000,
+    updatedAt: 1_776_000_010,
+    status: { type: "active", activeFlags: [] },
+    model: "gpt-5.4",
+  };
+  const projection = projectTurns(thread, [{
+    id: "turn-1",
+    status: "inProgress",
+    startedAt: 1_776_000_000,
+    items: [
+      {
+        id: "call-spawn",
+        type: "collabAgentToolCall",
+        tool: "spawnAgent",
+        status: "inProgress",
+        prompt: "Audit bridge",
+        senderThreadId: parentId,
+        receiverThreadIds: [],
+        agentsStates: {},
+      },
+      {
+        id: "call-wait",
+        type: "collabAgentToolCall",
+        tool: "wait",
+        status: "inProgress",
+        senderThreadId: parentId,
+        receiverThreadIds: [childId],
+        agentsStates: { [childId]: { status: "in_progress" } },
+      },
+    ],
+  }], [], "gpt-5.4");
+
+  assert.equal(projection.subagents.length, 1);
+  assert.equal(projection.subagents[0].childThreadId, childId);
+  assert.equal(projection.subagents[0].status, "running");
+  assert.equal(projection.subagents[0].prompt, "Audit bridge");
+  assert.equal(projection.turnItems.length, 1);
+  assert.equal(projection.turnItems[0].childThreadId, childId);
+  assert.equal(projection.turnItems[0].status, "running");
+});
