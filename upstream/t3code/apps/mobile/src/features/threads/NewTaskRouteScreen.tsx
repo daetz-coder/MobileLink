@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useRef, useState, type ReactNode } from "react";
 import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -18,7 +18,8 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import * as Dialog from "../../components/ui/Dialog";
 
 type ChatEngine = "codex" | "claude" | "antigravity" | "gemini";
-type Picker = "project" | "provider" | "model" | "effort";
+type DesktopChat = { id: string; title: string };
+type Picker = "desktop" | "project" | "provider" | "model" | "effort";
 
 type Choice = ListRowContentProps & {
   readonly key: string;
@@ -141,6 +142,7 @@ async function createDesktopThread(
   model: string | undefined,
   effort: string | undefined,
   reviewSource?: string,
+  desktopId?: string,
 ): Promise<{ threadId: string; warning?: string }> {
   const response = await fetch(new URL("/api/mobilecodex/threads", baseUrl).href, {
     method: "POST",
@@ -155,6 +157,7 @@ async function createDesktopThread(
       model,
       effort,
       reviewSource,
+      desktopId,
       ...(engine !== "codex" ? { engine } : {}),
     }),
   });
@@ -177,6 +180,9 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   readonly review?: ReviewDraft;
 }) {
   const gt = useGT();
+  const zh = useLocale().startsWith("zh");
+  const [desktopChat, setDesktopChat] = useState<DesktopChat>();
+  const [desktopChats, setDesktopChats] = useState<DesktopChat[]>([]);
   const projects = useProjects();
   const navigation = useNavigation();
   const [pickedProjectKey, setProjectKey] = useState("");
@@ -198,6 +204,25 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   if (capabilities?.antigravityChats) engines.push("antigravity");
   if (capabilities?.geminiChats) engines.push("gemini");
   const activeEngine = engines.includes(engine) ? engine : "codex";
+  const desktopId = activeEngine === "gemini" ? desktopChat?.id : undefined;
+  async function chooseDesktopChat() {
+    if (!connection?.bearerToken || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(new URL("/api/mobilecodex/gemini/chats", connection.httpBaseUrl).href, {
+        headers: { Authorization: "Bearer " + connection.bearerToken },
+      });
+      const body = await response.json();
+      if (!response.ok || !Array.isArray(body.chats)) throw Error(body.error || "Gemini Desktop unavailable");
+      setDesktopChats(body.chats);
+      openPicker("desktop");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Gemini Desktop unavailable");
+    } finally {
+      setBusy(false);
+    }
+  }
   const models =
     config?.providers?.find((provider) => provider.instanceId === providerIds[activeEngine])
       ?.models ?? [];
@@ -211,13 +236,14 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   const effectiveModel = model?.slug ?? (effort ? defaultModel?.slug : undefined);
   const defaultEffort = efforts.find((option) => option.isDefault);
   function pickEngine(option: ChatEngine) {
+    setDesktopChat(undefined);
     setEngine(option);
     setModel(undefined);
     setEffort(undefined);
   }
   async function submit() {
-    if (!selected || !connection?.bearerToken || !text.trim() || operation.current.pending) return;
-    const signature = JSON.stringify([projectKey, activeEngine, text, effectiveModel, effort]);
+    if (!selected || !connection?.bearerToken || (!text.trim() && !desktopId) || operation.current.pending) return;
+    const signature = JSON.stringify([projectKey, activeEngine, desktopId, text, effectiveModel, effort]);
     if (operation.current.signature !== signature)
       operation.current = { signature, id: uuidv4(), pending: false };
     operation.current.pending = true;
@@ -233,6 +259,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
       effectiveModel,
       effort,
       review?.source,
+      desktopId,
     ).then(
       (result) => {
         navigation.dispatch(
@@ -255,6 +282,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
     setBusy(false);
   }
   const labels = {
+    desktop: zh ? "桌面对话" : "Desktop chat",
     project: gt("Project"),
     provider: gt("Provider"),
     model: gt("Model"),
@@ -264,7 +292,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   const defaultEffortLabel = defaultEffort
     ? `${defaultLabel} · ${defaultEffort.label}`
     : defaultLabel;
-  const canSend = Boolean(selected && connection?.bearerToken && text.trim() && !busy);
+  const canSend = Boolean(selected && connection?.bearerToken && (text.trim() || desktopId) && !busy);
 
   function openPicker(field: Picker) {
     Keyboard.dismiss();
@@ -273,6 +301,15 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
 
   let choices: Choice[] = [];
   switch (picker) {
+    case "desktop":
+      choices = [
+        { key: "new", label: gt("New chat"), selected: !desktopId, select: () => setDesktopChat(undefined) },
+        ...desktopChats.map(chat => ({
+          key: chat.id, label: chat.title, description: chat.id.slice(-8),
+          selected: chat.id === desktopId, select: () => setDesktopChat(chat),
+        })),
+      ];
+      break;
     case "project":
       choices = projects.map((project) => {
         const key = scopedProjectKey(project.environmentId, project.id);
@@ -370,6 +407,18 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
               ) : (
                 <ListRowLayout label={labels.provider} detail={engineLabels[activeEngine]} />
               )}
+              {activeEngine === "gemini" && (
+                <>
+                  <RowSeparator />
+                  <SettingRow
+                    label={labels.desktop}
+                    detail={desktopChat?.title ?? gt("New chat")}
+                    description={zh ? "仅导入可见记录。留空消息可直接打开。" : "Visible history only. Leave the message blank to open."}
+                    disabled={busy}
+                    onPress={() => void chooseDesktopChat()}
+                  />
+                </>
+              )}
               {models.length > 0 && (
                 <>
                   <RowSeparator />
@@ -409,7 +458,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
               <View className="flex-row justify-end px-3 pb-3">
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={busy ? gt("Sending…") : gt("Send")}
+                  accessibilityLabel={busy ? gt("Sending…") : desktopId && !text.trim() ? gt("Open") : gt("Send")}
                   accessibilityState={{ disabled: !canSend, busy }}
                   disabled={!canSend}
                   onPress={submit}
