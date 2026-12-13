@@ -19,6 +19,7 @@ export const nextSequence = () => ++sequence;
 
 // Request-only callers share one long-lived client of the already-running Mac daemon; callers
 // that subscribe to events keep a dedicated socket.
+const desktopPoolKey = Symbol("desktopPoolKey");
 let pooledDesktop;
 export function desktopClient(onEvent, onClosed) {
   if (onEvent === undefined && onClosed === undefined) return acquireDesktop();
@@ -38,6 +39,7 @@ export function acquireDesktop() {
   state.leases += 1;
   let released = false;
   return {
+    [desktopPoolKey]: state.connection,
     call: (method, params) => state.connection.call(method, params),
     respond: (id, result) => state.connection.respond(id, result),
     close: () => {
@@ -211,25 +213,36 @@ export function threadShell(t, archived = false, defaultModel = "default") {
 const recentTurnTimes = new Map();
 const activeTimedThreads = new Set();
 const activeTimedSince = new Map();
+const subagentCountCache = new WeakMap();
 
 async function applyActiveSubagentCounts(client, threads) {
   const listed = new Map(threads
     .filter((thread) => thread.lineage.relationshipToParent !== "subagent")
     .map((thread) => [thread.id, thread]));
-  const children = new Map();
-  let cursor;
-  do {
-    // Codex's normal thread catalog omits its provider-native children.
-    const page = await client.call("thread/loaded/list", { cursor, limit: 100 });
-    const candidates = page.data.filter((id) => !listed.has(id));
-    for (let index = 0; index < candidates.length; index += 16) {
-      await Promise.all(candidates.slice(index, index + 16).map(async (threadId) => {
-        const result = await client.call("thread/read", { threadId, includeTurns: false }).catch(() => null);
-        if (result?.thread && agentParentId(result.thread)) children.set(threadId, result.thread);
-      }));
-    }
-    cursor = page.nextCursor;
-  } while (cursor);
+  const cacheKey = client[desktopPoolKey] ?? client;
+  const cached = subagentCountCache.get(cacheKey);
+  const hasRunning = threads.some((thread) => thread.status === "running");
+  const ttl = hasRunning ? 2_000 : 6_000;
+  let children;
+  if (cached && Date.now() - cached.at < ttl) {
+    children = cached.children;
+  } else {
+    children = new Map();
+    let cursor;
+    do {
+      // Codex's normal thread catalog omits its provider-native children.
+      const page = await client.call("thread/loaded/list", { cursor, limit: 100 });
+      const candidates = page.data.filter((id) => !listed.has(id));
+      for (let index = 0; index < candidates.length; index += 16) {
+        await Promise.all(candidates.slice(index, index + 16).map(async (threadId) => {
+          const result = await client.call("thread/read", { threadId, includeTurns: false }).catch(() => null);
+          if (result?.thread && agentParentId(result.thread)) children.set(threadId, result.thread);
+        }));
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+    subagentCountCache.set(cacheKey, { at: Date.now(), children });
+  }
   for (const child of children.values()) {
     if (child.status?.type !== "active") continue;
     const visited = new Set([child.id]);

@@ -7,19 +7,29 @@ import { nextSequence } from "../t3-desktop.mjs";
 // Merges the Codex desktop, Claude Code, and Antigravity catalogs behind one snapshot.
 export function createCatalogSync({ openDesktop, requestSources, readCatalogShell, readArchivedShell, visits, claude, antigravity, gemini, configWatchers }) {
   let catalogPollTimer = null;
+  let catalogPollRunning = false;
+  function catalogPollInterval() {
+    const hasRunning = lastCatalogSnapshot?.threads?.some((thread) => thread.status === "running");
+    return hasRunning ? 4_000 : 10_000;
+  }
+  function scheduleCatalogPoll() {
+    if (catalogWatchers.size === 0 || catalogPollTimer || catalogPollRunning) return;
+    catalogPollTimer = setTimeout(() => {
+      catalogPollTimer = null;
+      if (catalogWatchers.size === 0) return;
+      catalogPollRunning = true;
+      void readCatalog().catch(() => {}).finally(() => {
+        catalogPollRunning = false;
+        scheduleCatalogPoll();
+      });
+    }, catalogPollInterval());
+    catalogPollTimer.unref?.();
+  }
   function syncCatalogPolling() {
-    if (catalogWatchers.size > 0 && !catalogPollTimer) {
-      catalogPollTimer = setInterval(() => {
-        if (catalogWatchers.size === 0) {
-          clearInterval(catalogPollTimer);
-          catalogPollTimer = null;
-          return;
-        }
-        void readCatalog().catch(() => {});
-      }, 2_000);
-      catalogPollTimer.unref?.();
-    } else if (catalogWatchers.size === 0 && catalogPollTimer) {
-      clearInterval(catalogPollTimer);
+    if (catalogWatchers.size > 0) {
+      scheduleCatalogPoll();
+    } else if (catalogPollTimer) {
+      clearTimeout(catalogPollTimer);
       catalogPollTimer = null;
     }
   }
@@ -194,7 +204,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
 
   function close() {
     if (catalogPollTimer) {
-      clearInterval(catalogPollTimer);
+      clearTimeout(catalogPollTimer);
       catalogPollTimer = null;
     }
   }
