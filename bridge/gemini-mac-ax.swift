@@ -83,8 +83,8 @@ struct View {
         let active = chats.filter { ($0.attr("AXSelected") as? Bool) == true || ($0.attr("AXValue") as? Bool) == true }
         return active.count == 1 ? active[0].id : nil
     }
-    var copies: [AXUIElement] { matching(["复制回答", "Copy response"]) }
-    var stops: [AXUIElement] { matching(["停止", "停止生成", "Stop", "Stop generating", "Stop response"]) }
+    var copies: [AXUIElement] { matching(["复制回答", "复制回复", "Copy response"]) }
+    var stops: [AXUIElement] { buttons.filter { $0.id == "stop_button" || ["停止回答", "停止", "停止生成", "Stop", "Stop generating", "Stop response"].contains($0.label) } }
     func composer(_ expected: String = "") -> AXUIElement {
         guard stops.isEmpty, inputs.count == 1, (inputs[0].attr("AXValue") as? String) == expected else {
             fail("Gemini 正忙、已有草稿或输入框不可用")
@@ -142,12 +142,20 @@ view = View(app, window)
 let baseline = view.copies.count
 let previous = view.answers.last?.value
 guard !cancelled, view.selected == target, target != nil || (baseline == 0 && view.answers.isEmpty) else { fail("未能确认 Gemini 会话") }
+guard view.matching(["移除", "Remove", "Remove attachment"]).isEmpty else { fail("请先移除 Gemini 输入框中的附件") }
 let composer = view.composer()
 guard AXUIElementSetAttributeValue(composer, "AXValue" as CFString, text as CFString) == .success else { fail("Gemini 后台输入失败") }
 usleep(250000)
 view = View(app, window)
 guard !cancelled, view.selected == target, view.composer(text) == composer else { fail("输入回读或会话验证失败") }
-view.unique(["发送", "Send", "Send message"]).press()
+let send = view.buttons.filter {
+    $0.id == "send_button" || ["发送", "发送消息", "提交", "Submit", "Send", "Send message"].contains($0.label)
+}
+guard send.count == 1 else {
+    if composer.value == text { AXUIElementSetAttributeValue(composer, "AXValue" as CFString, "" as CFString) }
+    fail("未能确认 Gemini 发送按钮")
+}
+send[0].press()
 emit("submitted")
 var last = ""
 var stable = 0
