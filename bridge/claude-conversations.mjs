@@ -337,30 +337,37 @@ async function readTurnsIncremental(path, id, info, previous = null) {
   return { ino: info.ino, offset, turns, calls, desktopQueue }
 }
 
-async function readSession(path, id, info, wantedId) {
-  const input = createReadStream(path, { flags: constants.O_RDONLY | constants.O_NOFOLLOW })
-  const lines = createInterface({ input, crlfDelay: Infinity })
-  let first, recent, title, result, resultText, detectedModel, detectedEffort, permissionMode, seen = false
-  const desktopQueue = []
-  const activeSubagents = new Map()
-  const backgroundSubagents = new Set()
-  const backgroundTasks = new Map()
-  for await (const line of lines) {
+async function readSession(path, id, info, previous = null) {
+  const reuse = Boolean(previous && previous.ino === info.ino && info.size >= previous.offset)
+  let offset = reuse ? previous.offset : 0
+  let first = reuse ? previous.first : undefined
+  let recent = reuse ? previous.recent : undefined
+  let title = reuse ? previous.title : undefined
+  let result = reuse ? previous.result : undefined
+  let resultText = reuse ? previous.resultText : undefined
+  let detectedModel = reuse ? previous.detectedModel : undefined
+  let detectedEffort = reuse ? previous.detectedEffort : undefined
+  let permissionMode = reuse ? previous.permissionMode : undefined
+  const desktopQueue = reuse ? [...previous.desktopQueue] : []
+  const activeSubagents = reuse ? new Map(previous.activeSubagents) : new Map()
+  const backgroundSubagents = reuse ? new Set(previous.backgroundSubagents) : new Set()
+  const backgroundTasks = reuse ? new Map([...previous.backgroundTasks].map(([k, v]) => [k, { ...v }])) : new Map()
+  const processLine = (line) => {
     const row = parse(line)
-    if (row?.sessionId !== id || row.isSidechain) continue
+    if (row?.sessionId !== id || row.isSidechain) return
     const notification = taskNotification(row)
     if (notification) {
       if (notification.toolId && ['completed', 'failed', 'stopped'].includes(notification.status)) {
         activeSubagents.delete(notification.toolId)
         backgroundTasks.delete(notification.toolId)
       }
-      continue
+      return
     }
     if (row.type === 'custom-title' && row.customTitle) title = row.customTitle
-    if (!Number.isFinite(Date.parse(row.timestamp))) continue
+    if (!Number.isFinite(Date.parse(row.timestamp))) return
     if (row.type === 'queue-operation') {
       applyQueueOperation(desktopQueue, row)
-      continue
+      return
     }
     if (typeof row.permissionMode === 'string') permissionMode = row.permissionMode
     if (row.type === 'assistant') {
@@ -412,9 +419,10 @@ async function readSession(path, id, info, wantedId) {
       }
     }
     if (row.type === 'user' && userText(row) && userItemId(row)) {
-      if (wantedId !== undefined && userItemId(row) === wantedId) seen = true
-      if (!first && typeof row.cwd === 'string' && isAbsolute(row.cwd)) first = row
-      recent = row
+      if (!first && typeof row.cwd === 'string' && isAbsolute(row.cwd)) {
+        first = { cwd: row.cwd, timestamp: row.timestamp, gitBranch: row.gitBranch, title: userText(row).trim().replace(/\s+/g, ' ').slice(0, 120) }
+      }
+      recent = { timestamp: row.timestamp, id: userItemId(row) }
       result = null
     } else if (recent && row.type === 'assistant') {
       const reason = row.message?.stop_reason
@@ -424,16 +432,53 @@ async function readSession(path, id, info, wantedId) {
       }
     }
   }
-  if (!first) return null
+  if (!reuse || info.size > offset) {
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try {
+      const buffer = Buffer.allocUnsafe(65536)
+      let leftover = Buffer.alloc(0)
+      let position = offset
+      while (true) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
+        if (bytesRead === 0) break
+        position += bytesRead
+        const chunk = leftover.length ? Buffer.concat([leftover, buffer.subarray(0, bytesRead)]) : buffer.subarray(0, bytesRead)
+        let start = 0
+        let nl
+        while ((nl = chunk.indexOf(0x0a, start)) !== -1) {
+          const slice = chunk.subarray(start, nl)
+          offset += slice.length + 1
+          start = nl + 1
+          processLine(slice.toString('utf8').replace(/\r$/, ''))
+        }
+        leftover = start < chunk.length ? Buffer.from(chunk.subarray(start)) : Buffer.alloc(0)
+      }
+      if (leftover.length && parse(leftover.toString('utf8'))) {
+        offset += leftover.length
+        processLine(leftover.toString('utf8'))
+      }
+    } finally {
+      await handle.close()
+    }
+  }
+  const state = {
+    ino: info.ino, offset, first, recent, title, result, resultText,
+    detectedModel, detectedEffort, permissionMode, desktopQueue,
+    activeSubagents, backgroundSubagents, backgroundTasks,
+  }
+  if (!first) return { row: null, state }
   return {
-    path, cwd: first.cwd, title: title || userText(first).trim().replace(/\s+/g, ' ').slice(0, 120),
-    createdAt: seconds(first.timestamp), updatedAt: info.mtimeMs / 1000,
-    latestUserMessageAt: recent.timestamp, latestUserMessageId: userItemId(recent),
-    branch: first.gitBranch, result, resultText, detectedModel, detectedEffort, permissionMode, seen,
-    desktopQueueCount: desktopQueue.length,
-    activeSubagentCount: activeSubagents.size,
-    backgroundSubagents: [...activeSubagents.values()],
-    backgroundTasks: [...backgroundTasks.values()],
+    state,
+    row: {
+      path, cwd: first.cwd, title: title || first.title,
+      createdAt: seconds(first.timestamp), updatedAt: info.mtimeMs / 1000,
+      latestUserMessageAt: recent.timestamp, latestUserMessageId: recent.id,
+      branch: first.gitBranch, result, resultText, detectedModel, detectedEffort, permissionMode, seen: false,
+      desktopQueueCount: desktopQueue.length,
+      activeSubagentCount: activeSubagents.size,
+      backgroundSubagents: [...activeSubagents.values()],
+      backgroundTasks: [...backgroundTasks.values()],
+    },
   }
 }
 
@@ -557,7 +602,8 @@ export async function loadClaudeConversations(state, {
             const version = info.mtimeMs + ':' + info.size + ':' + info.ino
             let cached = metadata.get(path)
             if (cached?.version !== version) {
-              cached = { version, row: await readSession(path, id, info) }
+              const parsed = await readSession(path, id, info, cached?.state ?? null)
+              cached = { version, row: parsed.row, state: parsed.state }
               metadata.set(path, cached)
             }
             const previous = next.get(prefix + id)
@@ -792,7 +838,8 @@ export async function loadClaudeConversations(state, {
       const version = info.mtimeMs + ':' + info.size + ':' + info.ino
       let cached = metadata.get(path)
       if (cached?.version !== version) {
-        cached = { version, row: await readSession(path, sessionId(id), info) }
+        const parsed = await readSession(path, sessionId(id), info, cached?.state ?? null)
+        cached = { version, row: parsed.row, state: parsed.state }
         metadata.set(path, cached)
       }
       if (cached.row) {
@@ -1060,15 +1107,26 @@ export async function loadClaudeConversations(state, {
         }
       }
       const stoppedBackground = new Set(current.data?.stoppedBackgroundTasks ?? [])
-      const turns = history.map(turn => ({
-        ...turn,
-        items: turn.items.map(item => {
-          if (item.type !== 'commandExecution' || item.status !== 'inProgress') return item
-          const stopped = item.toolUseId && stoppedBackground.has(item.toolUseId)
-          if (!stopped && (live || !item.backgroundTaskId)) return item
-          return { ...item, status: 'interrupted', completedAtMs: Date.now() }
-        }),
-      }))
+      const turns = history.map(turn => {
+        let changed = false
+        for (const item of turn.items) {
+          if (item.type === 'commandExecution' && item.status === 'inProgress' &&
+              ((item.toolUseId && stoppedBackground.has(item.toolUseId)) || (!live && item.backgroundTaskId))) {
+            changed = true
+            break
+          }
+        }
+        if (!changed) return turn
+        return {
+          ...turn,
+          items: turn.items.map(item => {
+            if (item.type !== 'commandExecution' || item.status !== 'inProgress') return item
+            const stopped = item.toolUseId && stoppedBackground.has(item.toolUseId)
+            if (!stopped && (live || !item.backgroundTaskId)) return item
+            return { ...item, status: 'interrupted', completedAtMs: Date.now() }
+          }),
+        }
+      })
       if (job) {
         const fallback = turnFor(id, job.id, job.text, job.at)
         const recorded = turns.find(turn => turn.id === fallback.id)
