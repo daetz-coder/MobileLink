@@ -543,13 +543,12 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
   try {
     db = new DatabaseSync(dbPath, { readOnly: true })
     const rows = db.prepare(`
-      SELECT conversation_id, title, preview, workspace_uris, status,
+      SELECT conversation_id, parent_conversation_id, title, preview, workspace_uris, status,
              last_modified_time, last_user_input_time, app_data_dir
       FROM conversation_summaries
-      WHERE (parent_conversation_id = '' OR parent_conversation_id IS NULL)
-        AND killed = 0
+      WHERE killed = 0
       ORDER BY last_modified_time DESC
-      LIMIT 200
+      LIMIT 300
     `).all()
     const childCounts = new Map()
     const childTasks = new Map()
@@ -567,11 +566,17 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
         const key = prefix + pid
         childCounts.set(key, (childCounts.get(key) ?? 0) + 1)
         const list = childTasks.get(key) ?? []
-        const taskId = typeof child.conversation_id === 'string' && child.conversation_id
+        const hasChildUuid = typeof child.conversation_id === 'string' && uuid.test(child.conversation_id)
+        const taskId = hasChildUuid
           ? child.conversation_id
           : `subagent:${list.length + 1}`
         const description = typeof child.title === 'string' && child.title.trim() ? child.title.trim() : undefined
-        list.push({ taskId, kind: 'subagent', ...(description ? { description } : {}) })
+        list.push({
+          taskId,
+          kind: 'subagent',
+          ...(hasChildUuid ? { childThreadId: prefix + child.conversation_id } : {}),
+          ...(description ? { description } : {}),
+        })
         childTasks.set(key, list)
       }
     } catch {}
@@ -579,6 +584,9 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
     for (const row of rows) {
       const cid = row.conversation_id
       if (typeof cid !== 'string' || !uuid.test(cid)) continue
+      const pid = typeof row.parent_conversation_id === 'string' && uuid.test(row.parent_conversation_id)
+        ? prefix + row.parent_conversation_id
+        : null
       const cwd = parseWorkspaceCwd(row.workspace_uris)
       if (!cwd) continue
       const updatedAtMs = Date.parse(row.last_modified_time)
@@ -588,6 +596,7 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
       map.set(prefix + cid, {
         id: prefix + cid,
         conversationId: cid,
+        parentThreadId: pid,
         appDataDir: resolveAppDataDir(base, cid,
           (typeof row.app_data_dir === 'string' && row.app_data_dir.trim()) || 'antigravity', fileSets),
         cwd,
@@ -1131,6 +1140,7 @@ export async function loadAntigravityConversations(state, {
     return {
       id,
       conversationId: convId,
+      parentThreadId: dbRow?.parentThreadId ?? null,
       appDataDir: dbRow?.appDataDir ?? 'antigravity-cli',
       cwd: dbRow?.cwd ?? data.cwd,
       name: data?.title ?? dbRow?.title ?? data?.last?.text?.trim().replace(/\s+/g, ' ').slice(0, 120) ?? 'Antigravity',
@@ -1255,7 +1265,7 @@ export async function loadAntigravityConversations(state, {
     for (const id of new Set([...dbSessions.keys(), ...overrides.keys()])) {
       if (!overrides.has(id) && linkedConversationIds.has(id)) continue
       const row = session(id)
-      if (!row || Boolean(row.data?.archivedAt) !== archived) continue
+      if (!row || row.parentThreadId || Boolean(row.data?.archivedAt) !== archived) continue
       const hasDb = dbSessions.has(id)
       if (!hasDb && !row.data?.last && !row.data?.queue.length && !(row.data?.turns?.length)) continue
       const thread = threadShell(row)
@@ -1952,6 +1962,37 @@ export async function loadAntigravityConversations(state, {
       if (!running && current.ideRunning && turns.length > 0) {
         const lastTurn = turns.at(-1)
         turns[turns.length - 1] = { ...lastTurn, status: 'inProgress', completedAt: null }
+      }
+      if (!running && (current.pendingBackgroundTasks?.length ?? 0) > 0 && turns.length > 0) {
+        const lastTurn = turns.at(-1)
+        const items = [...(lastTurn.items ?? [])]
+        for (const task of current.pendingBackgroundTasks) {
+          if (task.kind !== 'subagent') continue
+          const existing = items.find(item =>
+            item.type === 'providerSubagent' &&
+            ((task.childThreadId && item.childThreadId === task.childThreadId) ||
+              (!item.childThreadId && item.status === 'inProgress' && (!task.description || item.title === task.description))))
+          if (existing) {
+            if (task.childThreadId && !existing.childThreadId) {
+              existing.childThreadId = task.childThreadId
+            }
+          } else {
+            items.push({
+              type: 'providerSubagent',
+              id: `${id}:child:${task.taskId}`,
+              tool: 'invoke_subagent',
+              title: task.description ?? 'Subagent',
+              prompt: '',
+              output: '',
+              status: 'inProgress',
+              childThreadId: task.childThreadId ?? null,
+              at: timestamp(),
+              startedAtMs: Date.now(),
+            })
+          }
+        }
+        turns = [...turns]
+        turns[turns.length - 1] = { ...lastTurn, items }
       }
       if (!running && current.conversationId) {
         const ask = conversationMeta(current.conversationId, current.appDataDir)?.ask

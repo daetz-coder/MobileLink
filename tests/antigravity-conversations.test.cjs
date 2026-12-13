@@ -936,6 +936,21 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   assert.equal(parent1?.activeSubagentCount, 2)
   assert.equal(parent1?.pendingBackgroundTasks?.length, 2)
   assert.equal(parent1?.pendingBackgroundTasks?.every(task => task.kind === 'subagent'), true)
+  assert.deepEqual(
+    parent1?.pendingBackgroundTasks?.map(task => task.childThreadId).sort(),
+    [`antigravity:${child1}`, `antigravity:${child2}`].sort(),
+  )
+  // Child threads are omitted from catalog, yet readable via detail() and projected on parent.
+  assert.equal(list1.threads.some(item => item.id === `antigravity:${child1}`), false)
+  const childDetail = await bridge.detail(`antigravity:${child1}`)
+  assert.equal(childDetail.projection.thread.lineage.relationshipToParent, 'subagent')
+  assert.equal(childDetail.projection.thread.lineage.parentThreadId, `antigravity:${parentId}`)
+  const parentDetail = await bridge.detail(`antigravity:${parentId}`)
+  assert.equal(parentDetail.projection.subagents.filter(s => s.status === 'running').length, 2)
+  assert.deepEqual(
+    parentDetail.projection.subagents.map(s => s.childThreadId).sort(),
+    [`antigravity:${child1}`, `antigravity:${child2}`].sort(),
+  )
 
   // Verify DB watcher notifies catalogListeners when a done thread is appended to in IDE
   let catalogNotified = false
