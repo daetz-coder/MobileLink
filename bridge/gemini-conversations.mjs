@@ -141,6 +141,17 @@ function applyProcessStatus(current, event) {
   return true
 }
 
+// A stored in-progress desktop turn keeps the thread running even when an older
+// phone job is still the last recorded job.
+function applyGeminiSummary(thread, row) {
+  applyRunSummary(thread, row)
+  const last = row.data?.turns?.at(-1)
+  if (!row.running && last?.status === 'inProgress') {
+    thread.status = 'running'
+    thread.activeRunId = last.id
+  }
+}
+
 function buildImportedTurn(id, entry, previous = null) {
   const text = typeof entry?.text === 'string' ? entry.text.trim() : ''
   const answer = typeof entry?.answer === 'string' ? entry.answer.trim() : ''
@@ -255,10 +266,14 @@ export async function loadGeminiConversations(state, { run } = {}) {
   function session(id) {
     const data = overrides.get(id)
     if (!data) return null
+    const lastTurn = data.turns?.at(-1)
     return {
       id, data, cwd: data.cwd, name: data.title || data.last?.text?.slice(0, 100) || label,
       preview: '', providerInstanceId: driver, model: data.model || defaultModelSlug, gitInfo: {},
       runtimeMode: data.runtimeMode ?? defaultRuntimeMode,
+      // Desktop runs imported into the thread keep it marked running until a sync
+      // resolves the last in-progress turn.
+      status: lastTurn?.status === 'inProgress' ? { type: 'active' } : { type: 'idle' },
       createdAt: chatSeconds(data.createdAt), updatedAt: chatSeconds(data.updatedAt),
       latestUserMessageAt: data.last?.at ?? null, running: active?.id === id ? active : undefined,
     }
@@ -506,6 +521,15 @@ export async function loadGeminiConversations(state, { run } = {}) {
           notify(threadId, true)
           createdAny = true
         }
+        // Resolve a stale in-progress turn when the Mac still has that chat selected;
+        // never switch conversations just to poll one in the background.
+        if (info.selected && !active && !importing && !closed) {
+          for (const [id, data] of overrides) {
+            if (data.desktopId !== info.selected || data.turns?.at(-1)?.status !== 'inProgress') continue
+            await syncHistory(id, { onlyIfSelected: true }).catch(() => {})
+            break
+          }
+        }
         if (createdAny) lastDesktopInfoAt = Date.now()
       } finally {
         sidebarSyncPromise = null
@@ -571,7 +595,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
         const row = session(id)
         if (Boolean(row.data.archivedAt) !== archived) continue
         const thread = threadShell(row)
-        applyRunSummary(thread, row)
+        applyGeminiSummary(thread, row)
         threads.push(thread)
         bridgeProject(projects, thread, row.cwd)
       }
@@ -585,9 +609,10 @@ export async function loadGeminiConversations(state, { run } = {}) {
       const lastAutoSync = autoSyncedHistory.get(id) ?? 0
       if (needsAutoSync && Date.now() - lastAutoSync >= autoSyncIntervalMs && !active && !importing && !scanning) {
         autoSyncedHistory.set(id, Date.now())
-        // First open may switch the desktop once to fill an empty thread; later refreshes
-        // never steal the Mac's current conversation.
-        const onlyIfSelected = (row.data.turns?.length ?? 0) > 0
+        // Empty threads and unresolved in-progress turns may switch the desktop once to
+        // fill or settle them; ordinary background refreshes never steal the Mac's chat.
+        const storedTurns = row.data.turns ?? []
+        const onlyIfSelected = storedTurns.length > 0 && storedTurns.at(-1)?.status !== 'inProgress'
         void syncHistory(id, { onlyIfSelected }).catch(() => {
           autoSyncedHistory.delete(id)
         })
@@ -595,7 +620,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       const turns = [...row.data.turns]
       if (row.running) turns.push(liveTurn(row.running))
       return paginateDetail({ id, row, turns, running: row.running, job: row.data.last,
-        modelSlug: defaultModelSlug, bounded, cursor, label, applySummary: applyRunSummary })
+        modelSlug: defaultModelSlug, bounded, cursor, label, applySummary: applyGeminiSummary })
     },
     async dispatch(command, attachments) {
       const id = command.threadId

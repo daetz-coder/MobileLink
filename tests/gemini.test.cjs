@@ -435,8 +435,37 @@ test('Gemini refreshes bound desktop threads for turns started on the Mac', asyn
   assert.match(JSON.stringify(detail.projection), /修复同步/)
   // Background refreshes must not switch the Mac's current conversation.
   assert.equal(historyInputs.at(-1).onlyIfSelected, '1')
+
+  // An unresolved in-progress turn may switch once so it can be settled.
+  const third = await loadGeminiConversations(dir, { run })
+  t.after(() => third.close())
+  await third.detail(id)
+  await tick()
+  await tick()
+  assert.equal(historyInputs.at(-1).onlyIfSelected, undefined)
 })
 
+
+test('Gemini keeps an imported live turn running after an earlier phone job', async t => {
+  const desktopId = 'sidebar.conversation.c_mixed'
+  let turns = [{ text: 'mac q', answer: '', status: 'inProgress', summary: '正在深入思考' }]
+  const { engine, id } = await setup(t, async (command, input, emit) => {
+    if (command === 'list') return { chats: [{ id: desktopId, title: 'Mixed' }], selected: desktopId, workspace: 'MobileCodex' }
+    if (command === 'history') return { desktopId, turns, partial: true, busy: true, workspace: 'MobileCodex' }
+    emit({ type: 'binding', desktopId })
+    emit({ type: 'submitted' })
+    return { markdown: 'phone reply' }
+  })
+  await engine.prompt(id, randomUUID(), 'phone q')
+  await tick()
+  assert.equal((await engine.detail(id)).projection.thread.status, 'completed')
+
+  await engine.syncHistory(id)
+  const detail = await engine.detail(id)
+  assert.equal(detail.projection.runs.at(-1).status, 'running')
+  assert.equal(detail.projection.thread.status, 'running')
+  assert.match(JSON.stringify(detail.projection), /正在深入思考/)
+})
 
 test('Gemini syncHistory imports in-progress desktop thinking turns and retries auto-sync after transient failure', async t => {
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
@@ -513,6 +542,7 @@ test('Gemini syncHistory imports in-progress desktop thinking turns and retries 
   assert.equal(reasoning?.text, '正在深入思考')
   const steps = thinkingDetail.projection.turnItems.filter(item => item.type === 'dynamic_tool')
   assert.deepEqual(steps.map(item => item.toolName), ['补读 _load_ldtk_level 缺失片段', '提取游戏关卡加载器到新脚本中'])
+  assert.equal(thinkingDetail.projection.thread.status, 'running')
 
   // Once Mac finishes, syncHistory updates the same turn in-place without duplicating it.
   phase = 'done'
@@ -522,6 +552,7 @@ test('Gemini syncHistory imports in-progress desktop thinking turns and retries 
   const doneDetail = await engine.detail(threadId)
   assert.equal(doneDetail.projection.runs.length, 1)
   assert.equal(doneDetail.projection.runs[0].status, 'completed')
+  assert.equal(doneDetail.projection.thread.status, 'idle')
   assert.match(JSON.stringify(doneDetail.projection), /已完成抽离并验证通过/)
 })
 
