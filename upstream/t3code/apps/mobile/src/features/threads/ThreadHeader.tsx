@@ -14,6 +14,8 @@ export function ThreadHeader(props: {
   readonly onReturnToThread?: () => void;
   readonly onOpenQueue?: () => void;
   readonly onOpenGitReview?: () => void;
+  readonly onSyncDesktopHistory?: () => void;
+  readonly syncingDesktopHistory?: boolean;
   readonly queuedCount?: number;
   readonly draft?: boolean;
 }) {
@@ -44,6 +46,13 @@ export function ThreadHeader(props: {
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       actions={[
+        ...(props.onSyncDesktopHistory ? [{
+          accessibilityLabel: gt("Sync desktop history"),
+          icon: "arrow.clockwise" as const,
+          loading: props.syncingDesktopHistory,
+          disabled: props.syncingDesktopHistory,
+          onPress: props.onSyncDesktopHistory,
+        }] : []),
         ...(props.onOpenGitReview ? [{
           accessibilityLabel: gt("Review changes"),
           icon: "arrow.triangle.branch" as const,

@@ -39,6 +39,7 @@ import {
   useRemoteConnections,
   useRemoteConnectionStatus,
   useRemoteEnvironmentRuntime,
+  useSavedRemoteConnection,
 } from "../../state/use-remote-environment-registry";
 import { uuidv4 } from "../../lib/uuid";
 import {
@@ -316,6 +317,7 @@ function ThreadRouteContent(
   const gt = useGT();
   const m = useMessages();
   const [gitReviewThread, setGitReviewThread] = useState<string | null>(null);
+  const [syncingGeminiHistory, setSyncingGeminiHistory] = useState(false);
   function closeReview() {
     setGitReviewThread(null);
   }
@@ -437,6 +439,32 @@ function ThreadRouteContent(
   const delegatedFromThread = useThreadShell(delegatedFromRef);
   const isGeminiBridge = selectedThread?.id.startsWith("gemini:") === true;
   const isClaudeBridge = selectedThread?.id.startsWith("claude:") === true;
+  const geminiConnection = useSavedRemoteConnection(
+    isGeminiBridge && selectedThread ? selectedThread.environmentId : null,
+  );
+  const handleSyncGeminiHistory = async () => {
+    if (!isGeminiBridge || !selectedThread || !geminiConnection?.bearerToken || syncingGeminiHistory) return;
+    setSyncingGeminiHistory(true);
+    try {
+      const url = new URL(
+        `/api/mobilecodex/threads/${encodeURIComponent(selectedThread.id)}/gemini-sync`,
+        geminiConnection.httpBaseUrl,
+      );
+      const response = await fetch(url.href, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + geminiConnection.bearerToken },
+      });
+      const body = (await response.json().catch(() => null)) as { readonly error?: string } | null;
+      if (!response.ok) throw Error(body?.error || gt("Could not sync desktop history."));
+    } catch (error) {
+      Dialog.alert(
+        gt("Sync desktop history"),
+        error instanceof Error ? error.message : gt("Could not sync desktop history."),
+      );
+    } finally {
+      setSyncingGeminiHistory(false);
+    }
+  };
   const headerSubtitle = [
     isClaudeBridge ? "Claude Code" : isGeminiBridge ? "Gemini Desktop" : null,
     selectedThreadProject?.title ?? null,
@@ -649,6 +677,12 @@ function ThreadRouteContent(
               subtitle={threadStatusLabel ?? headerSubtitle}
               onReturnToThread={props.onReturnToThread}
               queuedCount={composer.selectedThreadQueueCount}
+              onSyncDesktopHistory={
+                isGeminiBridge && geminiConnection?.bearerToken && canOperateThread
+                  ? () => void handleSyncGeminiHistory()
+                  : undefined
+              }
+              syncingDesktopHistory={syncingGeminiHistory}
               onOpenGitReview={!isGeminiBridge && reviewThreadKey ? () => setGitReviewThread(reviewThreadKey) : undefined}
               onOpenQueue={
                 selectedThreadDetailRef?.environmentId.startsWith("mobilecodex-") &&
