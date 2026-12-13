@@ -75,6 +75,16 @@ export function claudeLimits(report) {
   })
 }
 
+export function geminiLimits(report) {
+  const usage = report?.usage
+  if (!usage || typeof usage !== 'object') return null
+  const rows = [
+    window('gemini:session', 'session', 'Current usage', usage.session, undefined, fiveHours),
+    window('gemini:weekly', 'weekly', 'Weekly limit', usage.weekly, undefined, week),
+  ].filter(Boolean)
+  return rows.length ? rows : null
+}
+
 export async function claudeUsageReport(binary, home) {
   const { stdout } = await exec(binary, ['-p', '/usage', '--output-format', 'stream-json', '--verbose',
     '--no-session-persistence', '--permission-mode', 'dontAsk', '--tools', '', '--strict-mcp-config',
@@ -209,7 +219,7 @@ async function deepSeekBalance(key) {
 }
 
 export function usageAccountReader({
-  openDesktop, claude, antigravity,
+  openDesktop, claude, antigravity, gemini,
 }) {
   let current = {}, updated = 0, pending
   const unavailable = reason => ({ checkedAt: checkedAt(), windows: [], unavailable: { reason } })
@@ -246,6 +256,10 @@ export function usageAccountReader({
         })] : []),
         ...(antigravity ? [read('antigravity', async () => {
           const windows = antigravityLimits(await antigravity.usageReport?.())
+          return windows ? { windows } : { windows: [], unavailable: { reason: 'unsupported' } }
+        })] : []),
+        ...(gemini ? [read('gemini', async () => {
+          const windows = geminiLimits(await gemini.usageReport?.())
           return windows ? { windows } : { windows: [], unavailable: { reason: 'unsupported' } }
         })] : []),
       ]).then(entries => {

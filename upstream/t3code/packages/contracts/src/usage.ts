@@ -15,6 +15,7 @@ export const UsageProviderKind = Schema.Literals([
   "cursor",
   "opencode",
   "antigravity",
+  "gemini",
   "pi",
   "muse",
 ]);

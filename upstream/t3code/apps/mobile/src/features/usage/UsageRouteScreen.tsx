@@ -20,7 +20,7 @@ import { PROVIDER_LABEL, PROVIDER_ORDER, usageProviderKind, useProviderColors } 
 
 type Props = StaticScreenProps<{ readonly tab?: "limits" } | undefined>;
 const ranges = [1, 7, 30] as const;
-const mobileLinkProviders = new Set(["codex", "claude", "antigravity"]);
+const mobileLinkProviders = new Set(["codex", "claude", "antigravity", "gemini"]);
 
 export function UsageRouteScreen({ route }: Props) {
   const gt = useGT();
