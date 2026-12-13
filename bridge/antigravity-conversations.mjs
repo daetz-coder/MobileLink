@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, watch as watchFs, writeFileSync } from 'node:fs'
-import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -781,12 +781,47 @@ export function createHistorySandbox(conversationId, appDataDir, sourceDir) {
   }
 }
 
+async function createHistorySandboxAsync(conversationId, appDataDir, sourceDir) {
+  let root
+  try {
+    root = await mkdtemp(join(tmpdir(), 'mobilelink-agy-history-'))
+    const geminiDir = join(root, '.gemini')
+    const dataDir = join(geminiDir, appDataDir || 'antigravity')
+    const conversations = join(dataDir, 'conversations')
+    await mkdir(conversations, { recursive: true, mode: 0o700 })
+    await Promise.all(['.db', '.db-wal', '.pb'].map(async (suffix) => {
+      const source = join(sourceDir, conversationId + suffix)
+      await copyFile(source, join(conversations, conversationId + suffix)).catch(() => {})
+    }))
+    const realGemini = dirname(dirname(sourceDir))
+    await Promise.all([
+      ...['oauth_creds.json', 'google_accounts.json', 'installation_id'].map(async (name) => {
+        const source = join(realGemini, name)
+        await stat(source).then(() => symlink(source, join(geminiDir, name)), () => {})
+      }),
+      ...['installation_id', 'antigravity_state.pbtxt'].map(async (name) => {
+        const source = join(dirname(sourceDir), name)
+        await stat(source).then(() => symlink(source, join(dataDir, name)), () => {})
+      }),
+    ])
+    return { root, geminiDir }
+  } catch {
+    if (root) await rm(root, { recursive: true, force: true }).catch(() => {})
+    return null
+  }
+}
+
 async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, appDataDir, fallbackTs, timeline = null, signal = null, onModel = null, sourceDir = null) {
+  if (signal?.aborted) return null
+  let sandbox = sourceDir ? await createHistorySandboxAsync(conversationId, appDataDir, sourceDir) : null
+  if (signal?.aborted) {
+    if (sandbox) void rm(sandbox.root, { recursive: true, force: true }).catch(() => {})
+    return null
+  }
   return await new Promise((resolve) => {
     let settled = false
     let buf = ''
     let child
-    let sandbox = null
     const updates = []
     const build = () => {
       if (!updates.length) return null
@@ -800,8 +835,9 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
       signal?.removeEventListener('abort', abort)
       if (child) terminateChild(child)
       if (sandbox) {
-        try { rmSync(sandbox.root, { recursive: true, force: true }) } catch {}
+        const root = sandbox.root
         sandbox = null
+        void rm(root, { recursive: true, force: true }).catch(() => {})
       }
       resolve(turns)
     }
@@ -812,7 +848,6 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
       finish(null)
       return
     }
-    sandbox = sourceDir ? createHistorySandbox(conversationId, appDataDir, sourceDir) : null
     signal?.addEventListener('abort', abort, { once: true })
     try {
       const args = ['acp', '--stdio', '--app-data-dir', appDataDir || 'antigravity',
@@ -1158,6 +1193,7 @@ export async function loadAntigravityConversations(state, {
       updatedAt: Math.max(dbRow?.updatedAt ?? 0, data ? seconds(data.updatedAt) : 0),
       gitInfo: {},
       latestUserMessageAt: data?.last?.at ?? dbRow?.latestUserMessageAt ?? null,
+      meta,
       data,
       running: active.get(id),
     }
@@ -1222,9 +1258,11 @@ export async function loadAntigravityConversations(state, {
       ? row.pendingBackgroundTasks
       : []
     applyRunSummary(thread, row, { activeSubagents: row.activeSubagentCount ?? 0, resultFallback: false })
-    const meta = row.conversationId && (row.ideRunning || recentModelIds.has(row.id))
-      ? conversationMeta(row.conversationId, row.appDataDir)
-      : null
+    const meta = row.meta !== undefined
+      ? row.meta
+      : (row.conversationId && (row.ideRunning || recentModelIds.has(row.id))
+        ? conversationMeta(row.conversationId, row.appDataDir)
+        : null)
     const lastAt = row.data?.last ? seconds(row.data.last.endedAt ?? row.data.last.at) : 0
     const userAt = row.latestUserMessageAt ? seconds(row.latestUserMessageAt) : 0
     if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2 || userAt > lastAt || row.ideRunning)) {
@@ -1858,12 +1896,16 @@ export async function loadAntigravityConversations(state, {
             : `ts:${current.updatedAt}`
         const previous = acpHistories.get(current.conversationId)
         let cached = previous
-        if (cached?.version !== version) {
+        const throttleReplay = allowStale && !cursor && cached && cached.version !== version &&
+          (Date.now() - (cached.startedAt ?? 0) < 1_500) &&
+          (Array.isArray(cached.turns) || Array.isArray(cached.stale))
+        if (cached?.version !== version && !throttleReplay) {
           if (cached?.turns === null) cached.controller?.abort()
           const controller = new AbortController()
           const convId = current.conversationId
           const next = {
             version,
+            startedAt: Date.now(),
             controller,
             turns: null,
             read: null,
