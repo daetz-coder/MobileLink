@@ -440,7 +440,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       kick()
     }
   }
-  async function syncSidebarWorkspaces(projectRoots = [], { force = false } = {}) {
+  async function syncSidebarWorkspaces(projectRoots = [], { force = false, scan = process.env.MOBILELINK_GEMINI_AUTO_SCAN === '1' } = {}) {
     if (closed || active || importing || scanning || !Array.isArray(projectRoots) || projectRoots.length === 0) return
     const now = Date.now()
     if (!force && now - lastSidebarSyncAt < sidebarSyncIntervalMs) return
@@ -455,22 +455,24 @@ export async function loadGeminiConversations(state, { run } = {}) {
           if (data.desktopId) boundByDesktopId.set(data.desktopId, { id, data })
         }
         const unseen = []
-        for (const chat of info.chats) {
-          if (boundByDesktopId.has(chat.id)) continue
-          const cached = workspaceCache.entries.get(chat.id)
-          if (!cached) {
-            unseen.push(chat.id)
-            continue
-          }
-          if (!cached.workspace && (cached.title !== chat.title || now - (cached.checkedAt ?? 0) >= emptyWorkspaceTtlMs)) {
-            unseen.push(chat.id)
+        if (scan) {
+          for (const chat of info.chats) {
+            if (boundByDesktopId.has(chat.id)) continue
+            const cached = workspaceCache.entries.get(chat.id)
+            if (!cached) {
+              unseen.push(chat.id)
+              continue
+            }
+            if (!cached.workspace && (cached.title !== chat.title || now - (cached.checkedAt ?? 0) >= emptyWorkspaceTtlMs)) {
+              unseen.push(chat.id)
+            }
           }
         }
-        if (unseen.length > 0 && !active && !importing && !closed) {
+        if (scan && unseen.length > 0 && !active && !importing && !closed) {
           scanning = true
           try {
             let cacheDirty = false
-            await run('scan', { desktopIds: unseen, limit: 25 }, event => {
+            await run('scan', { desktopIds: unseen, limit: 10 }, event => {
               if (event.type === 'chat' && typeof event.id === 'string') {
                 workspaceCache.entries.set(event.id, {
                   workspace: typeof event.workspace === 'string' ? event.workspace.trim() : '',
@@ -609,10 +611,10 @@ export async function loadGeminiConversations(state, { run } = {}) {
       const lastAutoSync = autoSyncedHistory.get(id) ?? 0
       if (needsAutoSync && Date.now() - lastAutoSync >= autoSyncIntervalMs && !active && !importing && !scanning) {
         autoSyncedHistory.set(id, Date.now())
-        // Empty threads and unresolved in-progress turns may switch the desktop once to
-        // fill or settle them; ordinary background refreshes never steal the Mac's chat.
+        // Only a thread with no local turns may switch the desktop once to fill itself;
+        // every later refresh stays read-only unless that chat is already selected.
         const storedTurns = row.data.turns ?? []
-        const onlyIfSelected = storedTurns.length > 0 && storedTurns.at(-1)?.status !== 'inProgress'
+        const onlyIfSelected = storedTurns.length > 0
         void syncHistory(id, { onlyIfSelected }).catch(() => {
           autoSyncedHistory.delete(id)
         })

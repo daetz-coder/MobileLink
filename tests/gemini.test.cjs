@@ -342,9 +342,13 @@ test('Gemini syncSidebarWorkspaces syncs folder-matched chats in order, discards
   t.after(() => engine.close())
 
   const roots = ['/work/MobileCodex', '/work/OtherApp']
+  // Default sync is passive: never clicks sidebar items, only records the currently open chat from list
   await engine.syncSidebarWorkspaces(roots)
+  assert.deepEqual(scannedBatches, [])
+  assert.equal((await engine.catalog()).threads.length, 1)
 
-  // c_1 was already identified from list (selected + workspace), so scan only visits c_2, c_3, c_4
+  // Explicit scan visits unseen chats (c_2, c_3, c_4) and caches them
+  await engine.syncSidebarWorkspaces(roots, { force: true, scan: true })
   assert.deepEqual(scannedBatches, [
     ['sidebar.conversation.c_2', 'sidebar.conversation.c_3', 'sidebar.conversation.c_4'],
   ])
@@ -356,8 +360,8 @@ test('Gemini syncSidebarWorkspaces syncs folder-matched chats in order, discards
   assert.equal(await engine.workspaceForThread(threads[0].id), '/work/MobileCodex')
   assert.equal(await engine.workspaceForThread(threads[1].id), '/work/OtherApp')
 
-  // Second forced sync should not re-scan cached empty/unmatched chats
-  await engine.syncSidebarWorkspaces(roots, { force: true })
+  // Second forced scan should not re-scan cached empty/unmatched chats
+  await engine.syncSidebarWorkspaces(roots, { force: true, scan: true })
   assert.equal(scannedBatches.length, 1)
 
   // Opening detail on a newly synced thread auto-fetches history
@@ -436,13 +440,13 @@ test('Gemini refreshes bound desktop threads for turns started on the Mac', asyn
   // Background refreshes must not switch the Mac's current conversation.
   assert.equal(historyInputs.at(-1).onlyIfSelected, '1')
 
-  // An unresolved in-progress turn may switch once so it can be settled.
+  // Even an unresolved in-progress turn never switches the Mac's chat automatically.
   const third = await loadGeminiConversations(dir, { run })
   t.after(() => third.close())
   await third.detail(id)
   await tick()
   await tick()
-  assert.equal(historyInputs.at(-1).onlyIfSelected, undefined)
+  assert.equal(historyInputs.at(-1).onlyIfSelected, '1')
 })
 
 

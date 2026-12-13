@@ -488,16 +488,29 @@ func readInitialJSON() -> [String: Any]? {
 }
 var cancelled = false
 signal(SIGUSR1) { _ in cancelled = true }
+signal(SIGTERM) { _ in cancelled = true }
 if command == "scan" {
     let input = readInitialJSON() ?? [:]
     guard view.stops.isEmpty else { fail("Gemini 正在生成，暂不扫描") }
     let initialSelected = view.selected
     let requestedIds = input["desktopIds"] as? [String]
-    let limit = (input["limit"] as? Int) ?? 50
+    let limit = (input["limit"] as? Int) ?? 10
     let targetIds = Array((requestedIds ?? view.chats.map { $0.id }).prefix(max(1, limit)))
+    let scanDeadline = ProcessInfo.processInfo.systemUptime + 25
+    func restoreInitial() {
+        guard let initialSelected else { return }
+        for _ in 0..<5 {
+            view = View(app, window, allowDialog: true)
+            if view.selected == initialSelected { return }
+            if let restore = view.chats.first(where: { $0.id == initialSelected }) {
+                AXUIElementPerformAction(restore, "AXPress" as CFString)
+            }
+            usleep(300000)
+        }
+    }
     var scanned = 0
     for id in targetIds {
-        if cancelled { break }
+        if cancelled || ProcessInfo.processInfo.systemUptime >= scanDeadline { break }
         guard let match = view.chats.first(where: { $0.id == id }) else { continue }
         let title = match.label
         if view.selected != id {
@@ -513,11 +526,7 @@ if command == "scan" {
         emit("chat", ["id": id, "title": title, "workspace": view.workspace])
         scanned += 1
     }
-    if let initialSelected, view.selected != initialSelected, !cancelled,
-       let restore = view.chats.first(where: { $0.id == initialSelected }) {
-        AXUIElementPerformAction(restore, "AXPress" as CFString)
-        usleep(200000)
-    }
+    restoreInitial()
     emit("scan", ["scanned": scanned])
     exit(0)
 }
