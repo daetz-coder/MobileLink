@@ -64,7 +64,7 @@ export function threadVisits(state) {
     if (!thread || typeof thread.id !== "string") return thread;
     const savedMs = visits.get(thread.id) ?? 0;
     // Codex threadShell sets latestUserMessageAt to t.updatedAt, so use latestRunStartedAt for Codex.
-    const isBridge = thread.id.startsWith("claude:") || thread.id.startsWith("antigravity:");
+    const isBridge = thread.id.startsWith("claude:") || thread.id.startsWith("antigravity:") || thread.id.startsWith("gemini:");
     const userContinuationMs = isBridge
       ? parseTimestampMs(thread.latestUserMessageAt)
       : parseTimestampMs(thread.latestRunStartedAt);
