@@ -180,7 +180,7 @@ export function ThreadQueueControl({
   const macQueue = target.environmentId.startsWith("mobilecodex-");
   const claudeQueue = macQueue && target.threadId.startsWith("claude:");
   const antigravityQueue = macQueue && target.threadId.startsWith("antigravity:");
-  const bridgeQueue = claudeQueue || antigravityQueue;
+  const bridgeQueue = claudeQueue || antigravityQueue || (macQueue && target.threadId.startsWith("gemini:"));
   const connection = useSavedRemoteConnection(macQueue && !inline && !bridgeQueue ? target.environmentId : null);
   const formatTime = useMessageTimeFormatter();
   const shell = useQuietThreadShell(macQueue ? target : null);

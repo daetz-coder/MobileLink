@@ -875,7 +875,7 @@ function ThreadDetailBody(
       // The server rejects Antigravity goal controls and Claude resume. Resume would stop
       // unrelated work, so it waits for the thread to go idle.
       const goalActions =
-        goalDriver === "antigravity"
+        goalDriver === "antigravity" || goalDriver === "gemini"
           ? []
           : [
               ...(goal.canResume && goalDriver !== "claudeAgent" && !props.activeThreadBusy

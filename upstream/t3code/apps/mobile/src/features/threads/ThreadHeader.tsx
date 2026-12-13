@@ -10,7 +10,7 @@ import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorksp
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
-  readonly provider?: "claudeAgent";
+  readonly provider?: "claudeAgent" | "gemini";
   readonly onReturnToThread?: () => void;
   readonly onOpenQueue?: () => void;
   readonly onOpenGitReview?: () => void;

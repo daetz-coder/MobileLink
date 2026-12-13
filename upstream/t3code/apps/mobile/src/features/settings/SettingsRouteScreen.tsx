@@ -32,7 +32,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useLocale, useMessages } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 
 export function SettingsRouteScreen() {
@@ -122,6 +122,11 @@ const connectionGuides = {
     msg("Sign in when prompted and send a message to create a Claude Code session."),
     msg("In MobileLink, pair the Mac under Manage environments, then open the session in Chats."),
   ],
+  gemini: [
+    msg("Sign in to Gemini on your Mac and keep one window open with the sidebar visible."),
+    msg("Allow Accessibility access for the bridge in System Settings under Privacy & Security."),
+    msg("Choose Gemini Desktop in a new chat. Projects organize text chats without granting file access."),
+  ],
   antigravity: [
     msg("On your Mac, open Antigravity or run agy in a project and sign in."),
     msg("In MobileLink, pair the Mac under Manage environments so its Antigravity chats and models sync."),
@@ -130,6 +135,7 @@ const connectionGuides = {
 } as const;
 
 function useConnectionStatusSections(): SettingsListSection[] {
+  const locale = useLocale();
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
@@ -149,8 +155,11 @@ function useConnectionStatusSections(): SettingsListSection[] {
         : { value: gt("Device disconnected"), tone: "muted" as const };
       const driver: string = provider.driver;
       const guide = environmentId.startsWith("mobilecodex-") &&
-        (driver === "codex" || driver === "claudeAgent" || driver === "antigravity")
-        ? connectionGuides[driver] : undefined;
+        (driver === "codex" || driver === "claudeAgent" || driver === "antigravity" || driver === "gemini")
+        ? driver === "gemini" && locale.startsWith("zh")
+          ? ["在 Mac 登录 Gemini，保留一个展开侧栏的窗口。", "在系统设置的「隐私与安全性 → 辅助功能」中允许桥接服务。", "新建任务时选择 Gemini Desktop。仅支持文字，项目用于归类，不授予文件访问权限。"]
+          : connectionGuides[driver]
+        : undefined;
       const label = resolveProviderInstanceDisplayName(provider);
       return {
         id: `agent:${provider.instanceId}`,

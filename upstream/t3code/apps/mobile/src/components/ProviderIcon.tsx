@@ -75,6 +75,13 @@ export function ProviderIcon(props: ProviderIconProps) {
   const size = props.size ?? 16;
   const mono = isDarkMode ? "#e5e5e5" : "#171717";
 
+  if (props.provider?.trim().toLowerCase() === "gemini") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path fill="#4285F4" d="M12 0C13 7 17 11 24 12C17 13 13 17 12 24C11 17 7 13 0 12C7 11 11 7 12 0Z" />
+      </Svg>
+    );
+  }
   if (props.provider?.trim().toLowerCase() === "antigravity") {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">

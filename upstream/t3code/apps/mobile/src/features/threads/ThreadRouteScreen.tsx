@@ -435,9 +435,10 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const isGeminiBridge = selectedThread?.id.startsWith("gemini:") === true;
   const isClaudeBridge = selectedThread?.id.startsWith("claude:") === true;
   const headerSubtitle = [
-    isClaudeBridge ? "Claude Code" : null,
+    isClaudeBridge ? "Claude Code" : isGeminiBridge ? "Gemini Desktop" : null,
     selectedThreadProject?.title ?? null,
     connectedEnvironments.filter((env) => env.isEnabled).length > 1 || !selectedThreadProject
       ? selectedEnvironmentConnection?.environmentLabel : null,
@@ -644,16 +645,16 @@ function ThreadRouteContent(
           props.inspectorPresentation ? null : (
             <ThreadHeader
               title={selectedThread.title}
-              provider={isClaudeBridge ? "claudeAgent" : undefined}
+              provider={isClaudeBridge ? "claudeAgent" : isGeminiBridge ? "gemini" : undefined}
               subtitle={threadStatusLabel ?? headerSubtitle}
               onReturnToThread={props.onReturnToThread}
               queuedCount={composer.selectedThreadQueueCount}
-              onOpenGitReview={reviewThreadKey ? () => setGitReviewThread(reviewThreadKey) : undefined}
+              onOpenGitReview={!isGeminiBridge && reviewThreadKey ? () => setGitReviewThread(reviewThreadKey) : undefined}
               onOpenQueue={
                 selectedThreadDetailRef?.environmentId.startsWith("mobilecodex-") &&
                 (selectedThread.modelSelection.instanceId === "codex" ||
                   selectedThreadDetailRef.threadId.startsWith("antigravity:") ||
-                  isClaudeBridge)
+                  isGeminiBridge || isClaudeBridge)
                   ? () => navigation.navigate("ThreadQueue", selectedThreadDetailRef)
                   : undefined
               }

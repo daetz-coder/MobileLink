@@ -17,7 +17,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import * as Dialog from "../../components/ui/Dialog";
 
-type ChatEngine = "codex" | "claude" | "antigravity";
+type ChatEngine = "codex" | "claude" | "antigravity" | "gemini";
 type Picker = "project" | "provider" | "model" | "effort";
 
 type Choice = ListRowContentProps & {
@@ -121,11 +121,13 @@ function PickerSheet(props: {
 const engineLabels: Record<ChatEngine, string> = {
   codex: "Codex",
   claude: "Claude Code",
+  gemini: "Gemini Desktop",
   antigravity: "Antigravity",
 };
 const providerIds = {
   codex: "codex",
   claude: "claudeAgent",
+  gemini: "gemini",
   antigravity: "antigravity",
 } as const;
 
@@ -194,6 +196,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   const engines: ChatEngine[] = ["codex"];
   if (capabilities?.claudeChats) engines.push("claude");
   if (capabilities?.antigravityChats) engines.push("antigravity");
+  if (capabilities?.geminiChats) engines.push("gemini");
   const activeEngine = engines.includes(engine) ? engine : "codex";
   const models =
     config?.providers?.find((provider) => provider.instanceId === providerIds[activeEngine])
