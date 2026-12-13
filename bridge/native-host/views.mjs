@@ -9,9 +9,6 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
     try {
       const snapshot = await shellSnapshot(client, archived, await defaultModel(client), queue, options);
       if (pins) for (const thread of snapshot.threads) pins.apply(thread);
-      if (visits) {
-        snapshot.threads = snapshot.threads.map((thread) => visits.apply(thread));
-      }
       desktopCatalogs.set(Boolean(archived), snapshot);
       return snapshot;
     } catch (error) {

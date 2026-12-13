@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 function parseTimestampMs(value) {
@@ -15,6 +16,9 @@ export function threadVisits(state) {
   const path = join(state, "thread-visits.json");
   let baselineMs = Date.now();
   const visits = new Map();
+  let persistTimer = null;
+  let writeChain = Promise.resolve();
+  let persistSeq = 0;
 
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
@@ -35,13 +39,41 @@ export function threadVisits(state) {
     }
   }
 
-  function persist() {
-    const payload = {
+  function serialize() {
+    return JSON.stringify({
       baselineAt: new Date(baselineMs).toISOString(),
       visits: [...visits.entries()].map(([id, ms]) => [id, new Date(ms).toISOString()]),
-    };
-    writeFileSync(path + ".tmp", JSON.stringify(payload), { mode: 0o600 });
-    renameSync(path + ".tmp", path);
+    });
+  }
+
+  function persistSync() {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    persistSeq += 1;
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, serialize(), { mode: 0o600 });
+    renameSync(tmp, path);
+  }
+
+  function schedulePersist() {
+    if (persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      const expectedSeq = ++persistSeq;
+      const payload = serialize();
+      writeChain = writeChain.then(async () => {
+        if (expectedSeq !== persistSeq) return;
+        const tmp = `${path}.async.${expectedSeq}.tmp`;
+        try {
+          await writeFile(tmp, payload, { mode: 0o600 });
+          if (expectedSeq !== persistSeq) return;
+          await rename(tmp, path);
+        } catch {}
+      });
+    }, 100);
+    persistTimer.unref?.();
   }
 
   function record(threadId, visitedAt) {
@@ -50,14 +82,14 @@ export function threadVisits(state) {
     const previous = visits.get(threadId) ?? 0;
     if (ms <= previous) return false;
     visits.set(threadId, ms);
-    persist();
+    persistSync();
     return true;
   }
 
   function clear(threadId) {
     if (!visits.has(threadId)) return;
     visits.delete(threadId);
-    persist();
+    persistSync();
   }
 
   function apply(thread) {
@@ -73,7 +105,7 @@ export function threadVisits(state) {
     let effectiveMs = Math.max(savedMs, userContinuationMs);
     if (userContinuationMs > savedMs) {
       visits.set(thread.id, userContinuationMs);
-      persist();
+      schedulePersist();
     }
     if (completedMs > 0 && completedMs <= baselineMs && effectiveMs < baselineMs) {
       effectiveMs = baselineMs;
