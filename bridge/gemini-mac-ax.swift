@@ -209,12 +209,20 @@ _ = view.composer()
 if let id = target {
     let matches = view.chats.filter { $0.id == id }
     guard matches.count == 1 else { fail("未找到绑定的 Gemini 对话，请展开侧栏并检查会话") }
-    if view.selected != id { matches[0].press() }
+    if view.selected != id {
+        // Gemini can invalidate the old sidebar element during a successful press.
+        // Observe selection instead of retrying the click.
+        AXUIElementPerformAction(matches[0], "AXPress" as CFString)
+    }
 } else {
     view.unique(["发起新对话", "新建对话", "New chat"]).press()
 }
 usleep(650000)
 view = View(app, window)
+for _ in 0..<5 where view.selected != target && !cancelled {
+    usleep(250000)
+    view = View(app, window)
+}
 let baseline = view.copies.count
 let previous = view.prompts.count
 guard !cancelled, view.selected == target, target != nil || (baseline == 0 && !view.buttons.contains { $0.id == "chat.turnNavigationScrubber" }) else { fail("未能确认 Gemini 会话") }
@@ -289,7 +297,15 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         AXUIElementPerformAction(bar, "AXPress" as CFString)
     }
     if cancelled {
-        if view.stops.count == 1 { view.stops[0].press() }
+        if view.stops.count == 1 {
+            view.stops[0].press()
+            usleep(500000)
+            let stopped = View(app, window)
+            if stopped.selected == id, stopped.stops.isEmpty, stopped.inputs.count == 1,
+               stopped.inputs[0].value == text {
+                AXUIElementSetAttributeValue(stopped.inputs[0], "AXValue" as CFString, "" as CFString)
+            }
+        }
         emit("interrupted")
         exit(0)
     }
