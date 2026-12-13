@@ -326,6 +326,7 @@ export function createRpcSocket(host) {
               }),
               antigravity?.providerInfo(refreshing && payload.refreshModels === true),
               refreshing ? undefined : privateEndpoints(),
+              gemini?.probe(),
             ]);
             const provider = {
               instanceId: "codex",
@@ -402,7 +403,7 @@ export function createRpcSocket(host) {
                 payload: { providers: withUsageLimits([
                   provider,
                   ...(claudeProvider ? [claudeProvider] : []),
-              ...(gemini ? [gemini.providerInfo()] : []),
+                  ...(gemini ? [gemini.providerInfo()] : []),
                   ...(currentAntigravity ? [currentAntigravity] : []),
                 ]) },
               });

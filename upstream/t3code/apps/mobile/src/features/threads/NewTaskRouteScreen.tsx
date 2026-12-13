@@ -163,7 +163,7 @@ async function createDesktopThread(
   });
   const result = await response.json();
   if (!response.ok || typeof result.threadId !== "string")
-    throw new Error("Could not create the chat.");
+    throw new Error(result?.error || "Could not create the chat.");
   return result;
 }
 
@@ -181,6 +181,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
 }) {
   const gt = useGT();
   const zh = useLocale().startsWith("zh");
+  const [desktopInfo, setDesktopInfo] = useState("");
   const [desktopChat, setDesktopChat] = useState<DesktopChat>();
   const [desktopChats, setDesktopChats] = useState<DesktopChat[]>([]);
   const projects = useProjects();
@@ -215,6 +216,12 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
       });
       const body = await response.json();
       if (!response.ok || !Array.isArray(body.chats)) throw Error(body.error || "Gemini Desktop unavailable");
+      setDesktopInfo([
+        body.model,
+        body.busy ? (zh ? "正在生成" : "Generating") : "",
+        typeof body.usage?.session === "number" ? (zh ? "当前用量 " : "Session ") + body.usage.session + "%" : "",
+        typeof body.usage?.weekly === "number" ? (zh ? "每周用量 " : "Weekly ") + body.usage.weekly + "%" : "",
+      ].filter(Boolean).join(" · "));
       setDesktopChats(body.chats);
       openPicker("desktop");
     } catch (cause) {
@@ -236,6 +243,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   const effectiveModel = model?.slug ?? (effort ? defaultModel?.slug : undefined);
   const defaultEffort = efforts.find((option) => option.isDefault);
   function pickEngine(option: ChatEngine) {
+    setDesktopInfo("");
     setDesktopChat(undefined);
     setEngine(option);
     setModel(undefined);
@@ -303,7 +311,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   switch (picker) {
     case "desktop":
       choices = [
-        { key: "new", label: gt("New chat"), selected: !desktopId, select: () => setDesktopChat(undefined) },
+        { key: "new", label: gt("New chat"), description: desktopInfo, selected: !desktopId, select: () => setDesktopChat(undefined) },
         ...desktopChats.map(chat => ({
           key: chat.id, label: chat.title, description: chat.id.slice(-8),
           selected: chat.id === desktopId, select: () => setDesktopChat(chat),

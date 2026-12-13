@@ -10,7 +10,7 @@ export function installThreadRoutes(app, host) {
   } = host;
   // Retried submissions share the in-flight operation and the resulting desktop thread.
   if (gemini) app.get("/api/mobilecodex/gemini/chats", async (c) => {
-    try { return c.json({ chats: await gemini.desktopChats() }); }
+    try { return c.json(await gemini.desktopInfo()); }
     catch (error) { return c.json({ error: error.message }, 503); }
   });
   const creations = new Map();

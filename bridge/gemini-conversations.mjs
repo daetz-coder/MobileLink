@@ -104,18 +104,26 @@ export async function loadGeminiConversations(state, { run } = {}) {
     if (data.submitted && !data.desktopId) throw Error('请先确认 Mac 上未绑定的 Gemini 对话')
     return queuePrompt({ lookup, session, update, kick }, id, requestId, text)
   }
+  let available = false
+  async function probe() {
+    const state = await run('probe').catch(() => null)
+    available = Boolean(state?.trusted && state.running && !state.hidden && state.windows === 1 && state.displayAvailable)
+  }
   kick()
   return {
+    probe,
     follow, onCatalogChange, prompt, revision: () => revision,
     close() { closed = true; active?.terminate() },
     async workspaceForThread(id) { return lookup(id).cwd },
     providerInfo: () => ({
       instanceId: 'gemini', driver: 'gemini', displayName: label, enabled: true, installed: true,
-      version: null, status: 'ready', auth: { status: 'unknown' }, checkedAt: chatTimestamp(), models: [],
+      version: null, status: available ? 'ready' : 'warning', auth: { status: 'unknown' }, checkedAt: chatTimestamp(), models: [],
     }),
-    async desktopChats() {
-      const { chats } = await run('list')
-      return chats.filter(chat => chat.id && chat.title && chats.filter(c => c.id === chat.id).length === 1)
+    async desktopInfo() {
+      const { chats, usage, model, busy } = await run('list')
+      const ids = new Map()
+      for (const { id } of chats) ids.set(id, (ids.get(id) ?? 0) + 1)
+      return { chats: chats.filter(chat => chat.id && chat.title && ids.get(chat.id) === 1), model, usage, busy }
     },
     async create(cwd, requestId, { desktopId } = {}) {
       if (!chatUuid.test(requestId)) throw Error('Invalid Gemini request')
@@ -128,7 +136,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       if (active || importing) throw Error('请等待当前 Gemini 任务结束')
       importing = true
       try {
-        const chat = (await this.desktopChats()).find(item => item.id === desktopId)
+        const chat = (await this.desktopInfo()).chats.find(item => item.id === desktopId)
         if (!chat) throw Error('请刷新 Gemini 会话列表')
         const bound = [...overrides].find(([, data]) => data.desktopId === desktopId)
         if (bound) {
