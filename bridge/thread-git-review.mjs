@@ -27,7 +27,7 @@ function inside(root, path) {
 // VCS streams and explicit refreshes arrive in bursts, and every status read
 // spawns up to eight git processes. Reuse the last result briefly and share
 // in-flight reads for the same workspace.
-const cacheTtlMs = { repository: 3000, branch: 1000, status: 500, files: 500 };
+const cacheTtlMs = { repository: 3000, branch: 1000, status: 500, files: 500, refs: 3000 };
 const cacheLimit = 32;
 const readCaches = new Map();
 
@@ -111,13 +111,14 @@ function repository(cwd) {
 
 async function readRepository(cwd) {
   try {
-    const [ref, root, remotes, defaultRef] = await Promise.all([
-      git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], { allowedExit: [1] }),
-      git(cwd, ["rev-parse", "--show-toplevel"]),
+    const [rev, remotes, defaultRef] = await Promise.all([
+      git(cwd, ["rev-parse", "--show-toplevel", "--symbolic-full-name", "HEAD"]),
       git(cwd, ["remote"]),
       git(cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { allowedExit: [1, 128] }),
     ]);
-    return { refName: ref.output.trimEnd() || null, root: root.output.trimEnd(),
+    const [rootLine = "", headLine = ""] = rev.output.split("\n");
+    const refName = headLine.startsWith("refs/heads/") ? headLine.slice("refs/heads/".length) : null;
+    return { refName, root: rootLine,
       hasPrimaryRemote: remotes.output.length > 0, defaultRef: defaultRef.output.trimEnd().replace(/^origin\//, "") };
   } catch (error) {
     if (!error.message.includes("not a git repository")) throw error;
@@ -138,8 +139,11 @@ export async function readGitRefs(cwd, input) {
   const query = typeof input.query === "string" ? input.query.toLowerCase() : "";
   const offset = Number.isSafeInteger(input.cursor) ? Math.max(0, input.cursor) : 0;
   const limit = Number.isSafeInteger(input.limit) ? Math.max(1, Math.min(input.limit, 200)) : 60;
-  const { output } = await git(cwd, ["for-each-ref", "--format=%(refname)%00%(upstream)%00%(HEAD)%00%(worktreepath)",
-    "refs/heads", "refs/remotes"]);
+  const output = await cachedRead("refs", cwd, async () => {
+    const res = await git(cwd, ["for-each-ref", "--format=%(refname)%00%(upstream)%00%(HEAD)%00%(worktreepath)",
+      "refs/heads", "refs/remotes"]);
+    return res.output;
+  });
   const refs = output.split("\n").filter(Boolean).flatMap((row) => {
     const [fullName, upstream, head, worktree] = row.split("\0");
     const isRemote = fullName.startsWith("refs/remotes/");
