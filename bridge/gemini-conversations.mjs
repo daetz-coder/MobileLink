@@ -403,10 +403,12 @@ export async function loadGeminiConversations(state, { run } = {}) {
   const discoveredModels = new Set()
   let lastDesktopInfo = null
   let lastDesktopInfoAt = 0
+  let lastDesktopInfoHasUsage = false
   let lastDesktopListAt = 0
   let lastSidebarSyncAt = 0
   let sidebarSyncPromise = null
   let listInFlight = null
+  let listInFlightIncludesUsage = false
   const bgControllers = new Set()
   const bgWaiters = new Set()
   function notifyBgIdle() {
@@ -690,11 +692,18 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const state = await run('probe').catch(() => null)
     available = Boolean(state?.trusted && state.running && !state.hidden && state.windows === 1 && state.displayAvailable)
   }
-  async function desktopInfo() {
-    if (listInFlight) return await listInFlight
+  async function desktopInfo({ includeUsage = false } = {}) {
+    if (listInFlight) {
+      const result = await listInFlight
+      if (!includeUsage || listInFlightIncludesUsage || (result?.usage && Object.keys(result.usage).length > 0)) {
+        return result
+      }
+    }
     const bg = startBackground()
+    listInFlightIncludesUsage = includeUsage
     listInFlight = (async () => {
-      const { chats = [], usage, model, models, busy, selected, workspace } = await run('list', {}, () => {}, bg.signal)
+      const listPayload = includeUsage ? {} : { skipUsage: true }
+      const { chats = [], usage, model, models, busy, selected, workspace } = await run('list', listPayload, () => {}, bg.signal)
       if (typeof model === 'string' && model.trim()) discoveredModels.add(model.trim())
       if (Array.isArray(models)) {
         for (const entry of models) {
@@ -744,16 +753,18 @@ export async function loadGeminiConversations(state, { run } = {}) {
           }
         }
       }
+      const hasUsage = includeUsage || Boolean(usage && Object.keys(usage).length > 0)
       const info = {
         chats: uniqueChats,
         model,
-        usage,
+        usage: hasUsage ? usage : lastDesktopInfo?.usage,
         busy,
         selected,
         workspace,
       }
       lastDesktopInfo = info
       lastDesktopInfoAt = Date.now()
+      if (hasUsage) lastDesktopInfoHasUsage = true
       lastDesktopListAt = lastDesktopInfoAt
       return info
     })()
@@ -762,6 +773,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     } finally {
       bg.done()
       listInFlight = null
+      listInFlightIncludesUsage = false
       kick()
     }
   }
@@ -931,8 +943,8 @@ export async function loadGeminiConversations(state, { run } = {}) {
     }),
     desktopInfo,
     async usageReport() {
-      if (lastDesktopInfo && Date.now() - lastDesktopInfoAt < 30_000) return lastDesktopInfo
-      return await desktopInfo()
+      if (lastDesktopInfo && lastDesktopInfoHasUsage && Date.now() - lastDesktopInfoAt < 30_000) return lastDesktopInfo
+      return await desktopInfo({ includeUsage: true })
     },
     async create(cwd, requestId, { desktopId, model } = {}) {
       if (!chatUuid.test(requestId)) throw Error('Invalid Gemini request')
