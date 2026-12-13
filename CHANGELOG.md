@@ -2,6 +2,21 @@
 
 按日期记录 MobileLink 的版本更新，最新条目在最上方。
 
+## 2026-12-13
+
+**Gemini Desktop 第四引擎接入与完整能力补齐**
+
+### Swift AX 与离屏虚拟显示器
+
+- `bridge/gemini-mac-ax.swift` 新增垂直 `AXScrollBar`（`AXValue = 1.0`）滚底兜底；优化 `MOBILELINK_GEMINI_COPY_MARKDOWN=1` 下的剪贴板多 UTI 快照与回退恢复（过滤瞬态/`dyn.*` 类型）；支持单次请求级 `model` 参数、`MOBILELINK_GEMINI_ALLOW_MAIN_DISPLAY_MODEL=1` 及模型列表输出。
+- 新增 `bridge/gemini-vdisplay.m`（基于 macOS `CGVirtualDisplay`）并在 `bridge/gemini-desktop.mjs` 中实现按需托管（`MOBILELINK_GEMINI_VIRTUAL_DISPLAY=1`），退出时自动回收；同步纳入 `tools/distribution/build-bridge.sh` 与 `tools/install-mac.sh` 打包安装。
+
+### 桥接会话、用量与移动端
+
+- `bridge/gemini-conversations.mjs` 新增桌面历史增量同步（`syncHistory` + `POST /api/mobilecodex/threads/:threadId/gemini-sync`）、动态模型列表与会话模型切换（`thread.model-selection.set`）、队列插队中断（`queued-message.promote-to-steer`）以及文件/图片附件路径透传。
+- `bridge/usage-accounts.mjs`、`bridge/t3-connection.mjs` 与移动端用量页（`UsageRouteScreen` / `usageProviders` / `providerColors` / `UsageProviderKind`）接入 Gemini Desktop 额度展示。
+- 移动端 `ThreadHeader` / `ThreadRouteScreen` 为已绑定的 Gemini Desktop 会话新增「同步桌面历史」按钮。
+
 ## 2026-12-08
 
 **版本：2.4.6（桥接稳定性与流式增强）**

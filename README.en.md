@@ -75,14 +75,16 @@ After pairing, you can add a backup route for the same Mac, check which route is
 
 ## Supported agents
 
-This table describes a development build with all three adapters.
+This table describes a development build with all four adapters.
 
 | Agent on the Mac | What you can do on the phone | Requirements |
 | --- | --- | --- |
 | Codex | Read chat history and tool output, send text or attachments in an existing chat, stop the current turn, and edit or cancel instructions queued on the desktop | Connect to the shared desktop backend. Legacy settings-based queues are read-only. Editing a sent message adds a correction and preserves the original. |
 | Claude Code | Read local history, resume conversations with attachments, handle interactive approvals, stop the current turn, and edit or cancel queued text | Configure Claude Code on the Mac; phone turns default to full access and can switch to supervised, auto-accept edits, or auto in the chat settings. |
+| Antigravity | Read local history, start or resume chats, switch models and reasoning effort, handle tool approvals, and view usage | Antigravity installed and signed in on the Mac. |
+| Gemini Desktop | Send/receive text and attachments in the background without stealing focus, import and incrementally sync desktop history, promote queued turns, switch models, and view limits | Gemini.app installed and signed in on the Mac with Accessibility permission and an unminimized window. [Gemini Desktop guide (Chinese)](docs/gemini-desktop.md) |
 
-The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, or Antigravity. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and connection setup (Chinese)](docs/setup.md)
+The Mac bridge listens on `127.0.0.1:3773` by default and connects to the Codex desktop socket, Claude Code CLI, Antigravity, or Gemini Desktop. The phone subscribes to project and chat updates. File links are limited to the associated workspace. [Pairing and connection setup (Chinese)](docs/setup.md)
 
 ## Builds and distribution
 
