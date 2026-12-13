@@ -64,6 +64,38 @@ function turnAnswerText(turn) {
     .trim()
 }
 
+// Desktop activity rows: a thinking headline plus Gemini's plan/activity steps.
+function applyProcessStatus(current, event) {
+  const summary = typeof event.summary === 'string' ? event.summary.trim().slice(0, 500) : ''
+  const steps = (Array.isArray(event.steps) ? event.steps : [])
+    .filter(step => typeof step === 'string' && step.trim())
+    .map(step => step.trim().slice(0, 300)).slice(0, 20)
+  const key = summary + '\u0000' + steps.join('\u0001')
+  if (key === current.statusKey) return false
+  current.statusKey = key
+  const items = current.turn.items
+  const reasoningId = current.turn.id + ':reasoning'
+  const existing = items.find(item => item.id === reasoningId)
+  if (summary) {
+    if (existing) existing.content = [summary]
+    else items.push({
+      type: 'reasoning', id: reasoningId, summary: [], content: [summary],
+      status: 'inProgress', at: current.job.at,
+    })
+  }
+  const stepPrefix = current.turn.id + ':step:'
+  if (steps.length) {
+    for (let index = items.length - 1; index >= 0; index--) {
+      if (String(items[index].id).startsWith(stepPrefix)) items.splice(index, 1)
+    }
+    steps.forEach((text, index) => items.push({
+      type: 'claudeTool', id: stepPrefix + index, tool: text, arguments: {}, output: '',
+      status: 'inProgress', at: current.job.at,
+    }))
+  }
+  return true
+}
+
 function mergeImportedTurns(id, existingTurns, desktopTurns) {
   const existing = Array.isArray(existingTurns) ? [...existingTurns] : []
   if (!Array.isArray(desktopTurns) || desktopTurns.length === 0) {
@@ -159,6 +191,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
         if (event.type === 'binding') update(id, row, { desktopId: event.desktopId })
         if (event.type === 'submitted') update(id, row, { submitted: true })
         if (permissions.observe(event, control?.write)) notify(id, true)
+        if (event.type === 'status' && applyProcessStatus(current, event)) notify(id, false)
         if (event.type === 'snapshot') {
           current.partial = event.text
           notify(id, false)
@@ -173,6 +206,11 @@ export async function loadGeminiConversations(state, { run } = {}) {
     }
     const endedAt = chatTimestamp()
     const status = current.stopping ? 'interrupted' : error ? 'failed' : 'completed'
+    for (const item of current.turn.items) {
+      if (item.type === 'reasoning' || item.type === 'claudeTool') {
+        item.status = status === 'completed' ? 'completed' : status === 'failed' ? 'failed' : 'interrupted'
+      }
+    }
     const last = { ...job, status, error, endedAt }
     const settled = { ...liveTurn(current), status, completedAt: chatSeconds(endedAt) }
     for (const item of settled.items) if (item.type === 'agentMessage') item.streaming = false

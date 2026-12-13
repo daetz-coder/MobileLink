@@ -211,6 +211,37 @@ test('Gemini supports model selection, promote-to-steer, attachments and usage l
   assert.equal(calls[1].model, 'Gemini 2.5 Flash')
 })
 
+test('Gemini projects live thinking and plan steps, then settles them', async t => {
+  let release
+  const { engine, id } = await setup(t, async (_, input, emit) => {
+    emit({ type: 'binding', desktopId: 'sidebar.conversation.c_status' })
+    emit({ type: 'submitted' })
+    emit({ type: 'status', summary: '正在深入思考', steps: ['查找资源文件', '查看重构路线'] })
+    await new Promise(resolve => { release = resolve })
+    emit({ type: 'status', summary: '完成了重构评估。', steps: [] })
+    return { markdown: 'done' }
+  })
+  await engine.prompt(id, randomUUID(), 'how far is the refactor')
+  const live = await engine.detail(id)
+  const reasoning = live.projection.turnItems.find(item => item.type === 'reasoning')
+  assert.equal(reasoning?.text, '正在深入思考')
+  assert.equal(reasoning?.status, 'running')
+  const tools = live.projection.turnItems.filter(item => item.type === 'dynamic_tool')
+  assert.deepEqual(tools.map(item => item.toolName), ['查找资源文件', '查看重构路线'])
+  assert.ok(tools.every(item => item.status === 'running'))
+
+  release()
+  await tick()
+  const settled = await engine.detail(id)
+  const finalReasoning = settled.projection.turnItems.find(item => item.type === 'reasoning')
+  assert.equal(finalReasoning?.text, '完成了重构评估。')
+  assert.equal(finalReasoning?.status, 'completed')
+  const settledTools = settled.projection.turnItems.filter(item => item.type === 'dynamic_tool')
+  assert.deepEqual(settledTools.map(item => item.toolName), ['查找资源文件', '查看重构路线'])
+  assert.ok(settledTools.every(item => item.status === 'completed'))
+  assert.equal(settled.projection.thread.status, 'completed')
+})
+
 test('Gemini surfaces desktop approval dialogs and forwards mobile responses', async t => {
   const controlMessages = []
   let releaseTurn

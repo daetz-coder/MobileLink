@@ -6,6 +6,13 @@
 
 **Gemini Desktop 第四引擎接入与完整能力补齐**
 
+### 桌面审批与过程事件
+
+- `bridge/gemini-mac-ax.swift` 在发送期间保留 stdin 并后台监听，检测到 `AXSheet` / `AXDialog` 时提取标题、正文与按钮列表，经 `approval` 事件推送到手机；手机回传 `approval_response` 后匹配「允许 / 拒绝」类按钮执行 `AXPress`，Mac 端手动关闭弹窗时自动解除等待。
+- 新增 `bridge/gemini-permissions.mjs`，把桌面弹窗接入与 Claude / Antigravity 一致的 `runtime-request.respond` 审批路由；`bridge/gemini-desktop.mjs` 为 `send` 提供 `control.write()` 回传通道。
+- 发送循环采样回复开头的思考状态行与计划步骤，以 `status` 事件推送；`bridge/gemini-conversations.mjs` 将其投影为 `reasoning` / `dynamic_tool` 条目，轮次结束时统一转为完成、失败或中断状态。
+- 新增只读采样命令 `dump-tree`（AX 节点 NDJSON，`MOBILELINK_GEMINI_DUMP_LIMIT` 限流）与 `status`（当前思考摘要与步骤），不获取发送锁、不操作控件。
+
 ### Swift AX 与离屏虚拟显示器
 
 - `bridge/gemini-mac-ax.swift` 新增垂直 `AXScrollBar`（`AXValue = 1.0`）滚底兜底；优化 `MOBILELINK_GEMINI_COPY_MARKDOWN=1` 下的剪贴板多 UTI 快照与回退恢复（过滤瞬态/`dyn.*` 类型）；支持单次请求级 `model` 参数、`MOBILELINK_GEMINI_ALLOW_MAIN_DISPLAY_MODEL=1` 及模型列表输出。

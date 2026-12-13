@@ -92,6 +92,45 @@ guard trusted else { fail("请在 Mac 系统设置中授予辅助功能权限") 
 guard let app = running, !app.isHidden, windows().count == 1, let window = windows().first else {
     fail("请打开一个未隐藏、未最小化的 Gemini 主窗口")
 }
+// Read-only snapshot used to study the desktop tree while designing status projections.
+if command == "status" {
+    let view = View(app, window, allowDialog: true)
+    emit("status", ["summary": view.status?.summary ?? "", "expanded": view.status?.expanded ?? false,
+                    "steps": view.status?.steps ?? []])
+    exit(0)
+}
+if command == "dump-tree" {
+    let limit = Int(ProcessInfo.processInfo.environment["MOBILELINK_GEMINI_DUMP_LIMIT"] ?? "") ?? 6000
+    func node(_ el: AXUIElement, _ depth: Int) -> [String: Any] {
+        var item: [String: Any] = ["depth": depth, "role": el.string("AXRole")]
+        let subrole = el.string("AXSubrole"); if !subrole.isEmpty { item["subrole"] = subrole }
+        let id = el.id; if !id.isEmpty { item["id"] = id }
+        let title = el.string("AXTitle"); if !title.isEmpty { item["title"] = String(title.prefix(400)) }
+        let description = el.string("AXDescription"); if !description.isEmpty { item["description"] = String(description.prefix(400)) }
+        let value = el.value; if !value.isEmpty { item["value"] = String(value.prefix(400)) }
+        let help = el.string("AXHelp"); if !help.isEmpty { item["help"] = String(help.prefix(400)) }
+        if (el.attr("AXSelected") as? Bool) == true { item["selected"] = true }
+        if (el.attr("AXEnabled") as? Bool) == false { item["enabled"] = false }
+        if (el.string("AXRole") == "AXTextArea" || el.string("AXRole") == "AXTextField") { item["writable"] = el.writable }
+        if let expanded = el.attr("AXExpanded") as? Bool { item["expanded"] = expanded }
+        var actions: CFArray?
+        if AXUIElementCopyActionNames(el, &actions) == .success, let list = actions as? [String], !list.isEmpty {
+            item["actions"] = list
+        }
+        return item
+    }
+    var nodes = [[String: Any]]()
+    var stack = [(window, 0)]
+    var truncated = false
+    while let (el, depth) = stack.popLast() {
+        if nodes.count >= limit { truncated = true; break }
+        nodes.append(node(el, depth))
+        let children = el.attr("AXChildren") as? [AXUIElement] ?? []
+        for child in children.reversed() { stack.append((child, depth + 1)) }
+    }
+    emit("tree", ["nodes": nodes, "truncated": truncated])
+    exit(0)
+}
 
 struct DialogInfo {
     let title: String
@@ -169,17 +208,31 @@ final class ApprovalInbox: @unchecked Sendable {
         return responses.removeValue(forKey: requestId)
     }
 }
+struct StatusInfo {
+    let summary: String
+    let expanded: Bool
+    let steps: [String]
+    var fingerprint: String {
+        summary + "\n" + (expanded ? "open" : "shut") + "\n" + steps.joined(separator: "\u{1}")
+    }
+}
 struct View {
     var buttons = [AXUIElement]()
     var inputs = [AXUIElement]()
     var answers = [AXUIElement]()
     var scrollBars = [AXUIElement]()
     var dialog: DialogInfo?
+    var status: StatusInfo?
     var prompts = [String]()
     var history = [[String: String]]()
     var response: String {
-        answers.map { $0.id.contains("code-widget-") ? $0.label : $0.value }
-            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let steps = Set(status?.steps ?? [])
+        return answers.compactMap { element -> String? in
+            let text = element.id.contains("code-widget-") ? element.label : element.value
+            guard !text.isEmpty,
+                  !steps.contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+            return text
+        }.joined(separator: "\n\n")
     }
     var chats = [AXUIElement]()
     init(_ app: NSRunningApplication, _ window: AXUIElement, allowDialog: Bool = false) {
@@ -189,9 +242,11 @@ struct View {
                 fail("Gemini 不在指定的隔离显示器内")
             }
         }
-        var stack = [window]
+        var stack = [(element: window, depth: 0)]
         var count = 0
-        while let el = stack.popLast() {
+        var thinking: (summary: String, expanded: Bool, depth: Int)?
+        var steps = [String]()
+        while let (el, depth) = stack.popLast() {
             count += 1
             if count > 8000 { fail("Gemini 窗口内容过长") }
             switch el.string("AXRole") {
@@ -205,11 +260,26 @@ struct View {
                 }
                 if el.id.hasPrefix("sidebar.conversation.") { chats.append(el) }
                 else { buttons.append(el) }
+                // Each reply opens with a collapsible row whose value toggles 已收起/已展开
+                // and whose description carries the live activity summary or the final headline.
+                let toggle = el.string("AXValue")
+                if toggle == "已收起" || toggle == "已展开", !el.label.isEmpty {
+                    thinking = (el.label, toggle == "已展开", depth)
+                    steps.removeAll()
+                }
             case "AXHeading":
                 prompts.append(el.label)
                 answers.removeAll()
+                thinking = nil
+                steps.removeAll()
             case "AXStaticText":
                 if !prompts.isEmpty { answers.append(el) }
+                if let current = thinking, depth > current.depth + 1 {
+                    let text = el.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty, text.count <= 200, steps.count < 20, !steps.contains(text) {
+                        steps.append(text)
+                    }
+                }
             case "AXTextArea":
                 if el.writable { inputs.append(el) } else { answers.append(el) }
             case "AXScrollBar":
@@ -224,7 +294,11 @@ struct View {
                 fail("请先关闭 Gemini 弹窗")
             default: break
             }
-            stack.append(contentsOf: (el.attr("AXChildren") as? [AXUIElement] ?? []).reversed())
+            let children = el.attr("AXChildren") as? [AXUIElement] ?? []
+            for child in children.reversed() { stack.append((child, depth + 1)) }
+        }
+        if let current = thinking {
+            status = StatusInfo(summary: current.summary, expanded: current.expanded, steps: steps)
         }
     }
     func matching(_ labels: [String]) -> [AXUIElement] { buttons.filter { labels.contains($0.label) } }
@@ -433,6 +507,7 @@ send[0].press()
 emit("submitted")
 var last = ""
 var stable = 0
+var lastStatus = ""
 var pendingApproval: (id: String, fingerprint: String)?
 let deadline = ProcessInfo.processInfo.systemUptime + 600
 while ProcessInfo.processInfo.systemUptime < deadline {
@@ -469,6 +544,10 @@ while ProcessInfo.processInfo.systemUptime < deadline {
     } else if let old = pendingApproval {
         emit("approval_resolved", ["requestId": old.id])
         pendingApproval = nil
+    }
+    if let status = view.status, status.fingerprint != lastStatus {
+        emit("status", ["summary": status.summary, "expanded": status.expanded, "steps": status.steps])
+        lastStatus = status.fingerprint
     }
     if target == nil, let selected = view.selected {
         guard !initialIDs.contains(selected), view.prompts.last == text else { fail("当前会话已切换") }
