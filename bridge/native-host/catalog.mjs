@@ -86,7 +86,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         { ...snapshot, threads },
         claudeCatalog,
         antigravityCatalog,
-        await gemini?.catalog(),
+        await gemini?.catalog().catch(() => undefined),
       );
       if (!visits) return merged;
       return { ...merged, threads: merged.threads.map((thread) => visits.apply(thread)) };
@@ -102,13 +102,13 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         (Date.now() >= refreshClaudeAfter || claudeStale)) {
       const revision = claude.revision();
       claudeCatalogRead = claude.catalog().then((snapshot) => {
+        claudeRevision = revision;
         if (!claudeCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, claudeCatalog)) return;
         claudeCatalog = snapshot;
         catalog.invalidate?.();
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
-        claudeRevision = revision;
         refreshClaudeAfter = Date.now() + refreshDelay(1_800, 30_000);
         claudeCatalogRead = undefined;
       });
@@ -119,13 +119,13 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         (Date.now() >= refreshAntigravityAfter || antigravityStale)) {
       const revision = antigravity.revision();
       antigravityCatalogRead = antigravity.catalog().then((snapshot) => {
+        antigravityRevision = revision;
         if (!antigravityCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, antigravityCatalog)) return;
         antigravityCatalog = snapshot;
         catalog.invalidate?.();
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
-        antigravityRevision = revision;
         refreshAntigravityAfter = Date.now() + refreshDelay(1_800, 30_000);
         antigravityCatalogRead = undefined;
       });
