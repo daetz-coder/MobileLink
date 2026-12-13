@@ -119,6 +119,7 @@ async function discoverModels(binary, launch) {
     try {
       child = launch(binary, ['acp', '--stdio'], { cwd: homedir(), env: process.env, stdio: ['pipe', 'pipe', 'ignore'] })
       if (!child?.stdout || !child?.stdin) return finish(null)
+      child.stdin.on('error', () => finish(null))
       child.once('error', () => finish(null))
       child.once('close', () => finish(null))
       child.stdout.on('data', (chunk) => {
@@ -818,6 +819,7 @@ async function loadAcpHistory(binary, launch, threadId, conversationId, cwd, app
         ...(sandbox ? ['--gemini-dir', sandbox.geminiDir] : [])]
       child = launch(binary, args, { cwd: cwd || homedir(), env: process.env, stdio: ['pipe', 'pipe', 'ignore'] })
       if (!child?.stdout || !child?.stdin) return finish(null)
+      child.stdin.on('error', () => finish(null))
       child.once('error', () => finish(null))
       child.once('close', () => finish(build()))
       child.stdout.on('data', (chunk) => {
@@ -1465,6 +1467,7 @@ export async function loadAntigravityConversations(state, {
         running.child = child
         running.terminate = () => terminateChild(child)
         if (!child?.stdout || !child?.stdin) throw Error('Antigravity ACP stdio unavailable')
+        child.stdin.on('error', () => { failed = true })
         child.stderr?.on('data', chunk => { stderrTail = (stderrTail + chunk).slice(-1000) })
         const write = message => {
           try { child.stdin.write(JSON.stringify(message) + '\n') } catch { failed = true }
@@ -1896,7 +1899,12 @@ export async function loadAntigravityConversations(state, {
               }
               return loaded
           })().then((loaded) => {
-            next.turns = Array.isArray(loaded) ? loaded : []
+            if (!Array.isArray(loaded) || controller.signal.aborted) {
+              if (acpHistories.get(convId) === next) acpHistories.delete(convId)
+              next.turns = null
+              return null
+            }
+            next.turns = loaded
             return loaded
           })
           acpHistories.delete(current.conversationId)
@@ -2057,6 +2065,11 @@ export async function loadAntigravityConversations(state, {
             throw Error('This Antigravity connection cannot send this message')
           if (command.deliveryIntent === 'steer' || command.dispatchMode?.type === 'steer_active')
             throw Error('Queue a follow-up to send it after the Antigravity turn')
+          if (command.runtimeMode !== undefined) {
+            if (!runtimeModes.includes(command.runtimeMode))
+              throw Error('That Antigravity runtime mode is unavailable')
+            if (command.runtimeMode !== row.runtimeMode) update(id, row, { runtimeMode: command.runtimeMode })
+          }
           return prompt(id, command.messageId, withAttachmentPaths(command.text, attachments?.files), attachments?.images)
       }
       throw Error('This operation is unavailable for Antigravity chats')
