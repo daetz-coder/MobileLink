@@ -350,11 +350,17 @@ struct View {
             if childInTranscript && rawChildren.count > tailLimit {
                 let splitIndex = rawChildren.count - tailLimit
                 var kept = [AXUIElement]()
+                var lastPriorHeading: AXUIElement?
                 for child in rawChildren[..<splitIndex] {
                     let childRole = child.string("AXRole")
-                    if childRole == "AXScrollBar" || (childRole == "AXButton" && child.id == "chat.scrollToBottomButton") {
+                    if childRole == "AXHeading" {
+                        lastPriorHeading = child
+                    } else if childRole == "AXScrollBar" || (childRole == "AXButton" && child.id == "chat.scrollToBottomButton") {
                         kept.append(child)
                     }
+                }
+                if let heading = lastPriorHeading {
+                    kept.append(heading)
                 }
                 kept.append(contentsOf: rawChildren[splitIndex...])
                 for child in kept.reversed() { stack.append((child, depth + 1, true)) }
@@ -775,8 +781,19 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         emit("status", ["summary": status.summary, "expanded": status.expanded, "steps": status.steps])
         lastStatus = status.fingerprint
     }
+    func promptMatches(_ candidate: String?, _ expected: String) -> Bool {
+        guard let candidate else { return false }
+        if candidate == expected { return true }
+        let norm: (String) -> String = { $0.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ") }
+        let a = norm(candidate)
+        let b = norm(expected)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a == b { return true }
+        let prefixLen = min(a.count, b.count, 80)
+        return prefixLen >= 12 && a.prefix(prefixLen) == b.prefix(prefixLen)
+    }
     if target == nil, let selected = view.selected {
-        guard !initialIDs.contains(selected), view.prompts.last == text else { fail("当前会话已切换") }
+        guard !initialIDs.contains(selected), promptMatches(view.prompts.last, text) else { fail("当前会话已切换") }
         target = selected
         emit("binding", ["desktopId": selected])
     }
@@ -785,7 +802,7 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         continue
     }
     guard view.selected == id else { fail("Gemini 会话已切换，已暂停") }
-    let turnAppeared = view.prompts.last == text && (
+    let turnAppeared = promptMatches(view.prompts.last, text) && (
         view.prompts.count > previous ||
         view.copies.count > baseline ||
         view.prompts.last != baselineLastPrompt ||
