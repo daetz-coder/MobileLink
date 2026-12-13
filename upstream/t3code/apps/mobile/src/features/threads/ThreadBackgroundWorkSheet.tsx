@@ -94,6 +94,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
               item={item}
               openTarget={openTarget}
               onOpen={openThread}
+              onOpenAgents={
+                item.kind === "subagent" && openTarget === null
+                  ? () => {
+                      void Haptics.selectionAsync();
+                      navigation.dispatch(StackActions.replace("ThreadAgents", target));
+                    }
+                  : undefined
+              }
             />
           );
         })
@@ -112,10 +120,12 @@ function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
   readonly openTarget: SubagentThreadTarget | null;
   readonly onOpen: (child: SubagentThreadTarget, title: string) => void;
+  readonly onOpenAgents?: (() => void) | undefined;
 }) {
-  const { item, openTarget } = props;
+  const { item, openTarget, onOpenAgents } = props;
   const gt = useGT();
   const m = useMessages();
+  const pressable = openTarget !== null || onOpenAgents !== undefined;
   const row = (
     <View className="flex-row items-center gap-3 border-b border-border py-3.5">
       <SymbolView
@@ -130,18 +140,22 @@ function BackgroundWorkRow(props: {
         <Text className="font-t3-medium text-sm text-foreground">{item.label}</Text>
         <Text className="text-xs text-foreground-muted">{m(KIND_LABELS[item.kind])}</Text>
       </View>
-      {openTarget === null ? null : (
+      {pressable ? (
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
-      )}
+      ) : null}
     </View>
   );
-  return openTarget === null ? (
-    <View accessible>{row}</View>
-  ) : (
+  if (!pressable) {
+    return <View accessible>{row}</View>;
+  }
+  return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={gt("Open subagent {label}", { label: item.label })}
-      onPress={() => props.onOpen(openTarget, item.label)}
+      onPress={() => {
+        if (openTarget !== null) props.onOpen(openTarget, item.label);
+        else onOpenAgents?.();
+      }}
       className="active:opacity-70"
     >
       {row}
