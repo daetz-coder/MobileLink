@@ -313,15 +313,11 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
     return !archived && index < 10;
   });
   const activeQueueIds = new Set(threads.filter((row) => row.status === "running").map((row) => row.id));
-  await Promise.all([
-    !archived && threads.length > 0 && applyActiveSubagentCounts(client, threads).catch(() => {}),
-    queue?.counts(threads.map(thread => thread.id), { activeIds: activeQueueIds }).then(counts => {
-      for (const thread of threads) {
-        const count = counts.get(thread.id);
-        if (count !== undefined) thread.queuedMessageCount = count;
-      }
-    }).catch(() => {}),
-    ...timedRows.map(async (row) => {
+  let timedIndex = 0;
+  const timedConcurrency = Math.min(6, timedRows.length);
+  async function loadTimedRows() {
+    while (timedIndex < timedRows.length) {
+      const row = timedRows[timedIndex++];
       const page = await client
         .call("thread/turns/list", {
           threadId: row.id,
@@ -336,11 +332,11 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
           activeTimedThreads.delete(row.id);
           activeTimedSince.delete(row.id);
         }
-        return;
+        continue;
       }
       activeTimedSince.delete(row.id);
       const turn = page.data[0];
-      if (!turn) return;
+      if (!turn) continue;
       const active = turn.status === "inProgress";
       const terminal = ["completed", "interrupted", "failed", "cancelled", "rolled_back"].includes(turn.status);
       const timing = {
@@ -360,7 +356,17 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
         recentTurnTimes.set(row.id, { updatedAt: row.updatedAt, timing });
         if (recentTurnTimes.size > 1024) recentTurnTimes.delete(recentTurnTimes.keys().next().value);
       } else recentTurnTimes.delete(row.id);
-    }),
+    }
+  }
+  await Promise.all([
+    !archived && threads.length > 0 && applyActiveSubagentCounts(client, threads).catch(() => {}),
+    queue?.counts(threads.map(thread => thread.id), { activeIds: activeQueueIds }).then(counts => {
+      for (const thread of threads) {
+        const count = counts.get(thread.id);
+        if (count !== undefined) thread.queuedMessageCount = count;
+      }
+    }).catch(() => {}),
+    ...Array.from({ length: timedConcurrency }, () => loadTimedRows()),
   ]);
   return {
     schemaVersion: 1,
