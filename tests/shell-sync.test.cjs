@@ -54,3 +54,30 @@ test("catalog resumes after additions, edits and removals, or replaces an expire
     [["thread.removed", "a"]],
   );
 });
+
+test("invalidate during an in-flight load prevents stale snapshot from caching", async (t) => {
+  const { createShellSync } = await import("../bridge/shell-sync.mjs");
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  let sequence = 10;
+  let releaseFirst;
+  let calls = 0;
+  const next = () => ++sequence;
+  const catalog = createShellSync(async () => {
+    calls++;
+    if (calls === 1) {
+      await new Promise((resolve) => { releaseFirst = resolve; });
+      return { snapshotSequence: next(), projects: [], threads: [{ id: "a", title: "stale" }] };
+    }
+    return { snapshotSequence: next(), projects: [], threads: [{ id: "a", title: "fresh" }] };
+  }, next);
+
+  const firstRead = catalog.read();
+  catalog.invalidate();
+  releaseFirst();
+  await firstRead;
+
+  // Next read within 350ms TTL must NOT serve the invalidated stale snapshot
+  const secondRead = await catalog.read();
+  assert.equal(calls, 2);
+  assert.equal(secondRead.threads[0].title, "fresh");
+});
