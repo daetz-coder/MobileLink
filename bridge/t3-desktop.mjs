@@ -312,9 +312,10 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
     }
     return !archived && index < 10;
   });
+  const activeQueueIds = new Set(threads.filter((row) => row.status === "running").map((row) => row.id));
   await Promise.all([
     !archived && threads.length > 0 && applyActiveSubagentCounts(client, threads).catch(() => {}),
-    queue?.counts(threads.map(thread => thread.id)).then(counts => {
+    queue?.counts(threads.map(thread => thread.id), { activeIds: activeQueueIds }).then(counts => {
       for (const thread of threads) {
         const count = counts.get(thread.id);
         if (count !== undefined) thread.queuedMessageCount = count;

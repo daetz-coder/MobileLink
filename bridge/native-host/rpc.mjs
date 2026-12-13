@@ -64,6 +64,9 @@ export function createRpcSocket(host) {
     function connectDesktop() {
       const source = requests;
       const connection = openDesktop((event) => {
+        if (event.method === "thread/queue/changed") {
+          queue?.invalidate?.(event.params?.threadId);
+        }
         const changedThread = source.observe(event);
         if (changedThread) refreshRequestWatchers(changedThread);
         for (const s of streams.values())

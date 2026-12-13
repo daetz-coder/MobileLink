@@ -152,7 +152,9 @@ function createDesktopQueue({
   submissionsPath = join(process.env.YEP_DATA_DIR || join(homedir(), ".yep-anywhere"), "desktop-queue-submissions"),
 } = {}) {
   const mutations = new Map();
-  let legacyCache, settingsDatabase;
+  const countCache = new Map();
+  const idleCountTtlMs = 20_000;
+  let legacyCache, settingsDatabase, settingsStatement, sqliteCache;
 
   async function nativeItems(threadId) {
     const items = [];
@@ -228,22 +230,32 @@ function createDesktopQueue({
     const sqlitePath = statePath.replace(/\.json$/, ".sqlite");
     if (sqlitePath !== statePath) {
       try {
-        const info = await stat(sqlitePath).catch(() => null);
+        const [info, wal] = await Promise.all([
+          stat(sqlitePath).catch(() => null),
+          stat(sqlitePath + "-wal").catch(() => null),
+        ]);
         if (info) {
+          const version = `${info.ino}:${info.mtimeMs}:${info.size}|${wal ? `${wal.ino}:${wal.mtimeMs}:${wal.size}` : ""}`;
+          if (sqliteCache?.version === version) return sqliteCache.value;
           if (settingsDatabase && settingsDatabaseIno !== info.ino) {
             try { settingsDatabase.close(); } catch {}
             settingsDatabase = undefined;
+            settingsStatement = undefined;
           }
           if (!settingsDatabase) {
             settingsDatabase = new DatabaseSync(sqlitePath, { readOnly: true });
             settingsDatabaseIno = info.ino;
+            settingsStatement = settingsDatabase.prepare(
+              "SELECT value FROM settings WHERE scope = 'global' AND key = 'queued-follow-ups'",
+            );
           }
-          const stored = settingsDatabase.prepare(
-            "SELECT value FROM settings WHERE scope = 'global' AND key = 'queued-follow-ups'",
-          ).get();
-          return stored ? JSON.parse(stored.value) : {};
+          const stored = settingsStatement.get();
+          const value = stored ? JSON.parse(stored.value) : {};
+          sqliteCache = { version, value };
+          return value;
         }
       } catch {
+        sqliteCache = undefined;
         // A version without the SQLite settings table can still use the JSON state.
       }
     }
@@ -289,26 +301,57 @@ function createDesktopQueue({
     return [...native.map(getQueueMessage), ...legacyItems(state, threadId).filter(({ id }) => !nativeIds.has(id))];
   }
 
+  function invalidate(threadId) {
+    if (threadId) countCache.delete(threadId);
+    else countCache.clear();
+  }
+
   return {
-    add: submissions.add,
+    async add(threadId, clientUserMessageId, input) {
+      try {
+        return await submissions.add(threadId, clientUserMessageId, input);
+      } finally {
+        countCache.delete(threadId);
+      }
+    },
+    invalidate,
     list: (threadId) => list(threadId),
-    async counts(threadIds) {
+    async counts(threadIds, { activeIds } = {}) {
       const legacy = await legacyQueue();
       const counts = new Map();
+      const now = Date.now();
+      const toQuery = [];
+      if (activeIds instanceof Set) {
+        for (const threadId of threadIds) {
+          const cached = countCache.get(threadId);
+          if (activeIds.has(threadId) || !cached || cached.count > 0 || now - cached.at >= idleCountTtlMs) {
+            toQuery.push(threadId);
+          } else {
+            const legacyCount = legacyItems(legacy, threadId).length;
+            if (legacyCount) counts.set(threadId, legacyCount);
+          }
+        }
+      } else {
+        toQuery.push(...threadIds);
+      }
       // Limit concurrent requests on the desktop's shared connection.
-      for (let start = 0; start < threadIds.length; start += 12) {
-        await Promise.all(threadIds.slice(start, start + 12).map(async threadId => {
+      for (let start = 0; start < toQuery.length; start += 12) {
+        await Promise.all(toQuery.slice(start, start + 12).map(async threadId => {
           try {
             const length = (await list(threadId, legacy)).length;
+            countCache.set(threadId, { count: length, at: Date.now() });
+            if (countCache.size > 1024) countCache.delete(countCache.keys().next().value);
             if (length) counts.set(threadId, length);
           } catch (error) {
             if (!/thread not found|ephemeral thread|queue is unavailable/i.test(error.message)) throw error;
+            countCache.set(threadId, { count: 0, at: Date.now() });
           }
         }));
       }
       return counts;
     },
     async change(threadId, id, revision, text, send) {
+      countCache.delete(threadId);
       const previous = mutations.get(threadId);
       const mutation = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
         const item = (await nativeItems(threadId)).find((entry) => entry.id === id);
