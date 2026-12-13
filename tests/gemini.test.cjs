@@ -612,5 +612,231 @@ test('Gemini tracks desktop-initiated running state and auto-syncs history on co
   assert.match(JSON.stringify(doneDetail.projection), /Mac 已完成的回答/)
 })
 
+test('Gemini does not hold phone queue during delegated desktop runs and auto-dispatches on completion', async t => {
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-delegated-queue-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const desktopId = 'sidebar.conversation.c_delegated'
+  let desktopBusy = true
+  const sent = []
+  const engine = await loadGeminiConversations(dir, {
+    async run(command, input, emit) {
+      if (command === 'list') {
+        return {
+          chats: [{ id: desktopId, title: '审查任务', running: desktopBusy }],
+          selected: desktopId,
+          workspace: 'MobileCodex',
+          busy: desktopBusy,
+        }
+      }
+      if (command === 'history') {
+        return { type: 'history', desktopId, workspace: 'MobileCodex', turns: [{ text: 'mac q', answer: 'mac a' }], partial: true }
+      }
+      if (command === 'send') {
+        sent.push(input.text)
+        emit({ type: 'binding', desktopId })
+        emit({ type: 'submitted' })
+        return { markdown: 'sent reply' }
+      }
+      throw Error(`unexpected command: ${command}`)
+    },
+  })
+  t.after(() => engine.close())
+
+  await engine.syncSidebarWorkspaces(['/work/MobileCodex'], { force: true })
+  const threadId = (await engine.catalog()).threads[0].id
+  await engine.desktopInfo()
+
+  await engine.prompt(threadId, randomUUID(), 'follow-up from phone')
+  await tick()
+  assert.deepEqual(sent, [])
+  const queuedDetail = await engine.detail(threadId)
+  const queuedRun = queuedDetail.projection.runs.find(r => r.status === 'queued')
+  assert.ok(queuedRun)
+  assert.notEqual(queuedRun.queueHeld, true)
+
+  desktopBusy = false
+  await engine.desktopInfo()
+  await tick()
+  await tick()
+  assert.deepEqual(sent, ['follow-up from phone'])
+  const finalDetail = await engine.detail(threadId)
+  assert.equal(finalDetail.projection.thread.queuedMessageCount, 0)
+  assert.match(JSON.stringify(finalDetail.projection), /sent reply/)
+})
+
+test('Gemini preempts in-flight background history on send and coalesces concurrent list calls', async t => {
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-preempt-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const desktopId = 'sidebar.conversation.c_preempt'
+  let listCalls = 0
+  let historyAborted = false
+  const sent = []
+  let releaseList
+  const engine = await loadGeminiConversations(dir, {
+    async run(command, input, emit, signal) {
+      if (command === 'list') {
+        listCalls++
+        if (listCalls === 1) {
+          return { chats: [{ id: desktopId, title: 'Preempt Chat' }], selected: desktopId, workspace: 'MobileCodex', busy: false }
+        }
+        await new Promise(resolve => { releaseList = resolve })
+        return { chats: [{ id: desktopId, title: 'Preempt Chat' }], selected: desktopId, workspace: 'MobileCodex', busy: false }
+      }
+      if (command === 'history') {
+        if (input.onlyIfSelected === '1') {
+          await new Promise((_, reject) => {
+            signal?.addEventListener('abort', () => {
+              historyAborted = true
+              reject(Error('Gemini 已中断'))
+            }, { once: true })
+          })
+        }
+        return { type: 'history', desktopId, workspace: 'MobileCodex', turns: [{ text: 'q0', answer: 'a0' }], partial: true }
+      }
+      if (command === 'send') {
+        sent.push(input.text)
+        emit({ type: 'binding', desktopId })
+        emit({ type: 'submitted' })
+        return { markdown: 'fast reply' }
+      }
+      throw Error(`unexpected command: ${command}`)
+    },
+  })
+  t.after(() => engine.close())
+
+  const id = await engine.create(dir, randomUUID(), { desktopId })
+  const p1 = engine.desktopInfo()
+  const p2 = engine.desktopInfo()
+  releaseList()
+  await Promise.all([p1, p2])
+  assert.equal(listCalls, 2)
+
+  const bgHistory = engine.syncHistory(id, { onlyIfSelected: true }).catch(() => null)
+  await engine.prompt(id, randomUUID(), 'urgent phone msg')
+  await bgHistory
+  await tick()
+  await tick()
+  assert.equal(historyAborted, true)
+  assert.deepEqual(sent, ['urgent phone msg'])
+})
+
+test('Gemini deduplicates prompt-less scrollback fragments and compacts bloated sessions on startup', async t => {
+  const { writeFileSync, mkdirSync } = require('node:fs')
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-compact-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const uuid = randomUUID()
+  const threadId = 'gemini:' + uuid
+  const desktopId = 'sidebar.conversation.c_bloat'
+  const sessionsDir = join(dir, 'gemini', 'sessions')
+  mkdirSync(sessionsDir, { recursive: true })
+  const at = new Date().toISOString()
+  const sec = Date.parse(at) / 1000
+  const longAnswer = '这是一段足够长的 Gemini 桌面端历史回答内容，用于测试虚拟滚动导致的重复追加与自动瘦身逻辑。'
+  const makeTurn = (idx, promptText, answerText) => ({
+    id: `${threadId}:run:r${idx}`,
+    startedAt: sec + idx,
+    completedAt: sec + idx,
+    status: 'completed',
+    items: [
+      { type: 'userMessage', id: `u${idx}`, content: [{ type: 'text', text: promptText }] },
+      { type: 'agentMessage', id: `a${idx}`, text: answerText, streaming: false },
+    ],
+  })
+  writeFileSync(join(sessionsDir, `${uuid}.json`), JSON.stringify({
+    cwd: dir,
+    createdAt: at,
+    updatedAt: at,
+    queue: [],
+    desktopId,
+    importId: desktopId,
+    title: '长对话',
+    partialHistory: true,
+    turns: [
+      makeTurn(1, '第一问', longAnswer),
+      makeTurn(2, undefined, longAnswer),
+      makeTurn(3, '', longAnswer.slice(0, 28)),
+      makeTurn(4, '第一问', longAnswer),
+      makeTurn(5, '第二问', '第二轮完整回复内容，长度也超过十六个字符以便重叠匹配。'),
+      makeTurn(6, undefined, '第二轮完整回复内容，长度也超过十六个字符以便重叠匹配。'),
+    ],
+  }))
+
+  const engine = await loadGeminiConversations(dir, {
+    async run(command) {
+      if (command === 'history') {
+        return {
+          type: 'history',
+          desktopId,
+          workspace: 'MobileCodex',
+          partial: true,
+          turns: [
+            { text: '', answer: longAnswer.slice(0, 24) },
+            { text: '第一问', answer: longAnswer },
+            { text: '第二问', answer: '第二轮完整回复内容，长度也超过十六个字符以便重叠匹配。' },
+          ],
+        }
+      }
+      throw Error(`unexpected command: ${command}`)
+    },
+  })
+  t.after(() => engine.close())
+
+  const afterLoad = await engine.detail(threadId)
+  assert.equal(afterLoad.projection.runs.length, 2)
+
+  const res = await engine.syncHistory(threadId)
+  assert.equal(res.synced, 0)
+  assert.equal(res.total, 2)
+})
+
+test('Gemini idle prompt enters running state directly without flashing into queued list', async t => {
+  let release
+  const { engine, id } = await setup(t, async (command, input, emit) => {
+    if (command === 'list') return { chats: [], model: 'Neon', busy: false }
+    if (command === 'history') return { desktopId: input.desktopId, turns: [], partial: true }
+    emit({ type: 'binding', desktopId: 'sidebar.conversation.c_direct' })
+    emit({ type: 'submitted' })
+    if (input.text === 'hello directly') {
+      await new Promise(resolve => { release = resolve })
+    }
+    return { markdown: 'reply:' + input.text }
+  })
+
+  const snapshots = []
+  const sub = engine.follow(id, () => {
+    snapshots.push(engine.detail(id))
+  })
+  sub.connect()
+  t.after(() => sub.stop())
+
+  await engine.prompt(id, randomUUID(), 'hello directly')
+  const details = await Promise.all(snapshots)
+  assert.ok(details.length >= 1)
+  for (const snap of details) {
+    assert.equal(snap.projection.thread.queuedMessageCount, 0)
+    assert.equal(snap.projection.runs.some(r => r.status === 'queued'), false)
+  }
+  const live = await engine.detail(id)
+  assert.equal(live.projection.thread.status, 'running')
+  assert.equal(live.projection.thread.queuedMessageCount, 0)
+
+  // Sending a second message while running still queues normally
+  await engine.prompt(id, randomUUID(), 'queued while busy')
+  const busyDetail = await engine.detail(id)
+  assert.equal(busyDetail.projection.thread.queuedMessageCount, 1)
+  assert.equal(busyDetail.projection.runs.some(r => r.status === 'queued'), true)
+
+  release()
+  await tick()
+  await tick()
+  const finalDetail = await engine.detail(id)
+  assert.equal(finalDetail.projection.thread.queuedMessageCount, 0)
+  assert.equal(finalDetail.projection.runs.length, 2)
+})
+
+
 
 

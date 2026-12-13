@@ -210,6 +210,17 @@ final class ApprovalInbox: @unchecked Sendable {
         return responses.removeValue(forKey: requestId)
     }
 }
+var cancelled = false
+signal(SIGUSR1) { _ in cancelled = true }
+signal(SIGTERM) { _ in cancelled = true }
+
+enum ScanScope {
+    case chrome   // sidebar + composer + toolbar + dialogs (skips chat transcript scrollback)
+    case poll     // chrome + tail of chat transcript for fast reply polling
+    case history  // chrome + recent window of chat transcript for history sync
+    case full     // complete window walk
+}
+
 struct StatusInfo {
     let summary: String
     let expanded: Bool
@@ -237,18 +248,20 @@ struct View {
         }.joined(separator: "\n\n")
     }
     var chats = [AXUIElement]()
-    init(_ app: NSRunningApplication, _ window: AXUIElement, allowDialog: Bool = false) {
+    init(_ app: NSRunningApplication, _ window: AXUIElement, allowDialog: Bool = false, scope: ScanScope = .full) {
         guard !app.isHidden, windows() == [window] else { fail("Gemini 窗口已变化") }
+        let windowRect = frame(window)
         if !displayName.isEmpty {
-            guard let bounds = isolatedScreen(), let rect = frame(window), bounds.contains(rect) else {
+            guard let bounds = isolatedScreen(), let rect = windowRect, bounds.contains(rect) else {
                 fail("Gemini 不在指定的隔离显示器内")
             }
         }
-        var stack = [(element: window, depth: 0)]
+        var stack: [(element: AXUIElement, depth: Int, inTranscript: Bool)] = [(window, 0, false)]
         var count = 0
         var thinking: (summary: String, expanded: Bool, depth: Int)?
         var steps = [String]()
         var lastTurnHasCopy = false
+        let tailLimit = scope == .poll ? 40 : scope == .history ? 80 : Int.max
         func currentAnswerText(_ stepList: [String]) -> String {
             let stepSet = Set(stepList)
             return answers.compactMap { element -> String? in
@@ -258,16 +271,29 @@ struct View {
                 return text
             }.joined(separator: "\n\n")
         }
-        while let (el, depth) = stack.popLast() {
+        while let (el, depth, inTranscript) = stack.popLast() {
+            if cancelled && command != "send" {
+                emit("interrupted")
+                exit(0)
+            }
             count += 1
             if count > 8000 { fail("Gemini 窗口内容过长") }
-            switch el.string("AXRole") {
+            let role = el.string("AXRole")
+            var childInTranscript = inTranscript
+            switch role {
+            case "AXScrollArea":
+                if !inTranscript, let wr = windowRect, let rect = frame(el),
+                   rect.width >= wr.width * 0.45, rect.height >= 220 {
+                    if scope == .chrome { continue }
+                    childInTranscript = true
+                }
             case "AXButton":
+                let elId = el.id
                 // Native code widgets expose fenced Markdown in AXDescription.
-                if el.id.contains("code-widget-"), !prompts.isEmpty, !el.label.isEmpty {
+                if elId.contains("code-widget-"), !prompts.isEmpty, !el.label.isEmpty {
                     answers.append(el)
                 }
-                if command == "history", el.id == "copy-button", let prompt = prompts.last {
+                if command == "history", elId == "copy-button", let prompt = prompts.last {
                     let answerText = currentAnswerText(steps)
                     if !answerText.isEmpty {
                         var entry: [String: Any] = ["text": prompt, "answer": answerText, "status": "completed"]
@@ -277,33 +303,39 @@ struct View {
                         lastTurnHasCopy = true
                     }
                 }
-                if el.id.hasPrefix("sidebar.conversation.") { chats.append(el) }
+                if elId.hasPrefix("sidebar.conversation.") { chats.append(el) }
                 else { buttons.append(el) }
-                // Each reply opens with a collapsible row whose value toggles 已收起/已展开
-                // and whose description carries the live activity summary or the final headline.
-                let toggle = el.string("AXValue")
-                if ["已收起", "已展开", "Collapsed", "Expanded"].contains(toggle), !el.label.isEmpty {
-                    thinking = (el.label, toggle == "已展开" || toggle == "Expanded", depth)
-                    steps.removeAll()
+                if scope != .chrome {
+                    // Each reply opens with a collapsible row whose value toggles 已收起/已展开
+                    // and whose description carries the live activity summary or the final headline.
+                    let toggle = el.string("AXValue")
+                    if ["已收起", "已展开", "Collapsed", "Expanded"].contains(toggle), !el.label.isEmpty {
+                        thinking = (el.label, toggle == "已展开" || toggle == "Expanded", depth)
+                        steps.removeAll()
+                    }
                 }
             case "AXHeading":
-                prompts.append(el.label)
-                answers.removeAll()
-                thinking = nil
-                steps.removeAll()
-                lastTurnHasCopy = false
+                if scope != .chrome {
+                    prompts.append(el.label)
+                    answers.removeAll()
+                    thinking = nil
+                    steps.removeAll()
+                    lastTurnHasCopy = false
+                }
             case "AXStaticText":
-                if !prompts.isEmpty { answers.append(el) }
-                if let current = thinking, depth > current.depth + 1 {
-                    let text = el.value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty, text.count <= 200, steps.count < 20, !steps.contains(text) {
-                        steps.append(text)
+                if scope != .chrome {
+                    if !prompts.isEmpty { answers.append(el) }
+                    if let current = thinking, depth > current.depth + 1 {
+                        let text = el.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !text.isEmpty, text.count <= 200, steps.count < 20, !steps.contains(text) {
+                            steps.append(text)
+                        }
                     }
                 }
             case "AXTextArea":
-                if el.writable { inputs.append(el) } else { answers.append(el) }
+                if el.writable { inputs.append(el) } else if scope != .chrome { answers.append(el) }
             case "AXScrollBar":
-                if el.string("AXOrientation") == "AXVerticalOrientation", el.writable {
+                if scope != .chrome, el.string("AXOrientation") == "AXVerticalOrientation", el.writable {
                     scrollBars.append(el)
                 }
             case "AXSheet", "AXDialog":
@@ -314,8 +346,25 @@ struct View {
                 fail("请先关闭 Gemini 弹窗")
             default: break
             }
-            let children = el.attr("AXChildren") as? [AXUIElement] ?? []
-            for child in children.reversed() { stack.append((child, depth + 1)) }
+            let rawChildren = el.attr("AXChildren") as? [AXUIElement] ?? []
+            if childInTranscript && rawChildren.count > tailLimit {
+                let splitIndex = rawChildren.count - tailLimit
+                var kept = [AXUIElement]()
+                for child in rawChildren[..<splitIndex] {
+                    let childRole = child.string("AXRole")
+                    if childRole == "AXScrollBar" || (childRole == "AXButton" && child.id == "chat.scrollToBottomButton") {
+                        kept.append(child)
+                    }
+                }
+                kept.append(contentsOf: rawChildren[splitIndex...])
+                for child in kept.reversed() { stack.append((child, depth + 1, true)) }
+            } else {
+                for child in rawChildren.reversed() { stack.append((child, depth + 1, childInTranscript)) }
+            }
+        }
+        if scope == .chrome && chats.isEmpty && inputs.isEmpty && modelSelector == nil {
+            self = View(app, window, allowDialog: allowDialog, scope: .full)
+            return
         }
         if let current = thinking {
             status = StatusInfo(summary: current.summary, expanded: current.expanded, steps: steps)
@@ -458,7 +507,17 @@ func markdown(_ button: AXUIElement, fallback: String) -> String {
 // The file descriptor remains open until exit, including when the Node host restarts.
 let lockPath = NSHomeDirectory() + "/Library/Caches/mobilelink-gemini.lock"
 let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-if ["send", "history", "scan"].contains(command) && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
+if command == "send" {
+    var locked = false
+    if lockFD >= 0 {
+        for _ in 0..<50 {
+            if cancelled { emit("interrupted"); exit(0) }
+            if flock(lockFD, LOCK_EX | LOCK_NB) == 0 { locked = true; break }
+            usleep(100000)
+        }
+    }
+    if !locked { fail("Gemini 正由另一个桥接任务使用") }
+} else if ["history", "scan"].contains(command) && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
     fail("Gemini 正由另一个桥接任务使用")
 }
 if !displayName.isEmpty && ["send", "history", "scan"].contains(command) {
@@ -471,7 +530,7 @@ if !displayName.isEmpty && ["send", "history", "scan"].contains(command) {
         usleep(300000)
     }
 }
-var view = View(app, window)
+var view = View(app, window, allowDialog: command == "history", scope: .chrome)
 func parseChatLabel(_ raw: String) -> (title: String, running: Bool) {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     for suffix in ["”，进行中", "”, in progress", "”, running", "\", in progress", "\", running"] {
@@ -505,9 +564,6 @@ func readInitialJSON() -> [String: Any]? {
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
     return obj
 }
-var cancelled = false
-signal(SIGUSR1) { _ in cancelled = true }
-signal(SIGTERM) { _ in cancelled = true }
 if command == "scan" {
     let input = readInitialJSON() ?? [:]
     guard view.stops.isEmpty else { fail("Gemini 正在生成，暂不扫描") }
@@ -519,7 +575,7 @@ if command == "scan" {
     func restoreInitial() {
         guard let initialSelected else { return }
         for _ in 0..<5 {
-            view = View(app, window, allowDialog: true)
+            view = View(app, window, allowDialog: true, scope: .chrome)
             if view.selected == initialSelected { return }
             if let restore = view.chats.first(where: { $0.id == initialSelected }) {
                 AXUIElementPerformAction(restore, "AXPress" as CFString)
@@ -535,10 +591,10 @@ if command == "scan" {
         if view.selected != id {
             AXUIElementPerformAction(match, "AXPress" as CFString)
             usleep(300000)
-            view = View(app, window)
+            view = View(app, window, scope: .chrome)
             for _ in 0..<4 where view.selected != id && !cancelled {
                 usleep(200000)
-                view = View(app, window)
+                view = View(app, window, scope: .chrome)
             }
         }
         guard !cancelled, view.selected == id else { continue }
@@ -585,29 +641,33 @@ if let id = target {
         // Observe selection instead of retrying the click.
         AXUIElementPerformAction(matches[0], "AXPress" as CFString)
         usleep(650000)
-        view = View(app, window, allowDialog: command == "history")
+        view = View(app, window, allowDialog: command == "history", scope: .chrome)
         for _ in 0..<5 where view.selected != target && !cancelled {
             usleep(250000)
-            view = View(app, window, allowDialog: command == "history")
+            view = View(app, window, allowDialog: command == "history", scope: .chrome)
         }
     }
 } else {
     view.unique(["发起新对话", "新建对话", "New chat"]).press()
     usleep(650000)
-    view = View(app, window)
+    view = View(app, window, scope: .chrome)
     for _ in 0..<5 where view.selected != target && !cancelled {
         usleep(250000)
-        view = View(app, window)
+        view = View(app, window, scope: .chrome)
     }
 }
-let baseline = view.copies.count
-let previous = view.prompts.count
-guard !cancelled, view.selected == target, target != nil || (baseline == 0 && !view.buttons.contains { $0.id == "chat.turnNavigationScrubber" }) else { fail("未能确认 Gemini 会话") }
 if command == "history" {
-    guard view.selected == target else { fail("Gemini 会话已切换") }
+    view = View(app, window, allowDialog: true, scope: .history)
+    guard !cancelled, view.selected == target else { fail("Gemini 会话已切换") }
     emit("history", ["turns": view.history, "desktopId": target!, "partial": true, "workspace": view.workspace, "busy": !view.stops.isEmpty])
     exit(0)
 }
+view = View(app, window, scope: .poll)
+let baseline = view.copies.count
+let previous = view.prompts.count
+let baselineLastCopy = view.copies.last
+let baselineLastPrompt = view.prompts.last
+guard !cancelled, view.selected == target, target != nil || (baseline == 0 && !view.buttons.contains { $0.id == "chat.turnNavigationScrubber" }) else { fail("未能确认 Gemini 会话") }
 // Optional exact model selection: allowed on an isolated display or when explicitly opted in on main display.
 let requestedModel = (input["model"] ?? ProcessInfo.processInfo.environment["MOBILELINK_GEMINI_MODEL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 if !requestedModel.isEmpty, requestedModel != "gemini-desktop", requestedModel != view.model {
@@ -639,7 +699,7 @@ if !requestedModel.isEmpty, requestedModel != "gemini-desktop", requestedModel !
     }
     items[0].press()
     usleep(400000)
-    view = View(app, window)
+    view = View(app, window, scope: .chrome)
     guard view.model == requestedModel, view.selected == target else { fail("Gemini 模型或会话验证失败") }
 }
 let workspaceRemove = view.workspacePillIndex.map { view.buttons[$0] }
@@ -648,7 +708,7 @@ guard attachmentRemoves.isEmpty else { fail("请先移除 Gemini 输入框中的
 let composer = view.composer()
 guard AXUIElementSetAttributeValue(composer, "AXValue" as CFString, text as CFString) == .success else { fail("Gemini 后台输入失败") }
 usleep(250000)
-view = View(app, window)
+view = View(app, window, scope: .chrome)
 guard !cancelled, view.selected == target, view.composer(text) == composer else { fail("输入回读或会话验证失败") }
 let send = view.buttons.filter {
     $0.id == "send_button" || ["发送", "发送消息", "提交", "Submit", "Send", "Send message"].contains($0.label)
@@ -667,7 +727,7 @@ var autoApproved = ""
 let deadline = ProcessInfo.processInfo.systemUptime + 600
 while ProcessInfo.processInfo.systemUptime < deadline {
     usleep(400000)
-    view = View(app, window, allowDialog: true)
+    view = View(app, window, allowDialog: true, scope: .poll)
     if let dialog = view.dialog {
         if cancelled {
             if let old = pendingApproval {
@@ -725,7 +785,14 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         continue
     }
     guard view.selected == id else { fail("Gemini 会话已切换，已暂停") }
-    guard view.prompts.last == text, view.prompts.count > previous || view.copies.count > baseline else {
+    let turnAppeared = view.prompts.last == text && (
+        view.prompts.count > previous ||
+        view.copies.count > baseline ||
+        view.prompts.last != baselineLastPrompt ||
+        view.copies.last != baselineLastCopy ||
+        !view.stops.isEmpty
+    )
+    guard turnAppeared else {
         if cancelled { fail("无法验证中断目标") }
         continue
     }
@@ -738,7 +805,7 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         if view.stops.count == 1 {
             view.stops[0].press()
             usleep(500000)
-            let stopped = View(app, window)
+            let stopped = View(app, window, scope: .chrome)
             if stopped.selected == id, stopped.stops.isEmpty, stopped.inputs.count == 1,
                stopped.inputs[0].value == text {
                 AXUIElementSetAttributeValue(stopped.inputs[0], "AXValue" as CFString, "" as CFString)
@@ -754,7 +821,8 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         last = answer
         stable = 0
     }
-    if view.stops.isEmpty, view.copies.count > baseline, let copy = view.copies.last {
+    let hasNewCopy = view.copies.count > baseline || (view.copies.last != nil && view.copies.last != baselineLastCopy)
+    if view.stops.isEmpty, hasNewCopy, let copy = view.copies.last {
         stable += 1
         if stable >= 2 && view.selected == id {
             emit("result", ["markdown": markdown(copy, fallback: answer)])

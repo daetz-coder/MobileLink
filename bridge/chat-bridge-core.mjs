@@ -137,18 +137,40 @@ export function interruptedJob(row) {
     : last
 }
 
-export async function queuePrompt({ lookup, session, update, kick }, id, requestId, text, images = []) {
+export async function queuePrompt({ lookup, session, update, kick, startNow }, id, requestId, text, images = []) {
   await lookup(id)
-  const row = session(id)
+  let row = session(id)
   const pending = row.data?.queue ?? []
   const accepted = row.data?.accepted ?? []
   if (accepted.includes(requestId) || row.data?.last?.id === requestId || pending.some(job => job.id === requestId)) return
+  const unconfirmedRunning = row.data?.last?.status === 'running' && !row.running && !row.data?.last?.delegated
+  const held = Boolean(row.data?.held || unconfirmedRunning)
+  const nextAccepted = [...accepted, requestId].slice(-1024)
+  const entry = {
+    id: requestId, clientUserMessageId: requestId, text,
+    ...(images.length ? { images } : {}), revision: randomUUID(), requestedAt: chatTimestamp(),
+    editable: true, canSteer: false,
+  }
+  if (startNow && !row.running && !held && pending.length === 0) {
+    if (await startNow(id, row, entry, nextAccepted)) return
+    row = session(id)
+    if (!row) return
+    const latestPending = row.data?.queue ?? []
+    const latestAccepted = row.data?.accepted ?? []
+    if (latestAccepted.includes(requestId) || row.data?.last?.id === requestId || latestPending.some(job => job.id === requestId)) return
+    const latestHeld = Boolean(row.data?.held || (row.data?.last?.status === 'running' && !row.running && !row.data?.last?.delegated))
+    update(id, row, {
+      held: latestHeld,
+      accepted: [...latestAccepted, requestId].slice(-1024),
+      queue: [...latestPending, entry],
+    })
+    kick(id)
+    return
+  }
   update(id, row, {
-    held: row.data?.held || (row.data?.last?.status === 'running' && !row.running),
-    accepted: [...accepted, requestId].slice(-1024),
-    queue: [...pending, { id: requestId, clientUserMessageId: requestId, text,
-      ...(images.length ? { images } : {}), revision: randomUUID(), requestedAt: chatTimestamp(),
-      editable: true, canSteer: false }],
+    held,
+    accepted: nextAccepted,
+    queue: [...pending, entry],
   })
   kick(id)
 }
@@ -261,7 +283,7 @@ export function paginateDetail({ id, row, turns, running, job, modelSlug, bounde
   const start = bounded ? Math.max(0, end - boundedTurns) : 0
   const projection = projectTurns(row, turns.slice(start, end), cursor ? [] : row.data?.queue ?? [], modelSlug)
   applySummary(projection.thread, row)
-  if (!running && (row.data?.held || job?.status === 'running')) {
+  if (!running && (row.data?.held || (job?.status === 'running' && !job?.delegated))) {
     for (const run of projection.runs) if (run.status === 'queued') run.queueHeld = true
   }
   const historyCursor = start > 0 ? turns[start].id : null

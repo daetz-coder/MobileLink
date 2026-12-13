@@ -659,19 +659,22 @@ export async function loadClaudeConversations(state, {
     saveBridgeRow({ store, overrides, notify, timestamp }, id, row, changes)
   }
 
-  async function start(id) {
+  async function start(id, direct = null) {
     if (active.has(id)) return
-    let row = await lookup(id)
-    row = session(id)
-    const [next, ...queue] = row.data?.queue ?? []
-    if (!next || row.data.held || row.data.last?.status === 'running' || active.has(id)) return
+    let row = direct?.row
+    if (!row) {
+      await lookup(id)
+      row = session(id)
+    }
+    const [next, ...queue] = direct ? [direct.next, ...(row.data?.queue ?? [])] : (row.data?.queue ?? [])
+    if (!next || row.data?.held || row.data?.last?.status === 'running' || active.has(id)) return
     const job = { ...next, at: timestamp(), status: 'running' }
     const turn = turnFor(id, job.id, job.text, job.at)
     turn.status = 'inProgress'
     turn.completedAt = null
     const running = { job, turn, partial: '', thought: '', calls: new Map(), activeSubagentCount: 0 }
     active.set(id, running)
-    try { update(id, row, { queue, last: job }) }
+    try { update(id, row, { queue, ...(direct ? { accepted: direct.accepted } : {}), last: job }) }
     catch (error) { active.delete(id); throw error }
     let result, done, code, failed = false
     try {
@@ -775,8 +778,13 @@ export async function loadClaudeConversations(state, {
   function kick(id) {
     void deliverNext(id).catch(error => console.error('Claude Code bridge:', error.code ?? error.name))
   }
+  function startNow(id, row, next, accepted) {
+    if (active.has(id) || row.data?.held || row.data?.last?.status === 'running') return false
+    void start(id, { row, next, accepted }).catch(error => console.error('Claude Code bridge:', error.code ?? error.name))
+    return active.has(id)
+  }
   async function prompt(id, requestId, text, images = []) {
-    return queuePrompt({ lookup, session, update, kick }, id, requestId, text, images)
+    return queuePrompt({ lookup, session, update, kick, startNow }, id, requestId, text, images)
   }
 
   async function refreshSessionFile(id, path, info) {

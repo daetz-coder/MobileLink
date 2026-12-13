@@ -95,7 +95,7 @@ export function geminiDesktop(state) {
     const env = virtualDisplay ? { ...process.env, MOBILELINK_GEMINI_DISPLAY: virtualDisplay } : process.env
     const child = spawn(binary, [command], {
       env,
-      timeout: command === 'send' ? 630000 : command === 'scan' ? 120000 : 15000,
+      timeout: command === 'send' ? 630000 : command === 'scan' ? 120000 : 25000,
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     const closed = new Promise(resolve => {

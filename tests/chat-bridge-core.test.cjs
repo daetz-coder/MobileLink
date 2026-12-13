@@ -126,3 +126,47 @@ test("dispatchBridgeCommand promotes queued messages to steer immediately", asyn
   assert.deepEqual(row.data.queue, [first, second]);
   assert.equal(kicked, 1);
 });
+
+test("queuePrompt starts immediately via startNow when idle without flashing into queue", async () => {
+  const { queuePrompt } = await import("../bridge/chat-bridge-core.mjs");
+  const data = { queue: [], accepted: [], last: null, held: false };
+  const row = { cwd: "/workspace", data, running: null };
+  let updates = 0;
+  let kicks = 0;
+  const started = [];
+  const update = (_id, _row, changes) => {
+    updates++;
+    Object.assign(data, changes);
+  };
+  const startNow = async (_id, target, entry, accepted) => {
+    started.push(entry.text);
+    target.running = { turn: { id: "turn-1" } };
+    data.accepted = accepted;
+    data.last = { id: "turn-1", status: "running" };
+    return true;
+  };
+  const deliver = (requestId, text) => queuePrompt(
+    { lookup: async () => row, session: () => row, update, kick: () => { kicks++; }, startNow },
+    "thread", requestId, text,
+  );
+
+  await deliver("msg-1", "first idle");
+  assert.deepEqual(started, ["first idle"]);
+  assert.equal(updates, 0);
+  assert.equal(kicks, 0);
+  assert.equal(data.queue.length, 0);
+  assert.deepEqual(data.accepted, ["msg-1"]);
+
+  // Duplicate requestId after direct start is ignored
+  await deliver("msg-1", "first idle");
+  assert.equal(started.length, 1);
+  assert.equal(data.queue.length, 0);
+
+  // While running, a second message queues normally
+  await deliver("msg-2", "second while busy");
+  assert.equal(started.length, 1);
+  assert.equal(updates, 1);
+  assert.equal(kicks, 1);
+  assert.equal(data.queue.length, 1);
+  assert.equal(data.queue[0].text, "second while busy");
+});

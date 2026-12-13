@@ -19,8 +19,10 @@ const runtimeModes = ['approval-required', 'full-access']
 const defaultRuntimeMode = 'approval-required'
 const emptyWorkspaceTtlMs = 5 * 60_000
 const sidebarSyncIntervalMs = 30_000
-const desktopListIntervalMs = 3_000
-const autoSyncIntervalMs = 4_000
+const desktopListIntervalMs = 5_000
+const autoSyncIntervalMs = 6_000
+const detailPollIntervalMs = 5_000
+const turnDedupeWindow = 30
 export const isGeminiThread = id => typeof id === 'string' && id.startsWith(prefix) && chatUuid.test(id.slice(prefix.length))
 
 function deterministicUuid(seed) {
@@ -216,13 +218,74 @@ function turnFingerprint(turn) {
   ].join('\u0000')
 }
 
+const normalizeText = value => String(value ?? '').replace(/\s+/g, ' ').trim()
+
+function answersOverlap(a, b) {
+  if (!a || !b) return false
+  if (a === b) return true
+  const shorter = a.length <= b.length ? a : b
+  const longer = a.length <= b.length ? b : a
+  if (shorter.length < 16) return false
+  return longer.includes(shorter)
+}
+
+function compactTurns(turns) {
+  if (!Array.isArray(turns) || turns.length <= 1) {
+    return { turns: Array.isArray(turns) ? turns : [], removed: 0 }
+  }
+  const result = []
+  let removed = 0
+  for (const turn of turns) {
+    const normText = normalizeText(turnPromptText(turn))
+    const normAns = normalizeText(turnAnswerText(turn))
+    const hasActivity = (turn?.items ?? []).some(item => item.type === 'reasoning' || item.type === 'claudeTool')
+    if (!normText && !normAns && !hasActivity) {
+      removed++
+      continue
+    }
+    const start = Math.max(0, result.length - turnDedupeWindow)
+    let matchedIdx = -1
+    for (let i = result.length - 1; i >= start; i--) {
+      const prev = result[i]
+      const prevText = normalizeText(turnPromptText(prev))
+      const prevAns = normalizeText(turnAnswerText(prev))
+      if (!normText) {
+        if ((normAns && answersOverlap(prevAns, normAns)) || (!normAns && !prevText && prev.status === turn.status)) {
+          matchedIdx = i
+          break
+        }
+      } else if (prevText === normText) {
+        if (normAns === prevAns || answersOverlap(prevAns, normAns) || !normAns || !prevAns) {
+          matchedIdx = i
+          break
+        }
+      } else if (!prevText && normAns && answersOverlap(prevAns, normAns)) {
+        matchedIdx = i
+        break
+      }
+    }
+    if (matchedIdx >= 0) {
+      const prev = result[matchedIdx]
+      const prevText = normalizeText(turnPromptText(prev))
+      const prevAns = normalizeText(turnAnswerText(prev))
+      const preferNext = (!prevText && Boolean(normText)) ||
+        (normText === prevText && normAns.length > prevAns.length) ||
+        (normText === prevText && prev.status === 'inProgress' && turn.status !== 'inProgress')
+      if (preferNext) result[matchedIdx] = turn
+      removed++
+      continue
+    }
+    result.push(turn)
+  }
+  return { turns: result, removed }
+}
+
 function mergeImportedTurns(id, existingTurns, desktopTurns) {
   const existing = Array.isArray(existingTurns) ? [...existingTurns] : []
   if (!Array.isArray(desktopTurns) || desktopTurns.length === 0) {
     return { turns: existing, added: 0, updated: 0 }
   }
-  const normalized = value => String(value ?? '').replace(/\s+/g, ' ').trim()
-  const known = new Set(existing.map(turn => `${normalized(turnPromptText(turn))}\u0000${normalized(turnAnswerText(turn))}`))
+  const known = new Set(existing.map(turn => `${normalizeText(turnPromptText(turn))}\u0000${normalizeText(turnAnswerText(turn))}`))
   let added = 0, updated = 0
   for (const entry of desktopTurns) {
     const text = typeof entry?.text === 'string' ? entry.text.trim() : ''
@@ -230,35 +293,84 @@ function mergeImportedTurns(id, existingTurns, desktopTurns) {
     const summary = typeof entry?.summary === 'string' ? entry.summary.trim() : ''
     const hasSteps = Array.isArray(entry?.steps) && entry.steps.length > 0
     if (!text && !answer && !summary && !hasSteps) continue
-    const normText = normalized(text)
-    const inProgressIdx = existing.findIndex(turn =>
-      normalized(turnPromptText(turn)) === normText &&
-      (turn.status === 'inProgress' || (!turnAnswerText(turn) && answer))
-    )
+    const normText = normalizeText(text)
+    const normAns = normalizeText(answer)
+    const windowStart = Math.max(0, existing.length - turnDedupeWindow)
+
+    // Never append prompt-less scrollback fragments that overlap an existing turn.
+    if (!normText) {
+      let matchedIdx = -1
+      for (let i = existing.length - 1; i >= windowStart; i--) {
+        const prevAns = normalizeText(turnAnswerText(existing[i]))
+        if (normAns && answersOverlap(prevAns, normAns)) {
+          matchedIdx = i
+          break
+        }
+      }
+      if (matchedIdx >= 0) {
+        const prev = existing[matchedIdx]
+        const prevAns = normalizeText(turnAnswerText(prev))
+        if (normAns.length > prevAns.length) {
+          const nextTurn = buildImportedTurn(id, entry, prev)
+          if (turnFingerprint(nextTurn) !== turnFingerprint(prev)) {
+            existing[matchedIdx] = nextTurn
+            known.add(`${normalizeText(turnPromptText(prev))}\u0000${normAns}`)
+            updated++
+          }
+        }
+        continue
+      }
+      if (!normAns) continue
+    }
+
+    let inProgressIdx = -1
+    for (let i = existing.length - 1; i >= windowStart; i--) {
+      const turn = existing[i]
+      if (normalizeText(turnPromptText(turn)) === normText &&
+          (turn.status === 'inProgress' || (!turnAnswerText(turn) && answer))) {
+        inProgressIdx = i
+        break
+      }
+    }
     if (inProgressIdx >= 0) {
       const nextTurn = buildImportedTurn(id, entry, existing[inProgressIdx])
       if (turnFingerprint(nextTurn) !== turnFingerprint(existing[inProgressIdx])) {
         existing[inProgressIdx] = nextTurn
-        known.add(`${normText}\u0000${normalized(answer)}`)
+        known.add(`${normText}\u0000${normAns}`)
         updated++
       }
       continue
     }
-    const lastExisting = existing.at(-1)
-    if (lastExisting && lastExisting.status === 'completed' && normalized(turnPromptText(lastExisting)) === normText) {
-      const prevAns = normalized(turnAnswerText(lastExisting))
-      const nextAns = normalized(answer)
-      if (prevAns && nextAns && (nextAns.startsWith(prevAns) || prevAns.startsWith(nextAns))) {
-        const nextTurn = buildImportedTurn(id, entry, lastExisting)
-        if (nextAns.length > prevAns.length && turnFingerprint(nextTurn) !== turnFingerprint(lastExisting)) {
-          existing[existing.length - 1] = nextTurn
-          known.add(`${normText}\u0000${nextAns}`)
-          updated++
-        }
-        continue
+
+    let recentMatchIdx = -1
+    for (let i = existing.length - 1; i >= windowStart; i--) {
+      const prev = existing[i]
+      if (normalizeText(turnPromptText(prev)) !== normText) continue
+      const prevAns = normalizeText(turnAnswerText(prev))
+      if (!normAns && prevAns) {
+        recentMatchIdx = i
+        break
+      }
+      if (prevAns && normAns && answersOverlap(prevAns, normAns)) {
+        recentMatchIdx = i
+        break
       }
     }
-    const key = `${normText}\u0000${normalized(answer)}`
+    if (recentMatchIdx >= 0) {
+      const prev = existing[recentMatchIdx]
+      const prevAns = normalizeText(turnAnswerText(prev))
+      if (normAns.length > prevAns.length) {
+        const nextTurn = buildImportedTurn(id, entry, prev)
+        if (turnFingerprint(nextTurn) !== turnFingerprint(prev)) {
+          existing[recentMatchIdx] = nextTurn
+          known.add(`${normText}\u0000${normAns}`)
+          updated++
+        }
+      }
+      continue
+    }
+
+    const key = `${normText}\u0000${normAns}`
     if (known.has(key)) continue
     known.add(key)
     existing.push(buildImportedTurn(id, entry))
@@ -277,6 +389,41 @@ export async function loadGeminiConversations(state, { run } = {}) {
   let lastDesktopListAt = 0
   let lastSidebarSyncAt = 0
   let sidebarSyncPromise = null
+  let listInFlight = null
+  const bgControllers = new Set()
+  const bgWaiters = new Set()
+  function notifyBgIdle() {
+    if (bgControllers.size > 0) return
+    for (const resolve of bgWaiters) resolve()
+    bgWaiters.clear()
+  }
+  function startBackground() {
+    const controller = new AbortController()
+    bgControllers.add(controller)
+    return {
+      signal: controller.signal,
+      done() {
+        bgControllers.delete(controller)
+        notifyBgIdle()
+      },
+    }
+  }
+  function abortBackground() {
+    for (const controller of bgControllers) controller.abort()
+  }
+  function waitBackground(timeoutMs = 300) {
+    if (bgControllers.size === 0 && !importing && !scanning && !listInFlight) return Promise.resolve()
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer)
+        bgWaiters.delete(finish)
+        resolve()
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      timer.unref?.()
+      bgWaiters.add(finish)
+    })
+  }
   const autoSyncedHistory = new Map()
   const desktopRunning = new Set()
   const pendingHistorySync = new Set()
@@ -289,16 +436,19 @@ export async function loadGeminiConversations(state, { run } = {}) {
   const { follow: baseFollow, notify, onCatalogChange } = createBridgeSubscriptions()
   const watchedThreads = new Map()
   let detailPollTimer = null
-  function syncDetailPolling() {
-    if (watchedThreads.size > 0 && !detailPollTimer && !closed) {
-      detailPollTimer = setInterval(() => {
-        if (watchedThreads.size === 0 || closed) {
-          clearInterval(detailPollTimer)
-          detailPollTimer = null
-          return
-        }
-        if (active || importing || scanning) return
-        void (async () => {
+  let detailPollRunning = false
+  function scheduleDetailPoll() {
+    if (watchedThreads.size === 0 || closed || detailPollTimer || detailPollRunning) return
+    detailPollTimer = setTimeout(() => {
+      detailPollTimer = null
+      if (watchedThreads.size === 0 || closed) return
+      if (active || importing || scanning || listInFlight) {
+        scheduleDetailPoll()
+        return
+      }
+      detailPollRunning = true
+      void (async () => {
+        try {
           const info = await desktopInfo().catch(() => null)
           if (!info || active || importing || scanning || closed) return
           for (const id of watchedThreads.keys()) {
@@ -313,11 +463,19 @@ export async function loadGeminiConversations(state, { run } = {}) {
             autoSyncedHistory.set(id, Date.now())
             await syncHistory(id, { onlyIfSelected: isSelectedActive || Boolean(info.busy) }).catch(() => {})
           }
-        })()
-      }, 2_500)
-      detailPollTimer.unref?.()
-    } else if ((watchedThreads.size === 0 || closed) && detailPollTimer) {
-      clearInterval(detailPollTimer)
+        } finally {
+          detailPollRunning = false
+          scheduleDetailPoll()
+        }
+      })()
+    }, detailPollIntervalMs)
+    detailPollTimer.unref?.()
+  }
+  function syncDetailPolling() {
+    if (watchedThreads.size > 0 && !closed) {
+      scheduleDetailPoll()
+    } else if (detailPollTimer) {
+      clearTimeout(detailPollTimer)
       detailPollTimer = null
     }
   }
@@ -371,26 +529,42 @@ export async function loadGeminiConversations(state, { run } = {}) {
     return { ...turn, items, status: 'inProgress', completedAt: null }
   }
   for (const [id, data] of overrides) {
-    if (data.last?.status !== 'running') continue
-    const endedAt = chatTimestamp()
-    if (data.last.delegated) {
-      update(id, session(id), { last: { ...data.last, status: 'completed', endedAt } })
-      continue
+    const compacted = compactTurns(data.turns)
+    const changes = compacted.removed > 0 ? { turns: compacted.turns } : null
+    if (data.last?.status === 'running') {
+      const endedAt = chatTimestamp()
+      if (data.last.delegated) {
+        update(id, session(id), {
+          ...changes,
+          held: false,
+          last: { ...data.last, status: 'completed', endedAt },
+        })
+        continue
+      }
+      const last = { ...data.last, status: 'interrupted', endedAt, error: '请在 Mac 确认上次发送状态' }
+      const turn = conversationTurn(id, last.id, last.text, last.at)
+      const baseTurns = compacted.turns
+      update(id, session(id), { held: true, last, turns: [...baseTurns, { ...turn, status: last.status, completedAt: chatSeconds(endedAt) }] })
+    } else if (changes) {
+      update(id, session(id), changes)
     }
-    const last = { ...data.last, status: 'interrupted', endedAt, error: '请在 Mac 确认上次发送状态' }
-    const turn = conversationTurn(id, last.id, last.text, last.at)
-    update(id, session(id), { held: true, last, turns: [...data.turns, { ...turn, status: last.status, completedAt: chatSeconds(endedAt) }] })
   }
-  async function start(id) {
-    const row = lookup(id)
-    const [next, ...queue] = row.data.queue
+  async function start(id, direct = null) {
+    const row = direct?.row ?? lookup(id)
+    const [next, ...queue] = direct ? [direct.next, ...(row.data.queue ?? [])] : row.data.queue
     if (!next) return
+    abortBackground()
     const job = { ...next, at: chatTimestamp(), status: 'running' }
     const turn = conversationTurn(id, job.id, job.text, job.at)
     const controller = new AbortController()
     const permissions = geminiPermissionRequests(id, turn.id)
     const current = active = { id, job, turn, permissions, terminate: () => controller.abort() }
-    update(id, row, { queue, last: job, title: row.data.title || job.text.trim().slice(0, 100) })
+    update(id, row, {
+      queue,
+      ...(direct ? { accepted: direct.accepted } : {}),
+      last: job,
+      title: row.data.title || job.text.trim().slice(0, 100),
+    })
     let error = null
     try {
       const imagePaths = (job.images ?? []).map(({ path }) => path).filter(Boolean)
@@ -439,14 +613,45 @@ export async function loadGeminiConversations(state, { run } = {}) {
     })
     kick()
   }
+  function nextQueuedThread() {
+    return [...overrides].filter(([, data]) =>
+      data.queue.length &&
+      !data.held &&
+      !(data.submitted && !data.desktopId) &&
+      !(data.desktopId && desktopRunning.has(data.desktopId))
+    ).sort((a, b) => a[1].queue[0].requestedAt.localeCompare(b[1].queue[0].requestedAt))[0]
+  }
   function kick() {
-    if (closed || active || importing || scanning) return
-    const next = [...overrides].filter(([, data]) => data.queue.length && !data.held && !(data.submitted && !data.desktopId))
-      .sort((a, b) => a[1].queue[0].requestedAt.localeCompare(b[1].queue[0].requestedAt))[0]
-    if (next) void start(next[0]).catch(error => {
+    if (closed || active) return
+    const next = nextQueuedThread()
+    if (!next) return
+    if (importing || scanning || listInFlight) {
+      // Preempt in-flight background list/history/scan so user messages never wait on locks.
+      abortBackground()
+      return
+    }
+    void start(next[0]).catch(error => {
       closed = true
       console.error('Gemini queue suspended:', error.message)
     })
+  }
+  async function startNow(id, row, next, accepted) {
+    if (closed || active) return false
+    if (row.data.submitted && !row.data.desktopId) return false
+    if (row.data.desktopId && desktopRunning.has(row.data.desktopId)) return false
+    if (importing || scanning || listInFlight) {
+      abortBackground()
+      await waitBackground(300)
+    }
+    if (closed || active || importing || scanning || listInFlight) return false
+    const fresh = session(id)
+    if (!fresh || fresh.data.held || fresh.data.queue.length > 0) return false
+    if (fresh.data.desktopId && desktopRunning.has(fresh.data.desktopId)) return false
+    void start(id, { row: fresh, next, accepted }).catch(error => {
+      closed = true
+      console.error('Gemini queue suspended:', error.message)
+    })
+    return active?.id === id
   }
   function prompt(id, requestId, text, images = []) {
     const data = lookup(id).data
@@ -455,7 +660,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       throw Error('Gemini Desktop requires a message or attachment')
     if (data.accepted?.includes(requestId)) return
     if (data.submitted && !data.desktopId) throw Error('请先确认 Mac 上未绑定的 Gemini 对话')
-    return queuePrompt({ lookup, session, update, kick }, id, requestId, text, images)
+    return queuePrompt({ lookup, session, update, kick, startNow }, id, requestId, text, images)
   }
   let available = false
   async function probe() {
@@ -463,66 +668,82 @@ export async function loadGeminiConversations(state, { run } = {}) {
     available = Boolean(state?.trusted && state.running && !state.hidden && state.windows === 1 && state.displayAvailable)
   }
   async function desktopInfo() {
-    const { chats = [], usage, model, models, busy, selected, workspace } = await run('list')
-    if (typeof model === 'string' && model.trim()) discoveredModels.add(model.trim())
-    if (Array.isArray(models)) {
-      for (const entry of models) {
-        if (typeof entry === 'string' && entry.trim()) discoveredModels.add(entry.trim())
-      }
-    }
-    const ids = new Map()
-    for (const { id } of chats) ids.set(id, (ids.get(id) ?? 0) + 1)
-    const uniqueChats = chats.filter(chat => chat.id && chat.title && ids.get(chat.id) === 1)
-    if (typeof selected === 'string' && selected && typeof workspace === 'string') {
-      const chat = uniqueChats.find(item => item.id === selected)
-      workspaceCache.entries.set(selected, {
-        workspace: workspace.trim(),
-        title: chat?.title ?? workspaceCache.entries.get(selected)?.title ?? '',
-        checkedAt: Date.now(),
-      })
-      workspaceCache.save()
-    }
-    const nextRunning = new Set()
-    for (const chat of uniqueChats) {
-      if (chat.running) nextRunning.add(chat.id)
-    }
-    if (busy && typeof selected === 'string' && selected) nextRunning.add(selected)
-    const prevRunning = new Set(desktopRunning)
-    desktopRunning.clear()
-    for (const id of nextRunning) desktopRunning.add(id)
-    for (const [id, data] of overrides) {
-      if (!data.desktopId || active?.id === id) continue
-      const wasRunning = prevRunning.has(data.desktopId)
-      const isNowRunning = desktopRunning.has(data.desktopId)
-      if (wasRunning && !isNowRunning) {
-        pendingHistorySync.add(id)
-        if (data.last?.status === 'running') {
-          update(id, session(id), { last: { ...data.last, status: 'completed', endedAt: chatTimestamp() } })
-        } else {
-          notify(id, true)
-        }
-      } else if (!wasRunning && isNowRunning) {
-        if (data.last?.status !== 'running') {
-          update(id, session(id), {
-            last: { id: randomUUID(), at: chatTimestamp(), text: '', status: 'running', delegated: true },
-          })
-        } else {
-          notify(id, true)
+    if (listInFlight) return await listInFlight
+    const bg = startBackground()
+    listInFlight = (async () => {
+      const { chats = [], usage, model, models, busy, selected, workspace } = await run('list', {}, () => {}, bg.signal)
+      if (typeof model === 'string' && model.trim()) discoveredModels.add(model.trim())
+      if (Array.isArray(models)) {
+        for (const entry of models) {
+          if (typeof entry === 'string' && entry.trim()) discoveredModels.add(entry.trim())
         }
       }
+      const ids = new Map()
+      for (const { id } of chats) ids.set(id, (ids.get(id) ?? 0) + 1)
+      const uniqueChats = chats.filter(chat => chat.id && chat.title && ids.get(chat.id) === 1)
+      if (typeof selected === 'string' && selected && typeof workspace === 'string') {
+        const chat = uniqueChats.find(item => item.id === selected)
+        workspaceCache.entries.set(selected, {
+          workspace: workspace.trim(),
+          title: chat?.title ?? workspaceCache.entries.get(selected)?.title ?? '',
+          checkedAt: Date.now(),
+        })
+        workspaceCache.save()
+      }
+      const nextRunning = new Set()
+      for (const chat of uniqueChats) {
+        if (chat.running) nextRunning.add(chat.id)
+      }
+      if (busy && typeof selected === 'string' && selected) nextRunning.add(selected)
+      const prevRunning = new Set(desktopRunning)
+      desktopRunning.clear()
+      for (const id of nextRunning) desktopRunning.add(id)
+      let anyCompleted = false
+      for (const [id, data] of overrides) {
+        if (!data.desktopId || active?.id === id) continue
+        const wasRunning = prevRunning.has(data.desktopId)
+        const isNowRunning = desktopRunning.has(data.desktopId)
+        if (wasRunning && !isNowRunning) {
+          anyCompleted = true
+          pendingHistorySync.add(id)
+          if (data.last?.status === 'running') {
+            update(id, session(id), {
+              last: { ...data.last, status: 'completed', endedAt: chatTimestamp() },
+              ...(data.last.delegated ? { held: false } : {}),
+            })
+          } else {
+            notify(id, true)
+          }
+        } else if (!wasRunning && isNowRunning) {
+          if (data.last?.status !== 'running') {
+            update(id, session(id), {
+              last: { id: randomUUID(), at: chatTimestamp(), text: '', status: 'running', delegated: true },
+            })
+          } else {
+            notify(id, true)
+          }
+        }
+      }
+      const info = {
+        chats: uniqueChats,
+        model,
+        usage,
+        busy,
+        selected,
+        workspace,
+      }
+      lastDesktopInfo = info
+      lastDesktopInfoAt = Date.now()
+      lastDesktopListAt = lastDesktopInfoAt
+      return info
+    })()
+    try {
+      return await listInFlight
+    } finally {
+      bg.done()
+      listInFlight = null
+      kick()
     }
-    const info = {
-      chats: uniqueChats,
-      model,
-      usage,
-      busy,
-      selected,
-      workspace,
-    }
-    lastDesktopInfo = info
-    lastDesktopInfoAt = Date.now()
-    lastDesktopListAt = lastDesktopInfoAt
-    return info
   }
   async function syncHistory(id, { onlyIfSelected = false } = {}) {
     const row = lookup(id)
@@ -530,8 +751,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
     if (!desktopId) throw Error('该 Gemini 会话尚未绑定桌面对话')
     if (active || importing || scanning) throw Error('请等待当前 Gemini 任务结束')
     importing = true
+    const bg = startBackground()
     try {
-      const history = await run('history', { desktopId, text: '', ...(onlyIfSelected ? { onlyIfSelected: '1' } : {}) })
+      const history = await run('history', { desktopId, text: '', ...(onlyIfSelected ? { onlyIfSelected: '1' } : {}) }, () => {}, bg.signal)
       if (history.desktopId !== desktopId) throw Error('Gemini 会话已切换')
       if (history.skipped)
         return { synced: 0, total: row.data.turns?.length ?? 0, partial: true, skipped: true }
@@ -548,6 +770,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       else notify(id, false)
       return { synced: added + updated, total: turns.length, partial: Boolean(history.partial) }
     } finally {
+      bg.done()
       importing = false
       kick()
     }
@@ -583,6 +806,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
         }
         if (shouldScan && !info.busy && unseen.length > 0 && !active && !importing && !closed) {
           scanning = true
+          const bg = startBackground()
           try {
             let cacheDirty = false
             await run('scan', { desktopIds: unseen, limit: 10 }, event => {
@@ -594,10 +818,11 @@ export async function loadGeminiConversations(state, { run } = {}) {
                 })
                 cacheDirty = true
               }
-            })
+            }, bg.signal)
             if (cacheDirty) workspaceCache.save()
           } catch {
           } finally {
+            bg.done()
             scanning = false
             kick()
           }
@@ -677,6 +902,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     close() {
       closed = true
       syncDetailPolling()
+      abortBackground()
       active?.terminate()
       run.close?.()
     },
@@ -741,7 +967,8 @@ export async function loadGeminiConversations(state, { run } = {}) {
       // every detail read (throttled) to surface new or in-progress desktop turns.
       const needsAutoSync = Boolean(row.data.desktopId) && !row.data.archivedAt
       const lastAutoSync = autoSyncedHistory.get(id) ?? 0
-      if (needsAutoSync && Date.now() - lastAutoSync >= autoSyncIntervalMs && !active && !importing && !scanning) {
+      const hasPendingQueue = Boolean(row.data.queue?.length && !row.data.held)
+      if (needsAutoSync && !hasPendingQueue && Date.now() - lastAutoSync >= autoSyncIntervalMs && !active && !importing && !scanning && !listInFlight) {
         autoSyncedHistory.set(id, Date.now())
         // Only a thread with no local turns may switch the desktop once to fill itself;
         // every later refresh stays read-only unless that chat is already selected.
