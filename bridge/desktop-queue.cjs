@@ -65,7 +65,8 @@ function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
       child.kill();
     }
 
-    child.once("error", close);
+    const unsent = (error) => Object.assign(error instanceof Error ? error : new Error(String(error)), { deliveryUnsent: true });
+    child.once("error", (error) => close(unsent(error)));
     child.stdin.once("error", close);
     child.once("exit", () => close(new Error("Codex queue connection closed.")));
     const reader = createInterface({ input: child.stdout });
@@ -91,13 +92,19 @@ function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
     });
 
     function request(method, params) {
-      if (closed) return Promise.reject(new Error("Codex queue connection closed."));
+      if (closed) return Promise.reject(unsent(new Error("Codex queue connection closed.")));
       clearTimeout(idleTimer);
       const id = ++nextId;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => close(new Error("Codex queue request timed out.")), 8_000);
         pending.set(id, { resolve, reject, timer });
-        child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+        try {
+          child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+        } catch (error) {
+          pending.delete(id);
+          clearTimeout(timer);
+          reject(unsent(error));
+        }
       });
     }
 
@@ -106,6 +113,8 @@ function createQueueClient({ command = desktopCodex, env = process.env } = {}) {
       capabilities: { experimentalApi: true },
     }).then(() => {
       child.stdin.write('{"method":"initialized"}\n');
+    }).catch((error) => {
+      throw unsent(error);
     });
     ready.catch(() => {});
     return { child, ready, request, close: (error) => { reader.close(); close(error); } };
@@ -350,7 +359,10 @@ function installDesktopQueueRoutes(app, { queue = createDesktopQueue() } = {}) {
       return c.json(await action());
     } catch (error) {
       if (error instanceof SubmissionConflict) return c.json({ error: error.message }, 409);
-      if (error instanceof QueueConflict || /queued submission not found/i.test(error.message)) {
+      if (error instanceof QueueConflict) {
+        return c.json({ error: error.message || queueChanged }, 409);
+      }
+      if (/queued submission not found/i.test(error.message)) {
         return c.json({ error: queueChanged }, 409);
       }
       if (/thread not found|thread .* is archived|ephemeral thread|user message queue is unavailable/i.test(error.message)) {
