@@ -45,6 +45,11 @@ test("createSessionStore ignores unusable files and persists new sessions atomic
   store.save("test:" + broken, { cwd: "/workspace", queue: [], createdAt: at, updatedAt: at });
   const reloaded = createSessionStore(options);
   assert.equal(reloaded.overrides.get("test:" + broken).cwd, "/workspace");
+
+  const turns = [{ id: "turn-1", items: [{ type: "userMessage", content: [{ type: "text", text: "hi" }] }] }];
+  store.save("test:" + broken, { cwd: "/workspace", queue: [], createdAt: at, updatedAt: at, turns });
+  const reloadedWithTurns = createSessionStore(options);
+  assert.deepEqual(reloadedWithTurns.overrides.get("test:" + broken).turns, turns);
 });
 
 test("bounded detail pages keep only the requested turns and page back by cursor", async () => {

@@ -48,14 +48,27 @@ export function conversationTurn(id, itemId, text, at) {
 }
 
 // One JSON document per bridge thread, written atomically under a private state directory.
+// Large turn histories are stored in a companion `.turns.json` file written only when `turns` changes.
 export function createSessionStore({ directory, prefix, isId, onSave }) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const overrides = new Map()
+  const savedTurns = new Map()
   for (const file of readdirSync(directory, { withFileTypes: true })) {
+    if (!file.isFile() || !file.name.endsWith('.json') || file.name.endsWith('.turns.json')) continue
     const id = file.name.slice(0, -5)
-    if (!file.isFile() || !file.name.endsWith('.json') || !isId(id)) continue
+    if (!isId(id)) continue
     const data = parseLine(readFileSync(join(directory, file.name), 'utf8'))
     if (data && typeof data.cwd === 'string' && isAbsolute(data.cwd) && Array.isArray(data.queue)) {
+      const turnsFile = join(directory, id + '.turns.json')
+      let turns = data.turns
+      try {
+        const externalTurns = parseLine(readFileSync(turnsFile, 'utf8'))
+        if (Array.isArray(externalTurns)) turns = externalTurns
+      } catch {}
+      if (Array.isArray(turns)) {
+        data.turns = turns
+        savedTurns.set(prefix + id, turns)
+      }
       overrides.set(prefix + id, data)
     }
   }
@@ -63,9 +76,22 @@ export function createSessionStore({ directory, prefix, isId, onSave }) {
   return {
     overrides,
     save(id, data) {
-      const target = join(directory, sessionId(id) + '.json')
+      const sid = sessionId(id)
+      const target = join(directory, sid + '.json')
       const temporary = target + '.tmp'
-      writeFileSync(temporary, JSON.stringify(data), { mode: 0o600 })
+      let payload = data
+      if (Array.isArray(data?.turns)) {
+        const { turns, ...meta } = data
+        payload = meta
+        if (turns !== savedTurns.get(id)) {
+          const turnsTarget = join(directory, sid + '.turns.json')
+          const turnsTemp = turnsTarget + '.tmp'
+          writeFileSync(turnsTemp, JSON.stringify(turns), { mode: 0o600 })
+          renameSync(turnsTemp, turnsTarget)
+          savedTurns.set(id, turns)
+        }
+      }
+      writeFileSync(temporary, JSON.stringify(payload), { mode: 0o600 })
       renameSync(temporary, target)
       overrides.set(id, data)
       onSave?.()
