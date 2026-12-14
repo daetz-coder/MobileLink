@@ -4,11 +4,11 @@
 
 ## 2026-12-14
 
-**版本：2.5.0-pre.1（首个开源预览版，开发版本，非正式稳定版）**
+**版本：2.5.0（首个正式开源版本）**
 
 - 全新中英文 README（默认英文，`README.zh-CN.md` 为中文），使用脱敏英文演示数据重新截图并移除视频演示；同步更新 GitHub Pages。
 - 手机端 Gemini 图标改为与其他引擎一致的单色图标。
-- 以 pre-release 发布于 GitHub Releases；一键安装脚本默认读取 `latest`，安装预览版请设置 `MOBILELINK_RELEASE_BASE`。
+- 移除移动端硬编码默认中转地址、上游 `ascAppId` 及未脱敏截图，加固 `.gitignore`，正式发布于 GitHub Releases `latest`。
 
 
 **版本：2.4.8（桥接性能优化与稳定性修复）**

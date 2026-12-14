@@ -4,11 +4,11 @@
   <p><strong>Continue your Mac coding agent sessions, queues, and code reviews from your phone.</strong></p>
   <p><strong>English</strong> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a></p>
   <p>
-    <a href="https://github.com/daetz-coder/MobileLink/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?labelColor=263d33"></a>
-    <a href="#quick-start"><img alt="Host macOS" src="https://img.shields.io/badge/Host-macOS%20%7C%20Node%2022.15%2B-dde8da?labelColor=263d33"></a>
-    <a href="#quick-start"><img alt="Mobile clients" src="https://img.shields.io/badge/Mobile-Android%20APK%20%7C%20iOS%20Source-dde8da?labelColor=263d33"></a>
+    <a href="https://github.com/daetz-coder/MobileLink/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?include_prereleases&labelColor=263d33"></a>
+    <a href="#quick-start"><img alt="Host macOS" src="https://img.shields.io/badge/macOS-Node%2022%2B-dde8da?labelColor=263d33"></a>
+    <a href="#quick-start"><img alt="Mobile clients" src="https://img.shields.io/badge/Mobile-Android%20%7C%20iOS-dde8da?labelColor=263d33"></a>
     <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-e8d9c8?labelColor=54463a"></a>
-    <a href="#contributing"><img alt="Issues and PRs" src="https://img.shields.io/badge/Contribute-Issues%20%26%20PRs-dce7ee?labelColor=334a60"></a>
+    <a href="#contributing"><img alt="Issues and PRs" src="https://img.shields.io/badge/Issues%20%26%20PRs-Welcome-dce7ee?labelColor=334a60"></a>
   </p>
   <p>
     <a href="#quick-start">Quick Start</a> ·
@@ -73,9 +73,6 @@ MobileLink bridges your Mac's local coding agents to a native mobile client. You
 3. **Pair your phone with your Mac**
 
    Open **Settings → Manage environments → +** in the app, enter your route URL (LAN HTTPS, Tailscale Serve, cloud relay, or SSH tunnel), and paste the pairing key from `~/.mobilelink/pairing-key` on your Mac.
-
-> **Pre-release:** `2.5.0-pre.1` is a development preview, not a stable release. GitHub's `latest` URL skips pre-releases, so install it with:
-> `MOBILELINK_RELEASE_BASE=https://github.com/daetz-coder/MobileLink/releases/download/v2.5.0-pre.1 bash install.sh` (download `install.sh` from the same release).
 
 For Tailscale Serve, reverse proxy, push notifications, service restart/uninstall, and troubleshooting, see the [Setup & Operations Guide (ZH)](docs/setup.md).
 

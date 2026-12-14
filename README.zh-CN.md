@@ -4,11 +4,11 @@
   <p><strong>在手机上接续 Mac 上的多个开发 Agent 会话、待办队列与代码审阅。</strong></p>
   <p><a href="README.md" lang="en">English</a> · <strong>简体中文</strong></p>
   <p>
-    <a href="https://github.com/daetz-coder/MobileLink/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?labelColor=263d33"></a>
-    <a href="#快速开始"><img alt="Mac 宿主环境" src="https://img.shields.io/badge/Host-macOS%20%7C%20Node%2022.15%2B-dde8da?labelColor=263d33"></a>
-    <a href="#快速开始"><img alt="移动端" src="https://img.shields.io/badge/Mobile-Android%20APK%20%7C%20iOS%20%E6%BA%90%E7%A0%81-dde8da?labelColor=263d33"></a>
+    <a href="https://github.com/daetz-coder/MobileLink/releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?include_prereleases&labelColor=263d33"></a>
+    <a href="#快速开始"><img alt="Mac 宿主环境" src="https://img.shields.io/badge/macOS-Node%2022%2B-dde8da?labelColor=263d33"></a>
+    <a href="#快速开始"><img alt="移动端" src="https://img.shields.io/badge/Mobile-Android%20%7C%20iOS-dde8da?labelColor=263d33"></a>
     <a href="LICENSE"><img alt="MIT 许可" src="https://img.shields.io/badge/License-MIT-e8d9c8?labelColor=54463a"></a>
-    <a href="#参与贡献"><img alt="问题反馈与 PR" src="https://img.shields.io/badge/Contribute-Issues%20%26%20PRs-dce7ee?labelColor=334a60"></a>
+    <a href="#参与贡献"><img alt="问题反馈与 PR" src="https://img.shields.io/badge/Issues%20%26%20PRs-Welcome-dce7ee?labelColor=334a60"></a>
   </p>
   <p>
     <a href="#快速开始">快速开始</a> ·
@@ -73,9 +73,6 @@ MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生手机客户端。
 3. **配对连接**
 
    在手机 App 打开「**设置 → 管理环境 → ＋**」，填写你的连接地址（局域网 HTTPS、Tailscale Serve、云服务器中转或 SSH 隧道），并输入 Mac 上 `~/.mobilelink/pairing-key` 中的配对码即可使用。
-
-> **预览版说明：** `2.5.0-pre.1` 为开发预览版，非正式稳定版。GitHub 的 `latest` 链接不会指向预览版，请从同一 Release 下载 `install.sh` 后运行：
-> `MOBILELINK_RELEASE_BASE=https://github.com/daetz-coder/MobileLink/releases/download/v2.5.0-pre.1 bash install.sh`
 
 关于 Tailscale Serve、反向代理、锁屏通知、服务重启/卸载以及常见问题排查，请查阅 [配置与运维指南](docs/setup.md)。
 
