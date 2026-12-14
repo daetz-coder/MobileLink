@@ -291,19 +291,34 @@ export function HomeScreen(props: HomeScreenProps) {
   };
   // Status-bar, accessibility and programmatic scrolls bypass the gate; activate visible rows after settling.
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastScrollAtRef = useRef(0);
+  const pendingScrollOffsetRef = useRef<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
+  const scheduleScrollSettle = () => {
+    if (activationTimerRef.current !== undefined) return;
+    const poll = () => {
+      const remaining = 180 - (Date.now() - lastScrollAtRef.current);
+      if (remaining > 0) {
+        activationTimerRef.current = setTimeout(poll, remaining);
+        return;
+      }
+      activationTimerRef.current = undefined;
+      if (workspace && pendingScrollOffsetRef.current !== null) {
+        workspace.recordScrollOffset("threads", pendingScrollOffsetRef.current);
+        pendingScrollOffsetRef.current = null;
+      }
+      activateVisibleRows(listRef.current?.getState().data ?? []);
+    };
+    activationTimerRef.current = setTimeout(poll, 180);
+  };
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (workspace)
-      workspace.recordScrollOffset(
-        "threads",
-        Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
-      );
-    clearTimeout(activationTimerRef.current);
-    activationTimerRef.current = setTimeout(
-      () => activateVisibleRows(listRef.current?.getState().data ?? []),
-      200,
+    lastScrollAtRef.current = Date.now();
+    pendingScrollOffsetRef.current = Math.max(
+      0,
+      event.nativeEvent.contentOffset.y + contentTopInset,
     );
+    scheduleScrollSettle();
   };
   const trackListTouches = (event: GestureResponderEvent, started: boolean) => {
     const { changedTouches, touches } = event.nativeEvent;

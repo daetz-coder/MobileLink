@@ -40,7 +40,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   const visits = state ? threadVisits(state) : null;
   const environment = {
     environmentId: "mobilecodex-" + createHash("sha256").update(key).digest("hex").slice(0, 16),
-    label: hostname().replace(/\.local$/i, "") || "Mac",
+    label: process.env.MOBILELINK_HOST_LABEL?.trim() || hostname().replace(/\.local$/i, "") || "Mac",
     platform: { os: process.platform, arch: process.arch },
     serverVersion: "0.1.0",
     orchestrationProtocolVersion: 2,

@@ -1,6 +1,6 @@
 # MobileLink 配置与运维指南
 
-[返回项目首页](../README.md)
+[返回项目首页（中文）](../README.zh-CN.md) · [English README](../README.md)
 
 以下命令从仓库根目录执行，另有说明的除外。
 
@@ -72,11 +72,11 @@ bash tools/uninstall-mac.sh --purge-state
 curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/uninstall-mac.sh | bash
 ```
 
-使用桥接包时，在解压目录把上面命令中的 `tools/` 换成当前目录，即 `bash uninstall-mac.sh`。
+使用桥接包时，在解压目录把上面命令中的 `tools/` 换成当前目录，即 `bash uninstall-mac.sh`。重复运行 `install-mac.sh` 升级时会自动 `bootout` / `bootstrap` 重载 LaunchAgent，并在 plist 中注入 Homebrew 与 `~/.local/bin` 的 `PATH`。
 
 ## 构建与运行
 
-使用 Node 24 和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support 并启动登录服务；使用桥接包时在解压目录运行 `bash install-mac.sh`。开发时可设置 PORT、PUBLIC_ORIGIN 和 `MOBILELINK_STATE` 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
+使用 Node 22.15+（推荐 Node 24）和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support 并启动登录服务；使用桥接包时在解压目录运行 `bash install-mac.sh`。开发时可设置 PORT、PUBLIC_ORIGIN 和 `MOBILELINK_STATE` 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
 
 ## 来源
 

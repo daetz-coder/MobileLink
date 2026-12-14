@@ -75,13 +75,15 @@ export function HighlightedCodeBlock(props: {
         const separator = lineIndex > 0 ? "\n" : "";
         return [
           separator,
-          ...line.map(({ token, start }) => {
-            return (
-              <Text key={start} style={token.color ? { color: token.color } : undefined}>
+          ...line.map(({ token, start }) =>
+            token.color ? (
+              <Text key={start} style={{ color: token.color }}>
                 {token.content}
               </Text>
-            );
-          }),
+            ) : (
+              token.content
+            ),
+          ),
         ];
       }) ?? code}
     </Text>

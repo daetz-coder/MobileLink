@@ -2,6 +2,17 @@
 
 按日期记录 MobileLink 的版本更新，最新条目在最上方。
 
+## 2026-12-14
+
+**版本：2.4.8（桥接性能优化与稳定性修复）**
+
+- **性能优化**：限制并发 turn 列表请求上限为 6；合并 Git 仓库探测与缓存 ref 列表；跳过引用未变的投影增量工作；防抖 `thread-visits` 已读水位线写入；批量读取 Gemini AX 属性并在空闲时跳过用量扫描；缓存旧版队列读取与空闲线程计数；按分钟桶缓存用量日期格式化；无活跃任务时退避推送轮询。
+- **稳定性与边界修复**：
+  - `bridge/antigravity-conversations.mjs` 的 `conversationMeta` 缓存键纳入 `.db-wal`，并修复 `startWatching` / `close()` 在异步恢复后泄漏 `FSWatcher` 与定时器的问题；同步修复 `bridge/claude-conversations.mjs`、`bridge/gemini-desktop.mjs` 与 `bridge/t3-connection.mjs` 的停用/重连竞态。
+  - `bridge/thread-git-review.mjs` 支持无提交的空仓库（unborn `HEAD`）；`bridge/desktop-queue.cjs` 与 `bridge/thread-visits.mjs` 修复 SQLite 句柄清理与异步持久化竞态。
+  - `bridge/gemini-mac-ax.swift` 补齐 `history` 校验、移除强制解包并修复取消与完成竞态；补齐多处空值/数组守卫及 `bridge/task-push.mjs` 原型键隔离。
+- **安装与打包脚本**：`tools/install-mac.sh` 在清理旧文件前校验 `node` 路径、向 plist 注入 `EnvironmentVariables.PATH` 并使用 `bootout` / `bootstrap` 重载 LaunchAgent；`tools/distribution/build-bridge.sh` 修复未设置 `MOBILELINK_VERSION` 时的 `set -u` 报错。
+
 ## 2026-12-13
 
 **版本：2.4.8（Gemini Desktop 运行态实时同步与轮询优化）**

@@ -454,8 +454,12 @@ function isTableDelimiterRow(line: string): boolean {
     .every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
+// Fast pre-check before splitting a streaming message into lines.
+const TABLE_DELIMITER_LINE_HINT =
+  /^[ \t>]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/m;
+
 function mayHaveTableUnderText(markdown: string): boolean {
-  if (!markdown.includes("|")) return false;
+  if (!markdown.includes("|") || !TABLE_DELIMITER_LINE_HINT.test(markdown)) return false;
   const lines = markdown.split(/\r\n|\r|\n/);
   for (let index = 2; index < lines.length; index += 1) {
     if (isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!)) return true;
@@ -694,7 +698,12 @@ export function markdownWithTextDirection(markdown: string): string {
 }
 
 export function mobileMarkdownBlocks(markdown: string) {
-  if (!markdown.includes("|") || !markdown.split(/\r\n|\r|\n/).some(isTableDelimiterRow)) return null;
+  if (
+    !markdown.includes("|") ||
+    !TABLE_DELIMITER_LINE_HINT.test(markdown) ||
+    !markdown.split(/\r\n|\r|\n/).some(isTableDelimiterRow)
+  )
+    return null;
   const [, source] = splitLeadingBom(markdown);
   const root = parser.parse(source) as Root;
   const tables = root.children.filter((node) => node.type === "table");

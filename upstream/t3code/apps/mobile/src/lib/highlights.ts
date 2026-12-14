@@ -127,18 +127,32 @@ function withOffsets(code: string, lines: HighlightedLines): SyntaxToken[][] {
   });
 }
 
-/** Pairs each token with its start in the lines joined by "\n", a stable React key. */
+/** Pairs each token with its start in the lines joined by "\n", merging adjacent same-color runs to minimize nested <Text> nodes. */
 export function withTokenStarts(
   lines: HighlightedLines,
 ): ReadonlyArray<ReadonlyArray<{ readonly token: HighlightedToken; readonly start: number }>> {
   let offset = 0;
   return lines.map((line, index) => {
     if (index > 0) offset += 1;
-    return line.map((token) => {
+    const merged: Array<{ readonly token: HighlightedToken; readonly start: number }> = [];
+    for (const token of line) {
       const start = offset;
       offset += token.content.length;
-      return { token, start };
-    });
+      const previous = merged.at(-1);
+      if (previous && previous.token.color === token.color) {
+        merged[merged.length - 1] = {
+          start: previous.start,
+          token: {
+            content: previous.token.content + token.content,
+            color: previous.token.color,
+            fontStyle: previous.token.fontStyle,
+          },
+        };
+      } else {
+        merged.push({ token, start });
+      }
+    }
+    return merged;
   });
 }
 

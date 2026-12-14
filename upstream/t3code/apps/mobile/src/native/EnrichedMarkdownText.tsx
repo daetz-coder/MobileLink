@@ -56,6 +56,8 @@ import {
   enrichedLinkVariantPattern,
 } from "../lib/enrichedLinkPresentation";
 
+const EMPTY_FILE_HREFS: ReadonlySet<string> = new Set();
+
 function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
   dark: boolean,
@@ -273,6 +275,15 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   );
 }
 
+// Cells without inline Markdown, links, HTML, math, or file paths render as lightweight text
+// instead of mounting a full native EnrichedMarkdownText view per table cell.
+const RICH_TABLE_CELL_SYNTAX =
+  /[`*_\[\]<>\\~$|]|\r|\n|https?:\/\/|mailto:|\/(?:[\w.-]+\/)+[\w.-]+|&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/i;
+
+function isPlainTableCell(cell: string, textLinkRegex: RegExp | null): boolean {
+  return cell.length === 0 || (!RICH_TABLE_CELL_SYNTAX.test(cell) && !textLinkRegex?.test(cell));
+}
+
 function MobileMarkdownTable({
   content,
   rows,
@@ -284,6 +295,23 @@ function MobileMarkdownTable({
   const insets = useSafeAreaInsets();
   const [expanded, setExpanded] = useState(false);
   const wide = Math.max(...rows.map((row) => row.length)) > 2;
+  // Plain cells still need the enriched pass when they name a skill or model, so the link pill survives.
+  const textLinkRegex = useMemo(
+    () => enrichedTextLinkRegex(content.skills, content.models),
+    [content.skills, content.models],
+  );
+  const cellTextStyle = {
+    color: content.textStyle.color,
+    fontFamily: content.textStyle.fontFamily,
+    fontSize: content.textStyle.fontSize,
+    lineHeight: content.textStyle.lineHeight,
+  };
+  const headerTextStyle = {
+    ...cellTextStyle,
+    color: content.textStyle.strongColor,
+    fontFamily: content.textStyle.boldFontFamily,
+    fontWeight: "bold" as const,
+  };
   return (
     <View className="my-2 min-w-0">
       <View className="mb-1 flex-row flex-wrap items-center justify-between gap-x-3">
@@ -307,18 +335,27 @@ function MobileMarkdownTable({
                 index === 0 ? "flex-row bg-grouped-card" : "flex-row border-t border-border-subtle"
               }
             >
-              {rows[0]?.map((_, column) => (
-                <View
-                  key={column}
-                  className={
-                    column === 0
-                      ? "min-w-0 flex-1 px-2 py-2"
-                      : "min-w-0 flex-[2] border-l border-border-subtle px-2 py-2"
-                  }
-                >
-                  <EnrichedMarkdownBody {...content} markdown={row[column] ?? ""} />
-                </View>
-              ))}
+              {rows[0]?.map((_, column) => {
+                const cell = row[column] ?? "";
+                return (
+                  <View
+                    key={column}
+                    className={
+                      column === 0
+                        ? "min-w-0 flex-1 px-2 py-2"
+                        : "min-w-0 flex-[2] border-l border-border-subtle px-2 py-2"
+                    }
+                  >
+                    {isPlainTableCell(cell, textLinkRegex) ? (
+                      <AppText selectable style={index === 0 ? headerTextStyle : cellTextStyle}>
+                        {cell}
+                      </AppText>
+                    ) : (
+                      <EnrichedMarkdownBody {...content} markdown={cell} />
+                    )}
+                  </View>
+                );
+              })}
             </View>
           ))}
         </View>
@@ -390,12 +427,14 @@ function EnrichedMarkdownBody(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { markdown, fileHrefs } = useMemo(() => {
-    if (!fileEmbedLabel) {
+    // Fast path: when there are no image/file embeds (`![`), merge inline file linking and
+    // table breaks into a single AST pass instead of parsing the full document twice.
+    if (!fileEmbedLabel || !props.markdown.includes("![")) {
       return {
         markdown: markdownWithTextDirection(
           markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
         ),
-        fileHrefs: new Set<string>(),
+        fileHrefs: EMPTY_FILE_HREFS,
       };
     }
     const content = markdownWithInlineFileLinks(
@@ -421,14 +460,18 @@ function EnrichedMarkdownBody(props: SelectableMarkdownTextProps) {
     () => enrichedTextLinkRegex(props.skills, props.models),
     [props.skills, props.models],
   );
+  const globalTextLinkRegex = useMemo(
+    () => (textLinkRegex ? new RegExp(textLinkRegex.source, "gu") : null),
+    [textLinkRegex],
+  );
   // Recognized text links are added as the text is drawn, so
   // onLinksChange never reports them. Joined so a streaming tick keeps the value.
   const textLinkKey = useMemo(
     () =>
-      textLinkRegex
-        ? [...new Set(markdown.match(new RegExp(textLinkRegex.source, "gu")) ?? [])].join("\n")
+      globalTextLinkRegex
+        ? [...new Set(markdown.match(globalTextLinkRegex) ?? [])].join("\n")
         : "",
-    [markdown, textLinkRegex],
+    [markdown, globalTextLinkRegex],
   );
   const linkUrls = textLinkKey
     ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]

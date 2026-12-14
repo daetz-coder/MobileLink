@@ -644,24 +644,23 @@
       </p>
       <div class="hero-cta">
         <a class="btn btn-blue" href="#downloads" data-i18n="hero_btn_dl">下载安装包</a>
-        <a class="text-link" href="showcase/tour/tour.mp4" data-i18n="hero_btn_video">观看演示短片 &rsaquo;</a>
+        <a class="text-link" href="#quickstart" data-i18n="hero_btn_qs">快速开始 &rsaquo;</a>
       </div>
 
       <div class="showcase-stage">
         <div class="iphone-frame">
           <div class="iphone-island" aria-hidden="true"></div>
           <div class="iphone-screen">
-            <img id="previewImg" src="showcase/privacy-demo/01-project-agents.png" alt="MobileLink App Screen">
+            <img id="previewImg" src="showcase/screenshots/01-chats.png" alt="MobileLink App Screen">
           </div>
         </div>
 
         <div class="segmented" role="tablist" aria-label="界面切换">
-          <button class="seg-btn active" type="button" data-img="showcase/privacy-demo/01-project-agents.png" data-cap-zh="同一项目页查看 Codex、Claude Code 与 Antigravity 的进度、排队数与子代理。" data-cap-en="View Codex, Claude Code, and Antigravity progress, queues, and subagents in one project." data-i18n="tab_1">项目总览</button>
-          <button class="seg-btn" type="button" data-img="showcase/privacy-demo/03-edit-queue.png" data-cap-zh="上一条还在运行，已排进队列的下一条 Codex 指令可在执行前随时修改或撤回。" data-cap-en="Edit or cancel queued Codex prompts on your phone before execution begins." data-i18n="tab_2">队列编辑</button>
-          <button class="seg-btn" type="button" data-img="showcase/privacy-demo/09-code-diff.png" data-cap-zh="直接在手机端核对 Git 差异，并一键带着分支与报告交给另一个 Agent 复核。" data-cap-en="Inspect Git diffs on mobile and hand off branches and reports to another agent." data-i18n="tab_3">代码差异</button>
-          <button class="seg-btn" type="button" data-img="showcase/privacy-demo/08-connection-options.png" data-cap-zh="支持局域网 HTTPS、Tailscale 私网、云服务器中转与 SSH 隧道四种连接线路。" data-cap-en="Connect via LAN HTTPS, Tailscale, cloud relay, or SSH tunnel with prioritized fallback routes." data-i18n="tab_4">连接线路</button>
+          <button class="seg-btn active" type="button" data-img="showcase/screenshots/01-chats.png" data-cap-zh="同一项目页查看 Codex、Claude Code、Antigravity 与 Gemini Desktop 的进度与排队数。" data-cap-en="View Codex, Claude Code, Antigravity, and Gemini Desktop progress and queues in one project." data-i18n="tab_1">项目总览</button>
+          <button class="seg-btn" type="button" data-img="showcase/screenshots/02-recent.png" data-cap-zh="集中追踪运行中、待验收与近期活跃的任务状态与耗时。" data-cap-en="Track in-progress, ready-for-review, and recently active tasks with live durations." data-i18n="tab_2">最近任务</button>
+          <button class="seg-btn" type="button" data-img="showcase/screenshots/03-settings.png" data-cap-zh="管理已配对的 Mac 设备、后台同步、Token 用量与外观语言。" data-cap-en="Manage paired Mac environments, background sync, usage, appearance, and language." data-i18n="tab_3">环境与设置</button>
         </div>
-        <p class="stage-caption" id="stageCaption">同一项目页查看 Codex、Claude Code 与 Antigravity 的进度、排队数与子代理。</p>
+        <p class="stage-caption" id="stageCaption">同一项目页查看 Codex、Claude Code、Antigravity 与 Gemini Desktop 的进度与排队数。</p>
       </div>
     </section>
 
@@ -880,6 +879,7 @@
               <ul class="release-points">
                 <li data-i18n="cl_248_p1">Mac 侧栏直接识别「进行中」对话与停止按钮状态，桌面端主动发起的任务在手机会话列表中同步显示为运行中。</li>
                 <li data-i18n="cl_248_p2">手机正在查看的 Gemini 会话按 2.5 秒轮询刷新思考摘要与计划步骤，桌面完成后自动拉取最终回复并原地补齐。</li>
+                <li data-i18n="cl_248_p3">优化并发查询、Git 探测/空仓库支持与 Antigravity WAL 缓存，修复多处监听泄漏与异步竞态，并加固 install-mac.sh 服务重载与 PATH 注入。</li>
               </ul>
             </div>
           </article>
@@ -1000,13 +1000,6 @@
             </div>
             <span class="dir-chevron">&rsaquo;</span>
           </a>
-          <a class="dir-card" href="showcase/tour/tour.mp4">
-            <div>
-              <strong data-i18n="dir_3_t">演示短片</strong>
-              <span data-i18n="dir_3_d">55.5 秒实机操作演示</span>
-            </div>
-            <span class="dir-chevron">&rsaquo;</span>
-          </a>
           <a class="dir-card" href="https://github.com/daetz-coder/MobileLink/blob/HEAD/docs/setup.md">
             <div>
               <strong data-i18n="dir_4_t">连接与配置指南</strong>
@@ -1058,11 +1051,10 @@
           hero_title: "Mac 上的开发 Agent，现在随身同行。",
           hero_sub: "将 Mac 上运行的 Codex、Claude Code、Antigravity 与 Gemini Desktop 会话、审批与待办队列无缝带到手机上。",
           hero_btn_dl: "下载安装包",
-          hero_btn_video: "观看演示短片 ›",
+          hero_btn_qs: "快速开始 ›",
           tab_1: "项目总览",
-          tab_2: "队列编辑",
-          tab_3: "代码差异",
-          tab_4: "连接线路",
+          tab_2: "最近任务",
+          tab_3: "环境与设置",
           dl_title: "选择你的版本",
           dl_sub: "所有稳定构建均发布于 GitHub Releases，免注册配对码直连你的 Mac。",
           dl_android_t: "Android 客户端",
@@ -1108,6 +1100,7 @@
           cl_248_t: "Gemini Desktop 运行态实时同步与轮询优化",
           cl_248_p1: "Mac 侧栏直接识别「进行中」对话与停止按钮状态，桌面端主动发起的任务在手机会话列表中同步显示为运行中。",
           cl_248_p2: "手机正在查看的 Gemini 会话按 2.5 秒轮询刷新思考摘要与计划步骤，桌面完成后自动拉取最终回复并原地补齐。",
+          cl_248_p3: "优化并发查询、Git 探测/空仓库支持与 Antigravity WAL 缓存，修复多处监听泄漏与异步竞态，并加固 install-mac.sh 服务重载与 PATH 注入。",
           cl_0_badge: "2.4.7",
           cl_0_t: "Gemini Desktop 接入与实时同步",
           cl_0_p1: "新增 Gemini Desktop 第四引擎：按挂载文件夹自动同步侧栏会话，导入桌面历史，并支持队列插队、模型切换与桌面审批。",
@@ -1161,11 +1154,10 @@
           hero_title: "Your Mac coding agents, now in your pocket.",
           hero_sub: "Bring your Mac Codex, Claude Code, Antigravity, and Gemini Desktop sessions, approvals, and prompt queues to your phone.",
           hero_btn_dl: "Download",
-          hero_btn_video: "Watch walkthrough ›",
-          tab_1: "Overview",
-          tab_2: "Edit Queue",
-          tab_3: "Git Diff",
-          tab_4: "Routes",
+          hero_btn_qs: "Quick Start ›",
+          tab_1: "Chats",
+          tab_2: "Recent",
+          tab_3: "Settings",
           dl_title: "Choose your download",
           dl_sub: "All stable builds are published on GitHub Releases. Pair directly with your Mac using a key.",
           dl_android_t: "Android Client",
@@ -1211,6 +1203,7 @@
           cl_248_t: "Gemini Desktop live run tracking & polling",
           cl_248_p1: "Reads in-progress sidebar labels and active stop buttons on Mac so desktop-initiated Gemini runs appear as running on your phone.",
           cl_248_p2: "Watched Gemini threads poll every 2.5 seconds for live progress and automatically pull and merge the final reply once the desktop finishes.",
+          cl_248_p3: "Improved bridge concurrency, Git probing/unborn HEAD support, and Antigravity WAL caching; fixed watcher/SQLite/persistence races and hardened install-mac.sh LaunchAgent reloads and PATH injection.",
           cl_0_badge: "2.4.7",
           cl_0_t: "Gemini Desktop engine & live sync",
           cl_0_p1: "Added Gemini Desktop as the fourth engine, syncing sidebar chats by mounted folder, importing desktop history, and supporting queue steering, model switching, and desktop approvals.",

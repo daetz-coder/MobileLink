@@ -167,6 +167,25 @@ async function createDesktopThread(
   return result;
 }
 
+async function fetchGeminiDesktopChats(
+  baseUrl: string,
+  token: string,
+): Promise<{
+  readonly chats: DesktopChat[];
+  readonly model?: string;
+  readonly busy?: boolean;
+  readonly usage?: { readonly session?: number; readonly weekly?: number };
+}> {
+  const response = await fetch(new URL("/api/mobilecodex/gemini/chats", baseUrl).href, {
+    headers: { Authorization: "Bearer " + token },
+  });
+  const body = await response.json();
+  if (!response.ok || !Array.isArray(body.chats)) {
+    throw new Error(body.error || "Gemini Desktop unavailable");
+  }
+  return body;
+}
+
 type ReviewDraft = { readonly text: string; readonly engine: ChatEngine; readonly source: string };
 
 export function NewTaskProjectRouteScreen({
@@ -210,25 +229,30 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
     if (!connection?.bearerToken || busy) return;
     setBusy(true);
     setError("");
-    try {
-      const response = await fetch(new URL("/api/mobilecodex/gemini/chats", connection.httpBaseUrl).href, {
-        headers: { Authorization: "Bearer " + connection.bearerToken },
-      });
-      const body = await response.json();
-      if (!response.ok || !Array.isArray(body.chats)) throw Error(body.error || "Gemini Desktop unavailable");
-      setDesktopInfo([
-        body.model,
-        body.busy ? (zh ? "正在生成" : "Generating") : "",
-        typeof body.usage?.session === "number" ? (zh ? "当前用量 " : "Session ") + body.usage.session + "%" : "",
-        typeof body.usage?.weekly === "number" ? (zh ? "每周用量 " : "Weekly ") + body.usage.weekly + "%" : "",
-      ].filter(Boolean).join(" · "));
-      setDesktopChats(body.chats);
-      openPicker("desktop");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Gemini Desktop unavailable");
-    } finally {
-      setBusy(false);
-    }
+    await fetchGeminiDesktopChats(connection.httpBaseUrl, connection.bearerToken).then(
+      (body) => {
+        setDesktopInfo(
+          [
+            body.model,
+            body.busy ? (zh ? "正在生成" : "Generating") : "",
+            typeof body.usage?.session === "number"
+              ? (zh ? "当前用量 " : "Session ") + body.usage.session + "%"
+              : "",
+            typeof body.usage?.weekly === "number"
+              ? (zh ? "每周用量 " : "Weekly ") + body.usage.weekly + "%"
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+        setDesktopChats(body.chats);
+        openPicker("desktop");
+      },
+      (cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : "Gemini Desktop unavailable");
+      },
+    );
+    setBusy(false);
   }
   const models =
     config?.providers?.find((provider) => provider.instanceId === providerIds[activeEngine])

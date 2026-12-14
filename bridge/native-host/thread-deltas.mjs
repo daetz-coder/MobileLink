@@ -102,6 +102,18 @@ export function diffThreadProjection(previous, next) {
     const previousRows = previous[key] ?? [];
     const nextRows = next[key] ?? [];
     if (previousRows === nextRows || (previousRows.length === 0 && nextRows.length === 0)) continue;
+    // Fast path for append-only / in-place streaming updates: avoid allocating two Maps per array on every 120ms tick.
+    if (samePrefix(previousRows, nextRows)) {
+      for (let i = 0; i < previousRows.length; i += 1) {
+        const old = previousRows[i];
+        const row = nextRows[i];
+        if (old !== row && !isDeepStrictEqual(old, row)) events.push(arrayEvents[key](row, false));
+      }
+      for (let i = previousRows.length; i < nextRows.length; i += 1) {
+        events.push(arrayEvents[key](nextRows[i], true));
+      }
+      continue;
+    }
     const previousById = new Map(previousRows.map((row) => [row.id, row]));
     const nextById = new Map(nextRows.map((row) => [row.id, row]));
     for (const id of previousById.keys()) {

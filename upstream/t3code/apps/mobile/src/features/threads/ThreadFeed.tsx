@@ -3669,6 +3669,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const hideForInitialJump = Boolean(props.jumpToMessageId) && settling;
   const listDrawDistance = loadedListKey === feedThreadKey ? 500 : 180;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReportedIsAtEndRef = useRef<{ readonly key: string; readonly value: boolean } | null>(
+    null,
+  );
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -3681,14 +3684,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    const nextIsAtEnd = settling || state.isAtEnd || state.isFollowingEnd;
+    if (
+      lastReportedIsAtEndRef.current?.key !== feedThreadKey ||
+      lastReportedIsAtEndRef.current.value !== nextIsAtEnd
+    ) {
+      lastReportedIsAtEndRef.current = { key: feedThreadKey, value: nextIsAtEnd };
+      onIsAtEndChange?.(nextIsAtEnd);
+    }
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
-    handleMetricsChange();
+    if (settling) handleMetricsChange();
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {

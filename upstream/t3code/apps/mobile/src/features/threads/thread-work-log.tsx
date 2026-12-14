@@ -37,6 +37,7 @@ import {
 import {
   Animated as NativeAnimated,
   type ColorValue,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -282,15 +283,18 @@ export function ShimmeringWorkContent(props: {
     (props.showIcon ? SHIMMER_ICON_AND_GAP_WIDTH : 0) + Math.ceil(textWidth),
   );
 
+  const useLightPulse = Platform.OS === "android";
+
   // Uses a native Animated value instead of Reanimated, whose per-frame commits
   // starve React's while commit pausing is disabled (package.json). See
   // docs/internals/16_performance-regressions.md.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- steps the native shimmer value on timers while visible and active, and stops them on cleanup
   useEffect(() => {
     progress.setValue(0);
-    if (contentWidth <= 0 || reducedMotion || !appIsActive || !screenIsFocused) return;
+    if (reducedMotion || !appIsActive || !screenIsFocused) return;
+    if (!useLightPulse && contentWidth <= 0) return;
     return startShimmerSteps(progress);
-  }, [appIsActive, contentWidth, progress, reducedMotion, screenIsFocused]);
+  }, [appIsActive, contentWidth, progress, reducedMotion, screenIsFocused, useLightPulse]);
 
   // The React Compiler memoizes these, so re-renders don't rebuild the native
   // animation nodes.
@@ -302,6 +306,34 @@ export function ShimmeringWorkContent(props: {
     inputRange: [0, 1],
     outputRange: [SHIMMER_WIDTH, -contentWidth],
   });
+  const pulseOpacity = progress.interpolate({
+    inputRange: [0, 0.5, 1],
+    outputRange: [0.55, 1, 0.55],
+  });
+
+  if (useLightPulse) {
+    // Avoid MaskedView + SVG offscreen layers on Android where multiple live rows drop GPU frames.
+    return (
+      <NativeAnimated.View
+        className={cn("min-w-0 flex-1 overflow-hidden", props.className)}
+        style={!reducedMotion && appIsActive && screenIsFocused ? { opacity: pulseOpacity } : undefined}
+      >
+        <ShimmerWorkContent
+          textClassName={props.textClassName}
+          compact={props.compact}
+          environmentId={props.environmentId}
+          highlighted={false}
+          icon={props.icon}
+          iconNode={props.iconNode}
+          iconSubtleColor={props.iconSubtleColor}
+          label={props.label}
+          showIcon={props.showIcon}
+          themeAppearance={props.themeAppearance}
+          toolIcon={props.toolIcon}
+        />
+      </NativeAnimated.View>
+    );
+  }
 
   return (
     <View
@@ -667,7 +699,13 @@ function ThreadWorkGroupList(props: {
   const handleMetricsChange = () => {
     const metrics = listRef.current?.getState();
     if (!metrics) return;
-    setContentHeight(Math.max(1, metrics.contentLength));
+    const nextHeight = Math.max(1, metrics.contentLength);
+    setContentHeight((current) => (current === nextHeight ? current : nextHeight));
+    rememberPosition(metrics.scroll);
+  };
+  const handleListScroll = () => {
+    const metrics = listRef.current?.getState();
+    if (!metrics) return;
     rememberPosition(metrics.scroll);
   };
   const handleReady = () => {
@@ -714,7 +752,7 @@ function ThreadWorkGroupList(props: {
         renderItem={renderItem}
         sharedValues={sharedValues}
         onReady={handleReady}
-        onScroll={handleMetricsChange}
+        onScroll={handleListScroll}
         onLayout={handleMetricsChange}
         maintainScrollAtEnd={WORK_GROUP_MAINTAIN_SCROLL_AT_END}
         maintainScrollAtEndThreshold={1 / Math.max(1, height)}
@@ -849,14 +887,16 @@ function HighlightedCodeText({
     const separator = lineIndex > 0 ? "\n" : "";
     return [
       separator,
-      ...line.map(({ token, start }) => {
+      ...line.map(({ token, start }) =>
         // Plain RN Text inherits the mono font; AppText would reset it to sans.
-        return (
-          <RNText key={start} style={token.color ? { color: token.color } : undefined}>
+        token.color ? (
+          <RNText key={start} style={{ color: token.color }}>
             {token.content}
           </RNText>
-        );
-      }),
+        ) : (
+          token.content
+        ),
+      ),
     ];
   });
   return (

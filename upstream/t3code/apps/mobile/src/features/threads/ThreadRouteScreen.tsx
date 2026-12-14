@@ -92,6 +92,21 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
   return first === undefined || first.trim().length === 0 ? null : first;
 }
 
+async function syncGeminiDesktopHistory(
+  baseUrl: string,
+  token: string,
+  threadId: string,
+  fallbackError: string,
+): Promise<void> {
+  const url = new URL(`/api/mobilecodex/threads/${encodeURIComponent(threadId)}/gemini-sync`, baseUrl);
+  const response = await fetch(url.href, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token },
+  });
+  const body = (await response.json().catch(() => null)) as { readonly error?: string } | null;
+  if (!response.ok) throw new Error(body?.error || fallbackError);
+}
+
 const RECONNECT_ERROR_DELAY_MS = 5_000;
 
 // The inspector pane's bar belongs to ThreadInspectorHeader; the fallback must not draw its own.
@@ -444,26 +459,20 @@ function ThreadRouteContent(
   );
   const handleSyncGeminiHistory = async () => {
     if (!isGeminiBridge || !selectedThread || !geminiConnection?.bearerToken || syncingGeminiHistory) return;
+    const fallbackError = gt("Could not sync desktop history.");
     setSyncingGeminiHistory(true);
-    try {
-      const url = new URL(
-        `/api/mobilecodex/threads/${encodeURIComponent(selectedThread.id)}/gemini-sync`,
-        geminiConnection.httpBaseUrl,
-      );
-      const response = await fetch(url.href, {
-        method: "POST",
-        headers: { Authorization: "Bearer " + geminiConnection.bearerToken },
-      });
-      const body = (await response.json().catch(() => null)) as { readonly error?: string } | null;
-      if (!response.ok) throw Error(body?.error || gt("Could not sync desktop history."));
-    } catch (error) {
+    await syncGeminiDesktopHistory(
+      geminiConnection.httpBaseUrl,
+      geminiConnection.bearerToken,
+      selectedThread.id,
+      fallbackError,
+    ).catch((error: unknown) => {
       Dialog.alert(
         gt("Sync desktop history"),
-        error instanceof Error ? error.message : gt("Could not sync desktop history."),
+        error instanceof Error ? error.message : fallbackError,
       );
-    } finally {
-      setSyncingGeminiHistory(false);
-    }
+    });
+    setSyncingGeminiHistory(false);
   };
   const headerSubtitle = [
     isClaudeBridge ? "Claude Code" : isGeminiBridge ? "Gemini Desktop" : null,

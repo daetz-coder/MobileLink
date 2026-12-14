@@ -20,7 +20,7 @@ export function createRpcSocket(host) {
   } = host;
   const sockets = new WebSocketServer({
     noServer: true,
-    perMessageDeflate: { threshold: 1024 },
+    perMessageDeflate: { threshold: 16384 },
     maxPayload: 1024 * 1024,
   });
   sockets.on("connection", (ws) => {
