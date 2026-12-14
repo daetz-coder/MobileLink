@@ -4,3 +4,16 @@ dist/
 
 /output/
 /t3code/
+
+# Local environment & signing credentials
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pem
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+local.properties

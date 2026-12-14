@@ -6,7 +6,7 @@
 
 ## T3 Code 原生手机 App
 
-手机 App 源码在 `upstream/t3code/apps/mobile`，移动端源码裁自上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，地址预填为现有阿里云中转，配对码从 Mac 的 `~/.mobilelink/pairing-key` 取得（旧版仍使用 `~/.mobilecodex`）。配对码仅输入 App，不写入源码或安装包。
+手机 App 源码在 `upstream/t3code/apps/mobile`，移动端源码裁自上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，填入你的公网中转、私网 HTTPS（如 Tailscale Serve）或 SSH 隧道地址，配对码从 Mac 的 `~/.mobilelink/pairing-key` 取得（旧版仍使用 `~/.mobilecodex`）。配对码仅输入 App，不写入源码或安装包。
 
 Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列操作转换为 Codex 桌面接口。会话标识来自 Mac。展开已发送的用户消息，点铅笔，在编辑器里修改并发送更正。队列面板的编辑会更新原队列项，Mac 已经改动或开始执行的条目会拒绝过期编辑。历史消息分批读取。
 

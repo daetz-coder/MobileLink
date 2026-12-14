@@ -25,7 +25,7 @@ import { workspaceHasColumns } from "../layout/workspace/workspace-selection-sto
 import { mobileCodexRelay as relayHost } from "./mobilecodex-routes";
 const localForward = "http://127.0.0.1:3773";
 const routeModes = {
-  relay: msg("Alibaba Cloud"),
+  relay: msg("Cloud relay"),
   private: msg("Private HTTPS"),
   ssh: msg("SSH tunnel"),
 } as const;
@@ -80,12 +80,17 @@ function PairingForm({
       ? "ssh"
       : initialHost && initialHost !== relayHost
         ? "private"
-        : "relay",
+        : relayHost
+          ? "relay"
+          : "private",
+  );
+  const [relayInput, setRelayInput] = useState(
+    relayHost || (initialHost && initialHost !== localForward ? initialHost : ""),
   );
   const [privateHost, setPrivateHost] = useState(
     initialHost === relayHost || initialHost === localForward ? "" : initialHost,
   );
-  const hostInput = mode === "relay" ? relayHost : mode === "ssh" ? localForward : privateHost;
+  const hostInput = mode === "relay" ? relayInput : mode === "ssh" ? localForward : privateHost;
   const [codeInput, setCodeInput] = useState(
     initialHost === initialPairing.host ? initialPairing.code : "",
   );
@@ -110,11 +115,14 @@ function PairingForm({
 
   const handleHostChange = (value: string) => {
     const pairing = parsePairingUrl(value);
-    if (pairing.code) {
-      setPrivateHost(pairing.host);
-      setCodeInput(pairing.code);
+    const nextHost = pairing.code ? pairing.host : value;
+    if (mode === "relay") {
+      setRelayInput(nextHost);
     } else {
-      setPrivateHost(value);
+      setPrivateHost(nextHost);
+    }
+    if (pairing.code) {
+      setCodeInput(pairing.code);
     }
     clearError();
   };
@@ -219,8 +227,12 @@ function PairingForm({
               <PairingInputRow
                 label={gt("Address")}
                 keyboardType="url"
-                editable={mode === "private" && !connecting}
-                placeholder="https://mac.example.ts.net:8443"
+                editable={mode !== "ssh" && !connecting}
+                placeholder={
+                  mode === "relay"
+                    ? "https://relay.example.com"
+                    : "https://mac.example.ts.net:8443"
+                }
                 value={hostInput}
                 onChangeText={handleHostChange}
               />
@@ -255,7 +267,7 @@ function PairingForm({
                         "Enter the Mac’s private HTTPS address. With Tailscale, both devices must join the same tailnet. On the same Wi-Fi, an HTTPS proxy with a trusted certificate also works.",
                       )
                     : gt(
-                        "Connect to the Mac through Alibaba Cloud HTTPS. The server prefers the frp tunnel. Find the pairing code at ~/.mobilelink/pairing-key on the Mac.",
+                        "Enter your public HTTPS relay or reverse proxy address. Find the pairing code at ~/.mobilelink/pairing-key on the Mac.",
                       ))}
             </Text>
           </View>
