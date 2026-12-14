@@ -37,19 +37,9 @@ MobileLink bridges your Mac's local coding agents to a native mobile client. You
 
 ## Architecture
 
-```text
-+-----------------------+       HTTPS / Tailscale /       +---------------------------------+
-|   MobileLink Client   | <----  Cloud Relay / SSH  ----> |  Mac Bridge (127.0.0.1:3773)    |
-|  (Android / iOS App)  |         Tunnel + Pairing        |  LaunchAgent · Node.js 22.15+   |
-+-----------------------+                                 +----------------+----------------+
-                                                                           |
-                          +--------------------+--------------------+------+-------------+
-                          v                    v                    v                    v
-                    +-----------+       +-------------+      +-------------+      +--------------+
-                    |   Codex   |       | Claude Code |      | Antigravity |      |Gemini Desktop|
-                    |  Daemon   |       | CLI / Inbox |      |  IDE / CLI  |      |  macOS AX    |
-                    +-----------+       +-------------+      +-------------+      +--------------+
-```
+<p align="center">
+  <img src="docs/showcase/architecture.jpg" width="100%" alt="MobileLink architecture: MobileLink mobile client connects over an encrypted tunnel with pairing-key auth to the loopback-only Mac Bridge (127.0.0.1:3773), which orchestrates Codex, Claude Code, Antigravity, and Gemini Desktop locally on your Mac.">
+</p>
 
 - **Loopback-only bridge**: The Mac bridge binds strictly to `127.0.0.1:3773` and authenticates requests with a local pairing key (`~/.mobilelink/pairing-key`).
 - **Workspace-scoped access**: File previews and Git diffs are restricted to each conversation's workspace directory.
@@ -83,6 +73,9 @@ MobileLink bridges your Mac's local coding agents to a native mobile client. You
 3. **Pair your phone with your Mac**
 
    Open **Settings → Manage environments → +** in the app, enter your route URL (LAN HTTPS, Tailscale Serve, cloud relay, or SSH tunnel), and paste the pairing key from `~/.mobilelink/pairing-key` on your Mac.
+
+> **Pre-release:** `2.5.0-pre.1` is a development preview, not a stable release. GitHub's `latest` URL skips pre-releases, so install it with:
+> `MOBILELINK_RELEASE_BASE=https://github.com/daetz-coder/MobileLink/releases/download/v2.5.0-pre.1 bash install.sh` (download `install.sh` from the same release).
 
 For Tailscale Serve, reverse proxy, push notifications, service restart/uninstall, and troubleshooting, see the [Setup & Operations Guide (ZH)](docs/setup.md).
 

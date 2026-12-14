@@ -1,6 +1,6 @@
 {
   "name": "mobilelink",
-  "version": "2.4.8",
+  "version": "2.5.0-pre.1",
   "private": true,
   "type": "module",
   "scripts": {

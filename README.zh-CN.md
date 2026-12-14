@@ -37,19 +37,9 @@ MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生手机客户端。
 
 ## 工作原理
 
-```text
-+-----------------------+       HTTPS / Tailscale /       +---------------------------------+
-|   MobileLink 客户端    | <----  云服务器中转 / SSH  ----> |  Mac 桥接服务 (127.0.0.1:3773)   |
-|  (Android / iOS App)  |         加密隧道 + 配对码        |  LaunchAgent · Node.js 22.15+   |
-+-----------------------+                                 +----------------+----------------+
-                                                                           |
-                          +--------------------+--------------------+------+-------------+
-                          v                    v                    v                    v
-                    +-----------+       +-------------+      +-------------+      +--------------+
-                    |   Codex   |       | Claude Code |      | Antigravity |      |Gemini Desktop|
-                    |  共享后台  |       | CLI / 收件箱 |      |  IDE / CLI  |      |  macOS 辅助功能|
-                    +-----------+       +-------------+      +-------------+      +--------------+
-```
+<p align="center">
+  <img src="docs/showcase/architecture-zh.jpg" width="100%" alt="MobileLink 架构图：手机客户端经加密隧道与本地配对码直连仅监听 127.0.0.1:3773 的 Mac 桥接服务，由桥接服务在本地编排 Codex、Claude Code、Antigravity 与 Gemini Desktop。">
+</p>
 
 - **仅绑定本地回环**：Mac 桥接服务只监听 `127.0.0.1:3773`，通过本地配对码（`~/.mobilelink/pairing-key`）鉴权，不依赖第三方托管账号。
 - **工作区边界隔离**：文件预览与 Git 差异仅限当前会话所属的工作区目录。
@@ -83,6 +73,9 @@ MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生手机客户端。
 3. **配对连接**
 
    在手机 App 打开「**设置 → 管理环境 → ＋**」，填写你的连接地址（局域网 HTTPS、Tailscale Serve、云服务器中转或 SSH 隧道），并输入 Mac 上 `~/.mobilelink/pairing-key` 中的配对码即可使用。
+
+> **预览版说明：** `2.5.0-pre.1` 为开发预览版，非正式稳定版。GitHub 的 `latest` 链接不会指向预览版，请从同一 Release 下载 `install.sh` 后运行：
+> `MOBILELINK_RELEASE_BASE=https://github.com/daetz-coder/MobileLink/releases/download/v2.5.0-pre.1 bash install.sh`
 
 关于 Tailscale Serve、反向代理、锁屏通知、服务重启/卸载以及常见问题排查，请查阅 [配置与运维指南](docs/setup.md)。
 
