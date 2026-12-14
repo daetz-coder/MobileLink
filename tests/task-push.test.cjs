@@ -94,3 +94,30 @@ it('ignores a null task-push state file instead of failing the tick', async () =
     await rm(state, { recursive: true, force: true })
   }
 })
+
+it('stops watching desktop requests immediately when the last push device is removed', async () => {
+  const [{ Hono }, { installTaskPush }] = await Promise.all([import('hono'), import('../bridge/task-push.mjs')])
+  const state = await mkdtemp(join(tmpdir(), 'mobilelink-push-remove-'))
+  const app = new Hono()
+  const watched = []
+  const service = installTaskPush(app, {
+    state, environmentId: 'mac', accessToken: 'test',
+    watchRequests: (enabled) => watched.push(enabled),
+    readCatalog: async () => ({ threads: [] }),
+  })
+  const post = (body) => app.request('/api/mobilecodex/task-push', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'ExpoPushToken[valid_remove_token]', ...body }),
+  })
+  try {
+    assert.equal((await post({ threadId: 't1', follow: true })).status, 200)
+    await service.tick()
+    assert.equal(watched.at(-1), true)
+    watched.length = 0
+    assert.equal((await post({ remove: true })).status, 200)
+    assert.deepEqual(watched, [false])
+  } finally {
+    service.close()
+    await rm(state, { recursive: true, force: true })
+  }
+})

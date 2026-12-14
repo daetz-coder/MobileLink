@@ -158,6 +158,13 @@ export function installTaskPush(app, {
         delete next[token];
         save(next);
       }
+      if (Object.keys(devices).length === 0) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        watchRequests(false);
+      }
       return c.json({ registered: false });
     }
     if (!devices[token] && Object.keys(devices).length >= 16) return c.json({ error: "Push device limit reached" }, 409);

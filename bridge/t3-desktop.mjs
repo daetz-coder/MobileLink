@@ -40,7 +40,7 @@ export function acquireDesktop() {
   let released = false;
   return {
     [desktopPoolKey]: state.connection,
-    call: (method, params) => state.connection.call(method, params),
+    call: (method, params, options) => state.connection.call(method, params, options),
     respond: (id, result) => state.connection.respond(id, result),
     close: () => {
       if (released) return;
@@ -71,7 +71,7 @@ function createDesktopConnection(onEvent, onClosed) {
   });
   let id = 0;
   const pending = new Map();
-  function send(method, params) {
+  function send(method, params, timeoutMs = 45000) {
     return new Promise((resolve, reject) => {
       // ws buffers silently on a closed socket, which would leave the caller
       // waiting for the 45 s timeout. Nothing was sent, so fail fast and let
@@ -81,10 +81,12 @@ function createDesktopConnection(onEvent, onClosed) {
         return;
       }
       const requestId = ++id;
+      const delay = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 45000;
       const timer = setTimeout(() => {
         pending.delete(requestId);
         reject(Error("Mac request timed out: " + method));
-      }, 45000);
+      }, delay);
+      timer.unref?.();
       pending.set(requestId, { resolve, reject, timer });
       try {
         socket.send(JSON.stringify({ id: requestId, method, params }));
@@ -149,7 +151,7 @@ function createDesktopConnection(onEvent, onClosed) {
     onClosed();
   });
   return {
-    call: async (method, params) => {
+    call: async (method, params, options) => {
       try {
         await ready;
       } catch (error) {
@@ -157,7 +159,7 @@ function createDesktopConnection(onEvent, onClosed) {
         if (error && typeof error === "object") error.deliveryUnsent = true;
         throw error;
       }
-      return send(method, params);
+      return send(method, params, options?.timeoutMs);
     },
     close: () => socket.terminate(),
     respond: (id, result) => {

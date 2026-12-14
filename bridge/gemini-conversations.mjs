@@ -694,8 +694,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
   }
   async function desktopInfo({ includeUsage = false } = {}) {
     if (listInFlight) {
+      const inflightIncludesUsage = listInFlightIncludesUsage
       const result = await listInFlight
-      if (!includeUsage || listInFlightIncludesUsage || (result?.usage && Object.keys(result.usage).length > 0)) {
+      if (!includeUsage || inflightIncludesUsage || (result?.usage && Object.keys(result.usage).length > 0)) {
         return result
       }
     }

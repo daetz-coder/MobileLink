@@ -44,41 +44,43 @@ export function geminiDesktop(state) {
     return await new Promise((resolve, reject) => {
       const child = spawn(vdisplayBinary, [name], { stdio: ['pipe', 'pipe', 'ignore'] })
       vdisplayChild = child
+      child.stdin?.on('error', () => {})
+      const rl = createInterface({ input: child.stdout })
       let settled = false
+      const finish = (fn, value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        rl.close()
+        fn(value)
+      }
       const timer = setTimeout(() => {
         if (!settled) {
-          settled = true
           try { child.kill() } catch {}
-          reject(Error('虚拟显示器启动超时'))
+          finish(reject, Error('虚拟显示器启动超时'))
         }
       }, 10000)
       timer.unref?.()
       child.once('error', error => {
-        if (!settled) { settled = true; clearTimeout(timer); reject(error) }
+        finish(reject, error)
       })
       child.once('close', () => {
         if (vdisplayChild === child) { vdisplayChild = null; activeDisplayName = ''; vdisplayReady = null }
-        if (!settled) { settled = true; clearTimeout(timer); reject(Error('虚拟显示器进程异常退出')) }
+        finish(reject, Error('虚拟显示器进程异常退出'))
       })
-      const rl = createInterface({ input: child.stdout })
       rl.once('line', line => {
-        clearTimeout(timer)
-        rl.close()
         try {
           const event = JSON.parse(line)
           if (event.type === 'ready' && event.name) {
             activeDisplayName = event.name
-            settled = true
-            resolve(event.name)
+            finish(resolve, event.name)
             return
           }
-          settled = true
           try { child.kill() } catch {}
-          reject(Error(event.message || '无法创建虚拟显示器'))
+          finish(reject, Error(event.message || '无法创建虚拟显示器'))
         } catch {
-          settled = true
           try { child.kill() } catch {}
-          reject(Error('虚拟显示器返回无效状态'))
+          finish(reject, Error('虚拟显示器返回无效状态'))
         }
       })
     })

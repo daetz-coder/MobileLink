@@ -18,6 +18,7 @@ export function installThreadRoutes(app, host) {
       const threadId = c.req.param("threadId");
       try {
         const result = await gemini.syncHistory(threadId);
+        catalog?.invalidate?.();
         refreshCatalogWatchers?.();
         return c.json(result);
       } catch (error) {
@@ -25,6 +26,11 @@ export function installThreadRoutes(app, host) {
       }
     });
   }
+  const maxInflightRecords = 256;
+  const setBounded = (map, key, value) => {
+    map.set(key, value);
+    if (map.size > maxInflightRecords) map.delete(map.keys().next().value);
+  };
   const creations = new Map();
   const forks = new Map();
   app.post("/api/mobilecodex/threads/:threadId/fork", async (c) => {
@@ -48,7 +54,7 @@ export function installThreadRoutes(app, host) {
           client.close();
         }
       })();
-      forks.set(requestId, { source, operation });
+      setBounded(forks, requestId, { source, operation });
       operation.then(() => setTimeout(() => forks.delete(requestId), 30 * 60_000).unref(), () => forks.delete(requestId));
     }
     try {
@@ -135,7 +141,7 @@ export function installThreadRoutes(app, host) {
           client.close();
         }
       })();
-      creations.set(requestId, { signature, operation });
+      setBounded(creations, requestId, { signature, operation });
       operation.then(
         () => setTimeout(() => creations.delete(requestId), 30 * 60_000).unref(),
         () => creations.delete(requestId),

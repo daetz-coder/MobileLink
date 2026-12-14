@@ -41,7 +41,7 @@ fi
 rm -f "$legacy_plist"
 # 旧版把整个 scripts/ 和 server.mjs 复制进来，升级时一并清掉。
 # 安装成功后移除旧运行目录，避免残留旧代码。
-rm -rf "$runtime/scripts" "$runtime/bridge" "$runtime/server.mjs"
+rm -rf "$runtime/scripts" "$runtime/bridge" "$runtime/server.mjs" "$runtime/bridge.mjs" "$runtime/gemini-mac-ax.swift" "$runtime/gemini-vdisplay.m"
 if [[ "$layout" == source ]]; then
   rsync -a "$root/bridge/" "$runtime/bridge/"
   cp "$root/package.json" "$root/package-lock.json" "$runtime/"

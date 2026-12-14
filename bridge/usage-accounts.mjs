@@ -243,9 +243,20 @@ export function usageAccountReader({
       pending = Promise.all([
         read('codex', async () => {
           const client = openDesktop()
-          const timer = setTimeout(() => client.close(), 8000)
-          try { return { windows: codexLimits(await client.call('account/rateLimits/read', {})) } }
-          finally { clearTimeout(timer); client.close() }
+          let timer
+          try {
+            const response = await Promise.race([
+              client.call('account/rateLimits/read', {}, { timeoutMs: 8000 }),
+              new Promise((_, reject) => {
+                timer = setTimeout(() => reject(Error('Codex usage timed out')), 8000)
+                timer.unref?.()
+              }),
+            ])
+            return { windows: codexLimits(response) }
+          } finally {
+            clearTimeout(timer)
+            client.close()
+          }
         }),
         ...(claude ? [read('claudeAgent', async () => {
           const credential = await claude.goCredential?.()

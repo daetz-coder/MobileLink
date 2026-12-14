@@ -1087,14 +1087,27 @@ export async function loadClaudeConversations(state, {
             const next = { version, read: null }
             next.read = (async () => {
               const previousState = prior?.read ? await prior.read.catch(() => null) : null
-              const cloned = previousState
-                ? {
-                    ...previousState,
-                    turns: [...previousState.turns],
-                    calls: new Map(previousState.calls),
-                    desktopQueue: [...(previousState.desktopQueue ?? [])],
-                  }
-                : null
+              let cloned = null
+              if (previousState && previousState.ino === info.ino && info.size >= previousState.offset) {
+                if (info.size === previousState.offset) return previousState
+                const calls = new Map()
+                const turns = previousState.turns.map(turn => {
+                  const items = turn.items.map(item => {
+                    const copy = { ...item }
+                    if (copy.toolUseId && previousState.calls.get(copy.toolUseId) === item) {
+                      calls.set(copy.toolUseId, copy)
+                    }
+                    return copy
+                  })
+                  return { ...turn, items }
+                })
+                cloned = {
+                  ...previousState,
+                  turns,
+                  calls,
+                  desktopQueue: [...(previousState.desktopQueue ?? [])],
+                }
+              }
               return await readTurnsIncremental(current.path, id, info, cloned)
             })().catch((error) => {
               if (histories.get(current.path) === next) histories.delete(current.path)

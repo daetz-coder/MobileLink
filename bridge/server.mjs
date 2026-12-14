@@ -20,12 +20,12 @@ const port = Number(process.env.PORT || 3773)
 const configuredOrigin = process.env.PUBLIC_ORIGIN?.trim().replace(/\/+$/, '') || null
 const trustProxy = process.env.TRUST_PROXY === '1'
 const validHost = /^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?$/i
-const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i
+const tailnetHost = /^(?:[a-z0-9-]+\.)+ts\.net(?::\d{1,5})?$/i
 const requestOrigin = (host, proto) => {
   if (configuredOrigin) return configuredOrigin
   const cleanHost = typeof host === 'string' ? host.trim() : ''
   if (!cleanHost || !validHost.test(cleanHost)) return ''
-  const rawProto = (!loopbackHost.test(cleanHost) || trustProxy)
+  const rawProto = (trustProxy || tailnetHost.test(cleanHost))
     ? String(proto || 'http').split(',')[0].trim().toLowerCase()
     : 'http'
   const scheme = rawProto === 'https' ? 'https' : 'http'

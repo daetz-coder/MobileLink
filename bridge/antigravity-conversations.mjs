@@ -1013,6 +1013,7 @@ export async function loadAntigravityConversations(state, {
   const { notify, follow, onCatalogChange } = createBridgeSubscriptions()
   const active = new Map()
   const acpHistories = new Map()
+  const replayRetryTimers = new Map()
   const acpSessionModels = new Map()
   const conversationMetaCache = new Map()
   let recentModelIds = new Set()
@@ -1854,6 +1855,8 @@ export async function loadAntigravityConversations(state, {
     }
     dbWatchers.clear()
     for (const entry of [...followers.values()]) entry.stop()
+    for (const timer of replayRetryTimers.values()) clearTimeout(timer)
+    replayRetryTimers.clear()
     for (const entry of acpHistories.values()) entry.controller?.abort()
     acpHistories.clear()
     for (const running of active.values()) running.terminate?.()
@@ -1910,10 +1913,27 @@ export async function loadAntigravityConversations(state, {
         const throttleReplay = allowStale && !cursor && cached && cached.version !== version &&
           (Date.now() - (cached.startedAt ?? 0) < 1_500) &&
           (Array.isArray(cached.turns) || Array.isArray(cached.stale))
+        if (throttleReplay) {
+          const convId = current.conversationId
+          if (!replayRetryTimers.has(convId)) {
+            const remaining = Math.max(50, 1_500 - (Date.now() - (cached.startedAt ?? 0)))
+            const timer = setTimeout(() => {
+              replayRetryTimers.delete(convId)
+              if (!closed) notify(id, false)
+            }, remaining)
+            timer.unref?.()
+            replayRetryTimers.set(convId, timer)
+          }
+        }
         if (cached?.version !== version && !throttleReplay) {
           if (cached?.turns === null) cached.controller?.abort()
           const controller = new AbortController()
           const convId = current.conversationId
+          const pendingRetry = replayRetryTimers.get(convId)
+          if (pendingRetry) {
+            clearTimeout(pendingRetry)
+            replayRetryTimers.delete(convId)
+          }
           const next = {
             version,
             startedAt: Date.now(),
