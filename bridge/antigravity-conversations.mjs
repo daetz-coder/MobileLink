@@ -1021,7 +1021,9 @@ export async function loadAntigravityConversations(state, {
     const file = join(dirname(home), appDataDir || 'antigravity', 'conversations', `${conversationId}.db`)
     let info
     try { info = statSync(file) } catch { return null }
-    const key = `${info.mtimeMs}:${info.size}`
+    let wal = null
+    try { wal = statSync(`${file}-wal`) } catch {}
+    const key = `${info.mtimeMs}:${info.size}:${wal?.mtimeMs ?? 0}:${wal?.size ?? 0}`
     const cached = conversationMetaCache.get(file)
     if (cached?.key === key) return cached.meta
     const meta = readConversationMeta(file)
@@ -1077,17 +1079,20 @@ export async function loadAntigravityConversations(state, {
   }
   let dbSessions = new Map(), ideRunState = new Map(), dbVersion = '', indexedAt = -Infinity, indexing
   const dbWatchers = new Map()
+  let closed = false
 
   function ensureDbWatchers(dirs) {
+    if (closed) return
     for (const dir of dirs) {
       if (!dir || dbWatchers.has(dir)) continue
       try {
         if (!existsSync(dir)) continue
         const entry = { watchers: [], debounce: null }
         const schedule = () => {
-          if (entry.debounce) return
+          if (closed || entry.debounce) return
           entry.debounce = setTimeout(async () => {
             entry.debounce = null
+            if (closed) return
             const prevVersion = dbVersion
             await index(true).catch(() => {})
             if (dbVersion !== prevVersion) {
@@ -1726,17 +1731,21 @@ export async function loadAntigravityConversations(state, {
     let debounce = null
     let watchedDir = null
     let dirWatcher = null
+    let stopped = false
     const entry = {
       timer: null,
       stop() {
+        stopped = true
         clearInterval(entry.timer)
         clearTimeout(debounce)
+        debounce = null
         try { dirWatcher?.close() } catch {}
+        dirWatcher = null
         followers.delete(id)
       },
     }
     const triggerCheck = () => {
-      if (debounce) return
+      if (stopped || closed || debounce) return
       debounce = setTimeout(() => {
         debounce = null
         void check()
@@ -1744,7 +1753,7 @@ export async function loadAntigravityConversations(state, {
       debounce.unref?.()
     }
     const ensureWatcher = (convDir) => {
-      if (!convDir || convDir === watchedDir) return
+      if (stopped || closed || !convDir || convDir === watchedDir) return
       try { dirWatcher?.close() } catch {}
       watchedDir = convDir
       try {
@@ -1763,7 +1772,7 @@ export async function loadAntigravityConversations(state, {
       }
     }
     const check = async () => {
-      if (active.has(id)) return
+      if (stopped || closed || active.has(id)) return
       if (checking) {
         dirty = true
         return
@@ -1773,6 +1782,7 @@ export async function loadAntigravityConversations(state, {
         let row = session(id)
         if (!row) {
           await index().catch(() => {})
+          if (stopped || closed) return
           row = session(id)
         }
         if (!row?.conversationId) return
@@ -1793,7 +1803,7 @@ export async function loadAntigravityConversations(state, {
         version = next
       } finally {
         checking = false
-        if (dirty) {
+        if (dirty && !stopped && !closed) {
           dirty = false
           triggerCheck()
         }
@@ -1837,6 +1847,7 @@ export async function loadAntigravityConversations(state, {
   }
 
   function close() {
+    closed = true
     for (const entry of dbWatchers.values()) {
       clearTimeout(entry.debounce)
       for (const w of entry.watchers ?? []) { try { w.close() } catch {} }

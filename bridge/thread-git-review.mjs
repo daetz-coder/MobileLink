@@ -111,12 +111,14 @@ function repository(cwd) {
 
 async function readRepository(cwd) {
   try {
-    const [rev, remotes, defaultRef] = await Promise.all([
-      git(cwd, ["rev-parse", "--show-toplevel", "--symbolic-full-name", "HEAD"]),
+    const [top, headRef, remotes, defaultRef] = await Promise.all([
+      git(cwd, ["rev-parse", "--show-toplevel"]),
+      git(cwd, ["symbolic-ref", "--quiet", "HEAD"], { allowedExit: [1, 128] }),
       git(cwd, ["remote"]),
       git(cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { allowedExit: [1, 128] }),
     ]);
-    const [rootLine = "", headLine = ""] = rev.output.split("\n");
+    const rootLine = top.output.trimEnd();
+    const headLine = headRef.output.trimEnd();
     const refName = headLine.startsWith("refs/heads/") ? headLine.slice("refs/heads/".length) : null;
     return { refName, root: rootLine,
       hasPrimaryRemote: remotes.output.length > 0, defaultRef: defaultRef.output.trimEnd().replace(/^origin\//, "") };

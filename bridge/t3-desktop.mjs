@@ -581,7 +581,7 @@ export function projectTurns(t, turns, queued, defaultModel) {
           (raw.type === "imageGeneration" && attachments.length > 0)) {
         const user = raw.type === "userMessage";
         const text = user
-          ? raw.content.flatMap((part) =>
+          ? (Array.isArray(raw.content) ? raw.content : []).flatMap((part) =>
               part.type === "text" ? [part.text] :
                 ["image", "localImage"].includes(part.type) ? [] : [JSON.stringify(part)],
             ).join("\n")

@@ -106,7 +106,7 @@ function shutdown(){
   uploads.close?.()
   claude?.close?.()
   antigravity?.close?.()
-  gemini?.close()
+  gemini?.close?.()
   queueConnection?.close?.()
   desktopQueue.close?.()
   server.close(()=>process.exit(0))

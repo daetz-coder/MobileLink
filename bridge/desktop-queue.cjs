@@ -243,11 +243,18 @@ function createDesktopQueue({
             settingsStatement = undefined;
           }
           if (!settingsDatabase) {
-            settingsDatabase = new DatabaseSync(sqlitePath, { readOnly: true });
-            settingsDatabaseIno = info.ino;
-            settingsStatement = settingsDatabase.prepare(
-              "SELECT value FROM settings WHERE scope = 'global' AND key = 'queued-follow-ups'",
-            );
+            const db = new DatabaseSync(sqlitePath, { readOnly: true });
+            try {
+              const stmt = db.prepare(
+                "SELECT value FROM settings WHERE scope = 'global' AND key = 'queued-follow-ups'",
+              );
+              settingsDatabase = db;
+              settingsDatabaseIno = info.ino;
+              settingsStatement = stmt;
+            } catch (error) {
+              try { db.close(); } catch {}
+              throw error;
+            }
           }
           const stored = settingsStatement.get();
           const value = stored ? JSON.parse(stored.value) : {};
@@ -384,6 +391,14 @@ function createDesktopQueue({
         await mutation;
       } finally {
         if (mutations.get(threadId) === mutation) mutations.delete(threadId);
+      }
+    },
+    close() {
+      if (settingsDatabase) {
+        try { settingsDatabase.close(); } catch {}
+        settingsDatabase = undefined;
+        settingsStatement = undefined;
+        settingsDatabaseIno = undefined;
       }
     },
   };

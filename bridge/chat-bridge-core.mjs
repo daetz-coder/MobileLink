@@ -204,7 +204,7 @@ export async function queuePrompt({ lookup, session, update, kick, startNow }, i
 export function selectBridgeModel({ models, selection, driver, label }) {
   const chosen = models.find(candidate => candidate.slug === selection?.model)
   const effort = selection?.options?.find(option => option.id === 'reasoningEffort')?.value
-  const options = chosen?.capabilities?.optionDescriptors[0]?.options
+  const options = chosen?.capabilities?.optionDescriptors?.[0]?.options
   if (selection?.instanceId !== driver || !chosen || (effort !== undefined && !options?.some(option => option.id === effort))) {
     throw Error(`The selected ${label} model or reasoning effort is unavailable`)
   }

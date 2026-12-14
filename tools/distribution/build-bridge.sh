@@ -24,7 +24,8 @@ bundle "$root/bridge/server.mjs" "$pkg/bridge.mjs"
 cp "$root/bridge/gemini-mac-ax.swift" "$pkg/"
 cp "$root/bridge/gemini-vdisplay.m" "$pkg/"
 
-version="${MOBILELINK_VERSION#v}"
+version="${MOBILELINK_VERSION:-}"
+version="${version#v}"
 [[ -n "$version" ]] || version=$(node -p "require('./package.json').version")
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 printf '%s+%s\n' "$version" "$commit" > "$pkg/VERSION"

@@ -22,7 +22,8 @@ export function claudePermissionRequests(threadId, turnId, stdin) {
         return true;
       }
       if (frame.type !== "control_request" || frame.request?.subtype !== "can_use_tool" || pending.has(id)) return false;
-      const { tool_name: tool, tool_use_id: toolUseID, input = {}, decision_reason } = frame.request;
+      const { tool_name: tool, tool_use_id: toolUseID, input: rawInput, decision_reason } = frame.request;
+      const input = rawInput && typeof rawInput === "object" ? rawInput : {};
       const questions = tool === "AskUserQuestion" && Array.isArray(input.questions) ? input.questions : null;
       if (questions && (!questions.length || questions.some((question) =>
         typeof question?.question !== "string" || !question.question))) {

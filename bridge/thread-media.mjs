@@ -45,7 +45,7 @@ export function desktopImage(item, index) {
     const mimeType = path && raster[extname(path).toLowerCase()] || image?.mimeType;
     return mimeType ? { path, inline: image, mimeType, name: path ? basename(path) : "image.png" } : null;
   }
-  if (item.type !== "userMessage") return null;
+  if (item.type !== "userMessage" || !Array.isArray(item.content)) return null;
   const part = item.content[index];
   if (part?.type === "localImage" && typeof part.path === "string") {
     const mimeType = raster[extname(part.path).toLowerCase()];
@@ -57,7 +57,7 @@ export function desktopImage(item, index) {
 
 export function desktopImageAttachments(threadId, turnId, item) {
   if (!uuid.test(threadId) || !uuid.test(turnId)) return [];
-  const indexes = item.type === "userMessage" ? item.content.keys() : [0];
+  const indexes = item.type === "userMessage" ? (Array.isArray(item.content) ? item.content.keys() : []) : [0];
   const attachments = [];
   for (const index of indexes) {
     if (index > 999) break;
@@ -102,8 +102,8 @@ export function desktopToolOutput(item, metadataOnly = true) {
   let output;
   if (item.type === "mcpToolCall" || item.type === "dynamicToolCall") {
     const content = item.result?.content ?? (Array.isArray(item.contentItems) ? item.contentItems.map((block) =>
-      block.type === "inputImage" ? { type: "image", ...inlineImage(block.imageUrl) } :
-        block.type === "inputText" ? { type: "text", text: block.text } : block) : undefined);
+      block?.type === "inputImage" ? { type: "image", ...inlineImage(block.imageUrl) } :
+        block?.type === "inputText" ? { type: "text", text: block.text } : block) : undefined);
     const structured = item.result?.structuredContent;
     output = structured != null && Object.keys(structured).length
       ? toolImages(content).length ? { content, structuredContent: structured } : structured

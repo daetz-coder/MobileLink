@@ -1,5 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { rename, writeFile } from "node:fs/promises";
+import { rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 function parseTimestampMs(value) {
@@ -66,11 +66,19 @@ export function threadVisits(state) {
       writeChain = writeChain.then(async () => {
         if (expectedSeq !== persistSeq) return;
         const tmp = `${path}.async.${expectedSeq}.tmp`;
+        let renamed = false;
         try {
           await writeFile(tmp, payload, { mode: 0o600 });
           if (expectedSeq !== persistSeq) return;
           await rename(tmp, path);
-        } catch {}
+          renamed = true;
+          if (expectedSeq !== persistSeq) {
+            persistSync();
+          }
+        } catch {
+        } finally {
+          if (!renamed) await unlink(tmp).catch(() => {});
+        }
       });
     }, 100);
     persistTimer.unref?.();

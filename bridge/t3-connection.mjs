@@ -87,7 +87,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     const client = openDesktop();
     try {
       const { thread } = await client.call("thread/read", { threadId: id, includeTurns: false });
-      return thread.cwd;
+      return thread?.cwd ?? null;
     } finally {
       client.close();
     }
@@ -111,7 +111,9 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
       state, environmentId: environment.environmentId, readCatalog: catalogs.readCatalog,
       watchRequests(enabled) {
         if (!enabled) {
-          pushDesktop?.close();
+          const prev = pushDesktop;
+          pushDesktop = undefined;
+          prev?.close();
           return;
         }
         if (pushDesktop) return;

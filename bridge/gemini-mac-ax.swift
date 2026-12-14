@@ -666,7 +666,8 @@ func readInitialInput() -> [String: String]? {
     return out
 }
 guard ["send", "history"].contains(command), let input = readInitialInput(),
-      let text = input["text"], !text.isEmpty || (command == "history" && input["desktopId"] != nil) else { fail("Invalid Gemini request") }
+      let text = input["text"],
+      (command == "send" && !text.isEmpty) || (command == "history" && !(input["desktopId"] ?? "").isEmpty) else { fail("Invalid Gemini request") }
 let runtimeMode = (input["mode"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 let autoApprove = runtimeMode == "full-access"
 let approvalInbox = ApprovalInbox()
@@ -709,8 +710,8 @@ if let id = target {
 }
 if command == "history" {
     view = View(app, window, allowDialog: true, scope: .history)
-    guard !cancelled, view.selected == target else { fail("Gemini 会话已切换") }
-    emit("history", ["turns": view.history, "desktopId": target!, "partial": true, "workspace": view.workspace, "busy": !view.stops.isEmpty])
+    guard !cancelled, let activeID = target, view.selected == activeID else { fail("Gemini 会话已切换") }
+    emit("history", ["turns": view.history, "desktopId": activeID, "partial": true, "workspace": view.workspace, "busy": !view.stops.isEmpty])
     exit(0)
 }
 view = View(app, window, scope: .poll)
@@ -865,7 +866,7 @@ while ProcessInfo.processInfo.systemUptime < deadline {
     }
     if cancelled {
         if view.stops.count == 1 {
-            view.stops[0].press()
+            AXUIElementPerformAction(view.stops[0], "AXPress" as CFString)
             usleep(500000)
             let stopped = View(app, window, scope: .chrome)
             if stopped.selected == id, stopped.stops.isEmpty, stopped.inputs.count == 1,

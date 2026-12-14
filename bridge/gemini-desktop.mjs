@@ -39,6 +39,7 @@ export function geminiDesktop(state) {
     await compileHelper(vdisplaySource, vdisplayBinary, '/usr/bin/clang', [
       '-fobjc-arc', '-framework', 'Foundation', '-framework', 'CoreGraphics',
     ])
+    if (closed) return ''
     const name = process.env.MOBILELINK_GEMINI_VIRTUAL_DISPLAY_NAME?.trim() || defaultVirtualDisplayName
     return await new Promise((resolve, reject) => {
       const child = spawn(vdisplayBinary, [name], { stdio: ['pipe', 'pipe', 'ignore'] })
@@ -139,7 +140,9 @@ export function geminiDesktop(state) {
     }
   }
 
+  let closed = false
   run.close = () => {
+    closed = true
     vdisplayReady = null
     activeDisplayName = ''
     if (vdisplayChild && vdisplayChild.exitCode === null && !vdisplayChild.signalCode) {

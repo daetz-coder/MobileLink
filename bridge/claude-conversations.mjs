@@ -890,8 +890,9 @@ export async function loadClaudeConversations(state, {
     let debounce = null
     let watchedPath = null
     let logWatcher = null
+    let stopped = false
     const triggerCheck = () => {
-      if (debounce) return
+      if (stopped || debounce) return
       debounce = setTimeout(() => {
         debounce = null
         void check()
@@ -902,15 +903,19 @@ export async function loadClaudeConversations(state, {
       busy: false,
       timer: null,
       stop() {
+        stopped = true
         clearInterval(entry.timer)
         clearTimeout(debounce)
+        debounce = null
         sessionsWatchListeners.delete(triggerCheck)
         try { logWatcher?.close() } catch {}
+        logWatcher = null
         followers.delete(id)
       },
     }
     sessionsWatchListeners.add(triggerCheck)
     const ensureWatchers = (path) => {
+      if (stopped) return
       if (path && path !== watchedPath) {
         try { logWatcher?.close() } catch {}
         watchedPath = path
@@ -929,7 +934,7 @@ export async function loadClaudeConversations(state, {
       ensureSessionsWatcher()
     }
     const check = async () => {
-      if (active.has(id)) return
+      if (stopped || active.has(id)) return
       if (checking) {
         dirty = true
         return
@@ -939,6 +944,7 @@ export async function loadClaudeConversations(state, {
         let row = session(id)
         if (!row?.path) {
           await index(true).catch(() => {})
+          if (stopped) return
           row = session(id)
         }
         ensureWatchers(row?.path)
@@ -981,7 +987,7 @@ export async function loadClaudeConversations(state, {
         }
       } finally {
         checking = false
-        if (dirty) {
+        if (dirty && !stopped) {
           dirty = false
           triggerCheck()
         }

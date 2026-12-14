@@ -162,12 +162,14 @@ export function installTaskPush(app, {
     }
     if (!devices[token] && Object.keys(devices).length >= 16) return c.json({ error: "Push device limit reached" }, 409);
     const device = devices[token] ?? { since: Date.now(), followed: {}, sent: {} };
-    const followed = { ...device.followed };
+    const followed = Object.assign(Object.create(null), device.followed);
     if (follow === true) followed[threadId] ??= Date.now();
     if (follow === false) delete followed[threadId];
     const zh = typeof body.zh === "boolean" ? body.zh : device.zh;
-    if (!devices[token] || device.zh !== zh || (threadId && device.followed[threadId] !== followed[threadId])) {
-      save({ ...devices, [token]: { ...device, zh, followed } });
+    const prevFollowed = threadId && device.followed && Object.hasOwn(device.followed, threadId)
+      ? device.followed[threadId] : undefined;
+    if (!devices[token] || device.zh !== zh || (threadId && prevFollowed !== followed[threadId])) {
+      save({ ...devices, [token]: { ...device, zh, followed: { ...followed } } });
     }
     void tick();
     return c.json({ registered: true, following: threadId ? Object.hasOwn(followed, threadId) : false });
