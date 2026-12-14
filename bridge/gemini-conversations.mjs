@@ -165,8 +165,11 @@ function applyProcessStatus(current, event) {
 // phone job is still the last recorded job.
 function applyGeminiSummary(thread, row) {
   applyRunSummary(thread, row)
+  if (!thread.pendingRuntimeRequest && row.desktopApproval) {
+    thread.pendingRuntimeRequest = row.desktopApproval.summary()
+  }
   const last = row.data?.turns?.at(-1)
-  if (!row.running && (row.desktopRunning || last?.status === 'inProgress')) {
+  if (!row.running && (row.desktopRunning || last?.status === 'inProgress' || thread.pendingRuntimeRequest)) {
     thread.status = 'running'
     if (!thread.activeRunId) {
       thread.activeRunId = last?.status === 'inProgress'
@@ -446,6 +449,33 @@ export async function loadGeminiConversations(state, { run } = {}) {
   const autoSyncedHistory = new Map()
   const desktopRunning = new Set()
   const pendingHistorySync = new Set()
+  const desktopApprovals = new Map()
+  function clearDesktopApproval(id) {
+    const existing = desktopApprovals.get(id)
+    if (!existing) return false
+    existing.permissions.clear()
+    desktopApprovals.delete(id)
+    return true
+  }
+  function syncDesktopApproval(id, desktopId, approval, turnId) {
+    if (!approval || typeof approval !== 'object' || typeof approval.fingerprint !== 'string' || !approval.fingerprint) {
+      return clearDesktopApproval(id)
+    }
+    const current = desktopApprovals.get(id)
+    if (current && current.fingerprint === approval.fingerprint) return false
+    clearDesktopApproval(id)
+    const requestId = randomUUID()
+    const permissions = geminiPermissionRequests(id, turnId ?? null)
+    permissions.observe({
+      type: 'approval',
+      requestId,
+      title: approval.title,
+      detail: approval.detail,
+      buttons: approval.buttons,
+    }, () => {})
+    desktopApprovals.set(id, { fingerprint: approval.fingerprint, requestId, permissions, desktopId })
+    return true
+  }
   const workspaceCache = createWorkspaceCache(join(state, 'gemini', 'workspace-cache.json'))
   const store = createSessionStore({
     directory: join(state, 'gemini', 'sessions'), prefix, isId: id => chatUuid.test(id),
@@ -475,7 +505,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
             if (!data?.desktopId) continue
             const isPending = pendingHistorySync.has(id)
             const isSelectedActive = data.desktopId === info.selected &&
-              (desktopRunning.has(data.desktopId) || data.turns?.at(-1)?.status === 'inProgress')
+              (desktopRunning.has(data.desktopId) || data.turns?.at(-1)?.status === 'inProgress' || desktopApprovals.has(id))
             if (!isPending && !(isSelectedActive && Date.now() - (autoSyncedHistory.get(id) ?? 0) >= autoSyncIntervalMs)) continue
             if (isPending && info.busy && data.desktopId !== info.selected) continue
             autoSyncedHistory.set(id, Date.now())
@@ -521,14 +551,16 @@ export async function loadGeminiConversations(state, { run } = {}) {
     if (!data) return null
     const lastTurn = data.turns?.at(-1)
     const isDesktopRunning = Boolean(data.desktopId && desktopRunning.has(data.desktopId))
+    const desktopApproval = desktopApprovals.get(id)?.permissions ?? null
     return {
       id, data, cwd: data.cwd, name: data.title || data.last?.text?.slice(0, 100) || label,
       preview: '', providerInstanceId: driver, model: data.model || defaultModelSlug, gitInfo: {},
       runtimeMode: data.runtimeMode ?? defaultRuntimeMode,
       desktopRunning: isDesktopRunning,
+      desktopApproval,
       // Desktop runs imported into the thread keep it marked running until a sync
       // resolves the last in-progress turn.
-      status: isDesktopRunning || lastTurn?.status === 'inProgress' ? { type: 'active' } : { type: 'idle' },
+      status: isDesktopRunning || lastTurn?.status === 'inProgress' || desktopApproval ? { type: 'active' } : { type: 'idle' },
       createdAt: chatSeconds(data.createdAt), updatedAt: chatSeconds(data.updatedAt),
       latestUserMessageAt: data.last?.at ?? null, running: active?.id === id ? active : undefined,
     }
@@ -572,6 +604,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const row = direct?.row ?? lookup(id)
     const [next, ...queue] = direct ? [direct.next, ...(row.data.queue ?? [])] : row.data.queue
     if (!next) return
+    clearDesktopApproval(id)
     abortBackground()
     const job = { ...next, at: chatTimestamp(), status: 'running' }
     const turn = conversationTurn(id, job.id, job.text, job.at)
@@ -639,9 +672,10 @@ export async function loadGeminiConversations(state, { run } = {}) {
     kick()
   }
   function nextQueuedThread() {
-    return [...overrides].filter(([, data]) =>
+    return [...overrides].filter(([id, data]) =>
       data.queue.length &&
       !data.held &&
+      !desktopApprovals.has(id) &&
       !(data.submitted && !data.desktopId) &&
       !(data.desktopId && desktopRunning.has(data.desktopId))
     ).sort((a, b) => a[1].queue[0].requestedAt.localeCompare(b[1].queue[0].requestedAt))[0]
@@ -661,14 +695,14 @@ export async function loadGeminiConversations(state, { run } = {}) {
     })
   }
   async function startNow(id, row, next, accepted) {
-    if (closed || active) return false
+    if (closed || active || desktopApprovals.has(id)) return false
     if (row.data.submitted && !row.data.desktopId) return false
     if (row.data.desktopId && desktopRunning.has(row.data.desktopId)) return false
     if (importing || scanning || listInFlight) {
       abortBackground()
       await waitBackground(300)
     }
-    if (closed || active || importing || scanning || listInFlight) return false
+    if (closed || active || importing || scanning || listInFlight || desktopApprovals.has(id)) return false
     const fresh = session(id)
     if (!fresh || fresh.data.held || fresh.data.queue.length > 0) return false
     if (fresh.data.desktopId && desktopRunning.has(fresh.data.desktopId)) return false
@@ -796,7 +830,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
         }
       }
       const { turns, added, updated } = mergeImportedTurns(id, row.data.turns, history.turns)
+      const approvalChanged = syncDesktopApproval(id, desktopId, history.approval, turns.at(-1)?.id)
       if (added > 0 || updated > 0 || !row.data.partialHistory) update(id, row, { turns, partialHistory: true })
+      else if (approvalChanged) notify(id, true)
       else notify(id, false)
       return { synced: added + updated, total: turns.length, partial: Boolean(history.partial) }
     } finally {
@@ -904,11 +940,11 @@ export async function loadGeminiConversations(state, { run } = {}) {
             if (synced && !synced.skipped) pendingHistorySync.delete(id)
           }
         }
-        // Poll the currently selected chat when it is running on desktop or has an unresolved in-progress turn.
+        // Poll the currently selected chat when it is running on desktop or has an unresolved in-progress turn or approval.
         if (info.selected && !active && !importing && !scanning && !closed) {
           for (const [id, data] of overrides) {
             if (data.desktopId !== info.selected) continue
-            const isRunningOrInProgress = desktopRunning.has(info.selected) || data.turns?.at(-1)?.status === 'inProgress'
+            const isRunningOrInProgress = desktopRunning.has(info.selected) || data.turns?.at(-1)?.status === 'inProgress' || desktopApprovals.has(id)
             if (!isRunningOrInProgress) continue
             const lastSync = autoSyncedHistory.get(id) ?? 0
             if (Date.now() - lastSync >= autoSyncIntervalMs) {
@@ -933,6 +969,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       closed = true
       syncDetailPolling()
       abortBackground()
+      for (const id of [...desktopApprovals.keys()]) clearDesktopApproval(id)
       active?.terminate()
       run.close?.()
     },
@@ -972,6 +1009,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
         if (history.desktopId !== desktopId) throw Error('Gemini 会话已切换')
         const turns = history.turns.map(entry => buildImportedTurn(prefix + requestId, entry))
         const id = await create({ desktopId, importId: desktopId, title: chat.title, turns, partialHistory: true })
+        syncDesktopApproval(id, desktopId, history.approval, turns.at(-1)?.id)
         notify(id, true)
         return id
       } finally {
@@ -1028,12 +1066,32 @@ export async function loadGeminiConversations(state, { run } = {}) {
           }],
         })
       }
-      return paginateDetail({ id, row, turns, running: row.running, job: row.data.last,
+      const snapshot = paginateDetail({ id, row, turns, running: row.running, job: row.data.last,
         modelSlug: defaultModelSlug, bounded, cursor, label, applySummary: applyGeminiSummary })
+      return !cursor && !row.running && row.desktopApproval ? row.desktopApproval.project(snapshot) : snapshot
     },
     async dispatch(command, attachments) {
       const id = command.threadId
       const row = lookup(id)
+      if (command.type === 'runtime-request.respond' && !row.running?.permissions && desktopApprovals.has(id)) {
+        const entry = desktopApprovals.get(id)
+        if (!entry || entry.requestId !== command.requestId) {
+          throw Error('This Gemini Desktop request has already closed.')
+        }
+        const decision = command.decision === 'accept' ? 'allow' : command.decision === 'decline' ? 'deny' : null
+        if (!decision) throw Error('Choose allow once or decline.')
+        if (importing || scanning || listInFlight) {
+          abortBackground()
+          await waitBackground(300)
+        }
+        await run('approve', { desktopId: entry.desktopId, decision, fingerprint: entry.fingerprint })
+        clearDesktopApproval(id)
+        pendingHistorySync.add(id)
+        if (decision === 'allow') desktopRunning.add(entry.desktopId)
+        notify(id, true)
+        kick()
+        return true
+      }
       if (command.type === 'message.dispatch') {
         if ((command.attachments?.length && !attachments) || command.context?.records?.length || command.freshContext ||
             command.deliveryIntent === 'restart' || typeof command.text !== 'string' ||

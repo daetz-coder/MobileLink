@@ -149,28 +149,59 @@ struct DialogInfo {
     let title: String
     let detail: String
     let buttons: [(label: String, element: AXUIElement)]
-    static let allowLabels = ["允许", "始终允许", "同意", "确认", "继续", "好", "好的", "执行", "运行",
-                              "allow", "always allow", "approve", "confirm", "continue", "ok", "yes", "run", "accept"]
-    static let denyLabels = ["拒绝", "不允许", "取消", "跳过", "停止",
-                             "deny", "don't allow", "dont allow", "cancel", "decline", "reject", "no", "stop"]
+    static let allowLabels = ["允许", "始终允许", "允许一次", "允许本次", "仅允许这一次", "同意", "确认", "继续", "批准", "好", "好的", "执行", "运行",
+                              "allow", "always allow", "allow once", "allow this time", "approve", "confirm", "continue", "ok", "yes", "run", "accept"]
+    static let denyLabels = ["拒绝", "不允许", "不同意", "不运行", "不执行", "取消", "跳过", "停止", "驳回",
+                             "deny", "don't allow", "dont allow", "do not allow", "cancel", "decline", "reject", "no", "stop"]
+    static let waitingMarkers = ["正在等待输入", "等待输入", "等待确认", "等待批准", "等待审批",
+                                 "waiting for input", "waiting for confirmation", "waiting for approval", "waiting for user"]
+    static let sensitiveDisclaimerMarkers = ["请审核你认为可能敏感的操作和信息",
+                                             "review actions and information you consider sensitive",
+                                             "review potentially sensitive"]
+    static let approvalHeadings: Set<String> = [
+        "运行命令", "执行命令", "运行终端命令", "编辑文件", "写入文件", "修改文件", "删除文件",
+        "工具审批", "需要确认", "需要审批", "请求权限",
+        "run command", "execute command", "run shell command", "edit file", "write file",
+        "delete file", "approval required", "confirmation required", "permission required",
+    ]
+    static func matchesAny(_ label: String, in candidates: [String]) -> Bool {
+        let lower = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        if candidates.contains(lower) { return true }
+        return candidates.contains(where: { lower.contains($0) })
+    }
+    static func isDenyLabel(_ label: String) -> Bool {
+        matchesAny(label, in: denyLabels)
+    }
+    static func isAllowLabel(_ label: String) -> Bool {
+        !isDenyLabel(label) && matchesAny(label, in: allowLabels)
+    }
     var fingerprint: String {
         title + "\n" + detail + "\n" + buttons.map { $0.label }.joined(separator: "|")
     }
-    private func matchedButton(_ labels: [String]) -> AXUIElement? {
-        if let exact = buttons.first(where: { labels.contains($0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }) {
+    private func matchedButton(_ labels: [String], excluding excluded: [String] = []) -> AXUIElement? {
+        let filtered = buttons.filter { btn in
+            let lower = btn.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !excluded.contains(where: { lower == $0 || lower.contains($0) })
+        }
+        if let exact = filtered.first(where: { labels.contains($0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }) {
             return exact.element
         }
-        return buttons.first(where: { btn in
+        return filtered.first(where: { btn in
             let lower = btn.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             return labels.contains(where: { lower.contains($0) })
         })?.element
     }
     func button(for decision: String) -> AXUIElement? {
-        let wanted = decision == "allow" ? DialogInfo.allowLabels : DialogInfo.denyLabels
-        return matchedButton(wanted) ?? (decision == "allow" ? buttons.last?.element : buttons.first?.element)
+        if decision == "allow" {
+            return matchedButton(DialogInfo.allowLabels, excluding: DialogInfo.denyLabels) ?? buttons.last?.element
+        }
+        return matchedButton(DialogInfo.denyLabels) ?? buttons.first?.element
     }
     // full-access only presses a button that actually reads as an approval, never a fallback.
-    func allowButton() -> AXUIElement? { matchedButton(DialogInfo.allowLabels) }
+    func allowButton() -> AXUIElement? {
+        matchedButton(DialogInfo.allowLabels, excluding: DialogInfo.denyLabels)
+    }
 }
 func extractDialog(_ container: AXUIElement) -> DialogInfo {
     var stack = [container]
@@ -255,6 +286,14 @@ struct CachedChat {
     let label: String
     let isSelected: Bool
 }
+struct TranscriptSegment {
+    let heading: String
+    var texts = [String]()
+    var buttons = [(label: String, element: AXUIElement)]()
+    var thinking: (summary: String, expanded: Bool, depth: Int)?
+    var steps = [String]()
+    var hasCopy = false
+}
 struct View {
     var cachedButtons = [CachedButton]()
     var inputs = [AXUIElement]()
@@ -283,20 +322,10 @@ struct View {
         }
         var stack: [(element: AXUIElement, depth: Int, inTranscript: Bool)] = [(window, 0, false)]
         var count = 0
-        var thinking: (summary: String, expanded: Bool, depth: Int)?
-        var steps = [String]()
-        var lastTurnHasCopy = false
+        var segments = [TranscriptSegment]()
         let tailLimit = scope == .poll ? 40 : scope == .history ? 80 : Int.max
         let buttonKeys = ["AXIdentifier", "AXTitle", "AXDescription", "AXHelp", "AXValue", "AXSelected"]
         let labelKeys = ["AXTitle", "AXDescription"]
-        func currentAnswerText(_ stepList: [String]) -> String {
-            let stepSet = Set(stepList)
-            return answerTexts.compactMap { text -> String? in
-                guard !text.isEmpty,
-                      !stepSet.contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
-                return text
-            }.joined(separator: "\n\n")
-        }
         while let (el, depth, inTranscript) = stack.popLast() {
             if cancelled && command != "send" {
                 emit("interrupted")
@@ -322,18 +351,11 @@ struct View {
                 let elHelp = a["AXHelp"] as? String ?? ""
                 let elValue = a["AXValue"] as? String ?? ""
                 // Native code widgets expose fenced Markdown in AXDescription.
-                if elId.contains("code-widget-"), !prompts.isEmpty, !elLabel.isEmpty {
-                    answerTexts.append(elLabel)
+                if elId.contains("code-widget-"), !segments.isEmpty, !elLabel.isEmpty {
+                    segments[segments.count - 1].texts.append(elLabel)
                 }
-                if command == "history", elId == "copy-button", let prompt = prompts.last {
-                    let answerText = currentAnswerText(steps)
-                    if !answerText.isEmpty {
-                        var entry: [String: Any] = ["text": prompt, "answer": answerText, "status": "completed"]
-                        if let current = thinking, !current.summary.isEmpty { entry["summary"] = current.summary }
-                        if !steps.isEmpty { entry["steps"] = steps }
-                        history.append(entry)
-                        lastTurnHasCopy = true
-                    }
+                if elId == "copy-button", !segments.isEmpty {
+                    segments[segments.count - 1].hasCopy = true
                 }
                 if elId.hasPrefix("sidebar.conversation.") {
                     let isSelected = (a["AXSelected"] as? Bool) == true || (a["AXValue"] as? Bool) == true
@@ -341,12 +363,17 @@ struct View {
                 } else {
                     cachedButtons.append(CachedButton(element: el, id: elId, label: elLabel, help: elHelp, value: elValue))
                 }
-                if scope != .chrome {
+                if scope != .chrome, !segments.isEmpty {
                     // Each reply opens with a collapsible row whose value toggles 已收起/已展开
                     // and whose description carries the live activity summary or the final headline.
                     if ["已收起", "已展开", "Collapsed", "Expanded"].contains(elValue), !elLabel.isEmpty {
-                        thinking = (elLabel, elValue == "已展开" || elValue == "Expanded", depth)
-                        steps.removeAll()
+                        segments[segments.count - 1].thinking = (elLabel, elValue == "已展开" || elValue == "Expanded", depth)
+                        segments[segments.count - 1].steps.removeAll()
+                    } else if inTranscript, !elLabel.isEmpty,
+                              elId != "copy-button", elId != "stop_button", elId != "send_button",
+                              elId != "chat.scrollToBottomButton", elId != "tab_stop_model_selector",
+                              !elId.hasPrefix("sidebar.conversation."), !elId.contains("code-widget-") {
+                        segments[segments.count - 1].buttons.append((elLabel.trimmingCharacters(in: .whitespacesAndNewlines), el))
                     }
                 }
             case "AXHeading":
@@ -354,27 +381,25 @@ struct View {
                     let a = el.attrs(labelKeys)
                     let t = a["AXTitle"] as? String ?? ""
                     let d = a["AXDescription"] as? String ?? ""
-                    prompts.append(t.isEmpty ? d : t)
-                    answerTexts.removeAll()
-                    thinking = nil
-                    steps.removeAll()
-                    lastTurnHasCopy = false
+                    segments.append(TranscriptSegment(heading: t.isEmpty ? d : t))
                 }
             case "AXStaticText":
-                if scope != .chrome {
+                if scope != .chrome, !segments.isEmpty {
                     let val = el.value
-                    if !prompts.isEmpty, !val.isEmpty { answerTexts.append(val) }
-                    if let current = thinking, depth > current.depth + 1 {
+                    if !val.isEmpty { segments[segments.count - 1].texts.append(val) }
+                    if let current = segments[segments.count - 1].thinking, depth > current.depth + 1 {
                         let text = val.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty, text.count <= 200, steps.count < 20, !steps.contains(text) {
-                            steps.append(text)
+                        if !text.isEmpty, text.count <= 200,
+                           segments[segments.count - 1].steps.count < 20,
+                           !segments[segments.count - 1].steps.contains(text) {
+                            segments[segments.count - 1].steps.append(text)
                         }
                     }
                 }
             case "AXTextArea":
-                if el.writable { inputs.append(el) } else if scope != .chrome {
+                if el.writable { inputs.append(el) } else if scope != .chrome, !segments.isEmpty {
                     let val = el.value
-                    if !val.isEmpty { answerTexts.append(val) }
+                    if !val.isEmpty { segments[segments.count - 1].texts.append(val) }
                 }
             case "AXScrollBar":
                 if scope != .chrome, el.string("AXOrientation") == "AXVerticalOrientation", el.writable {
@@ -414,24 +439,119 @@ struct View {
             self = View(app, window, allowDialog: allowDialog, scope: .full)
             return
         }
-        if let current = thinking {
-            status = StatusInfo(summary: current.summary, expanded: current.expanded, steps: steps)
+        // Classify transcript segments: separate inline approval cards from real user/assistant turns.
+        func filterApprovalButtons(_ candidates: [(label: String, element: AXUIElement)]) -> [(label: String, element: AXUIElement)] {
+            candidates.filter { DialogInfo.isAllowLabel($0.label) || DialogInfo.isDenyLabel($0.label) }
         }
-        // Include the active/in-progress turn when reading history so mobile sees live thinking & steps.
-        if command == "history", !lastTurnHasCopy, let prompt = prompts.last {
-            let answerText = response
-            let inProgress = !stops.isEmpty
-            if !answerText.isEmpty || status != nil || inProgress {
-                var entry: [String: Any] = [
-                    "text": prompt,
-                    "answer": answerText,
-                    "status": inProgress ? "inProgress" : "completed",
-                ]
-                if let st = status {
-                    if !st.summary.isEmpty { entry["summary"] = st.summary }
-                    if !st.steps.isEmpty { entry["steps"] = st.steps }
+        func hasAllowAndDeny(_ btns: [(label: String, element: AXUIElement)]) -> Bool {
+            btns.contains(where: { DialogInfo.isAllowLabel($0.label) }) &&
+            btns.contains(where: { DialogInfo.isDenyLabel($0.label) })
+        }
+        func fallbackWindowApprovalButtons() -> [(label: String, element: AXUIElement)] {
+            let chromeLabels: Set<String> = [
+                "停止回答", "停止", "停止生成", "Stop", "Stop generating", "Stop response",
+                "发送", "发送消息", "提交", "Submit", "Send", "Send message",
+                "附加", "Attach", "移除", "Remove", "Remove attachment",
+                "共享屏幕", "Share screen", "发起新对话", "新建对话", "New chat",
+            ]
+            let chromeIds: Set<String> = [
+                "copy-button", "stop_button", "send_button",
+                "tab_stop_model_selector", "chat.scrollToBottomButton",
+            ]
+            return cachedButtons.compactMap { btn -> (label: String, element: AXUIElement)? in
+                let lbl = btn.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !lbl.isEmpty,
+                      !chromeIds.contains(btn.id),
+                      !btn.id.contains("code-widget-"),
+                      !chromeLabels.contains(lbl),
+                      !["已收起", "已展开", "Collapsed", "Expanded"].contains(btn.value),
+                      DialogInfo.isAllowLabel(lbl) || DialogInfo.isDenyLabel(lbl) else { return nil }
+                return (lbl, btn.element)
+            }
+        }
+        var normalSegments = [TranscriptSegment]()
+        var inlineDialog: DialogInfo?
+        for seg in segments {
+            let trimmedHeading = seg.heading.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowerHeading = trimmedHeading.lowercased()
+            let isKnownApprovalHeading = DialogInfo.approvalHeadings.contains(lowerHeading)
+            let hasWaitingText = seg.texts.contains { text in
+                let l = text.lowercased()
+                return DialogInfo.waitingMarkers.contains(where: { l.contains($0) })
+            }
+            let hasSensitiveDisclaimer = seg.texts.contains { text in
+                let l = text.lowercased()
+                return DialogInfo.sensitiveDisclaimerMarkers.contains(where: { l.contains($0) })
+            }
+            let segApprovalBtns = filterApprovalButtons(seg.buttons)
+            let hasSegApprovalPair = hasAllowAndDeny(segApprovalBtns)
+            let isPendingApproval = hasWaitingText ||
+                (isKnownApprovalHeading && hasSegApprovalPair) ||
+                (hasSensitiveDisclaimer && hasSegApprovalPair)
+            let isStandaloneApprovalCard = (isKnownApprovalHeading && (hasWaitingText || hasSensitiveDisclaimer || hasSegApprovalPair)) ||
+                (hasWaitingText && hasSensitiveDisclaimer && trimmedHeading.count <= 40)
+
+            if isPendingApproval {
+                let cardButtons = !segApprovalBtns.isEmpty ? segApprovalBtns : fallbackWindowApprovalButtons()
+                let title = isStandaloneApprovalCard && !trimmedHeading.isEmpty ? trimmedHeading : "Gemini Desktop 确认请求"
+                let detailTexts = isStandaloneApprovalCard ? seg.texts : Array(seg.texts.suffix(8))
+                inlineDialog = DialogInfo(
+                    title: title,
+                    detail: detailTexts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n"),
+                    buttons: cardButtons
+                )
+            }
+            if isStandaloneApprovalCard || (isKnownApprovalHeading && hasSensitiveDisclaimer && !seg.hasCopy) {
+                continue
+            }
+            normalSegments.append(seg)
+        }
+        if dialog == nil, let detected = inlineDialog {
+            if allowDialog {
+                dialog = detected
+            } else {
+                fail("Gemini 正在等待确认，请先处理当前审批请求")
+            }
+        }
+        func segmentAnswerText(_ seg: TranscriptSegment) -> String {
+            let stepSet = Set(seg.steps)
+            return seg.texts.compactMap { text -> String? in
+                guard !text.isEmpty,
+                      !stepSet.contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+                return text
+            }.joined(separator: "\n\n")
+        }
+        for (idx, seg) in normalSegments.enumerated() {
+            prompts.append(seg.heading)
+            let isLast = idx == normalSegments.count - 1
+            if command == "history" {
+                let answerText = segmentAnswerText(seg)
+                if seg.hasCopy {
+                    if !answerText.isEmpty {
+                        var entry: [String: Any] = ["text": seg.heading, "answer": answerText, "status": "completed"]
+                        if let current = seg.thinking, !current.summary.isEmpty { entry["summary"] = current.summary }
+                        if !seg.steps.isEmpty { entry["steps"] = seg.steps }
+                        history.append(entry)
+                    }
+                } else if isLast {
+                    let inProgress = !stops.isEmpty || dialog != nil
+                    if !answerText.isEmpty || seg.thinking != nil || inProgress {
+                        var entry: [String: Any] = [
+                            "text": seg.heading,
+                            "answer": answerText,
+                            "status": inProgress ? "inProgress" : "completed",
+                        ]
+                        if let current = seg.thinking, !current.summary.isEmpty { entry["summary"] = current.summary }
+                        if !seg.steps.isEmpty { entry["steps"] = seg.steps }
+                        history.append(entry)
+                    }
                 }
-                history.append(entry)
+            }
+            if isLast {
+                answerTexts = seg.texts
+                if let current = seg.thinking {
+                    status = StatusInfo(summary: current.summary, expanded: current.expanded, steps: seg.steps)
+                }
             }
         }
     }
@@ -556,10 +676,11 @@ func markdown(_ button: AXUIElement, fallback: String) -> String {
 // The file descriptor remains open until exit, including when the Node host restarts.
 let lockPath = NSHomeDirectory() + "/Library/Caches/mobilelink-gemini.lock"
 let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-if command == "send" {
+if command == "send" || command == "approve" {
     var locked = false
+    let maxAttempts = command == "send" ? 50 : 30
     if lockFD >= 0 {
-        for _ in 0..<50 {
+        for _ in 0..<maxAttempts {
             if cancelled { emit("interrupted"); exit(0) }
             if flock(lockFD, LOCK_EX | LOCK_NB) == 0 { locked = true; break }
             usleep(100000)
@@ -569,7 +690,7 @@ if command == "send" {
 } else if ["history", "scan"].contains(command) && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
     fail("Gemini 正由另一个桥接任务使用")
 }
-if !displayName.isEmpty && ["send", "history", "scan"].contains(command) {
+if !displayName.isEmpty && ["send", "history", "scan", "approve"].contains(command) {
     guard let bounds = isolatedScreen(), let rect = frame(window),
           rect.width <= bounds.width, rect.height <= bounds.height else { fail("请连接指定的隔离显示器并调整窗口大小") }
     if !bounds.contains(rect) {
@@ -579,7 +700,7 @@ if !displayName.isEmpty && ["send", "history", "scan"].contains(command) {
         usleep(300000)
     }
 }
-var view = View(app, window, allowDialog: command == "history", scope: .chrome)
+var view = View(app, window, allowDialog: ["history", "list", "inspect", "approve"].contains(command), scope: .chrome)
 func parseChatLabel(_ raw: String) -> (title: String, running: Bool) {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     for suffix in ["”，进行中", "”, in progress", "”, running", "\", in progress", "\", running"] {
@@ -665,6 +786,34 @@ func readInitialInput() -> [String: String]? {
     }
     return out
 }
+if command == "approve" {
+    guard let input = readInitialInput(),
+          let desktopId = input["desktopId"], !desktopId.isEmpty,
+          let decision = input["decision"], ["allow", "deny"].contains(decision) else {
+        fail("Invalid Gemini approval request")
+    }
+    if view.selected != desktopId {
+        let matches = view.cachedChats.filter { $0.id == desktopId }.map { $0.element }
+        guard matches.count == 1 else { fail("未找到绑定的 Gemini 对话，请展开侧栏并检查会话") }
+        AXUIElementPerformAction(matches[0], "AXPress" as CFString)
+        usleep(650000)
+        view = View(app, window, allowDialog: true, scope: .chrome)
+        for _ in 0..<5 where view.selected != desktopId && !cancelled {
+            usleep(250000)
+            view = View(app, window, allowDialog: true, scope: .chrome)
+        }
+    }
+    view = View(app, window, allowDialog: true, scope: .poll)
+    guard !cancelled, view.selected == desktopId else { fail("Gemini 会话已切换") }
+    guard let dialog = view.dialog else { fail("桌面端确认请求已关闭") }
+    if let expected = input["fingerprint"], !expected.isEmpty, dialog.fingerprint != expected {
+        fail("桌面端确认请求已变化，请刷新后重试")
+    }
+    guard let button = dialog.button(for: decision) else { fail("未找到可点击的确认按钮") }
+    guard AXUIElementPerformAction(button, "AXPress" as CFString) == .success else { fail("点击桌面端确认按钮失败") }
+    emit("approve", ["desktopId": desktopId, "decision": decision, "title": dialog.title])
+    exit(0)
+}
 guard ["send", "history"].contains(command), let input = readInitialInput(),
       let text = input["text"],
       (command == "send" && !text.isEmpty) || (command == "history" && !(input["desktopId"] ?? "").isEmpty) else { fail("Invalid Gemini request") }
@@ -711,7 +860,22 @@ if let id = target {
 if command == "history" {
     view = View(app, window, allowDialog: true, scope: .history)
     guard !cancelled, let activeID = target, view.selected == activeID else { fail("Gemini 会话已切换") }
-    emit("history", ["turns": view.history, "desktopId": activeID, "partial": true, "workspace": view.workspace, "busy": !view.stops.isEmpty])
+    var payload: [String: Any] = [
+        "turns": view.history,
+        "desktopId": activeID,
+        "partial": true,
+        "workspace": view.workspace,
+        "busy": !view.stops.isEmpty || view.dialog != nil,
+    ]
+    if let dialog = view.dialog {
+        payload["approval"] = [
+            "fingerprint": dialog.fingerprint,
+            "title": dialog.title,
+            "detail": dialog.detail,
+            "buttons": dialog.buttons.map { $0.label },
+        ]
+    }
+    emit("history", payload)
     exit(0)
 }
 view = View(app, window, scope: .poll)
@@ -775,6 +939,7 @@ var last = ""
 var stable = 0
 var lastStatus = ""
 var pendingApproval: (id: String, fingerprint: String)?
+var resolvedApproval: (fingerprint: String, ticksRemaining: Int)?
 var autoApproved = ""
 let deadline = ProcessInfo.processInfo.systemUptime + 600
 while ProcessInfo.processInfo.systemUptime < deadline {
@@ -788,6 +953,13 @@ while ProcessInfo.processInfo.systemUptime < deadline {
             }
             emit("interrupted")
             exit(0)
+        }
+        if let recently = resolvedApproval {
+            if recently.fingerprint == dialog.fingerprint && recently.ticksRemaining > 0 {
+                resolvedApproval = (recently.fingerprint, recently.ticksRemaining - 1)
+                continue
+            }
+            resolvedApproval = nil
         }
         if autoApprove, let allow = dialog.allowButton() {
             if autoApproved != dialog.fingerprint {
@@ -812,12 +984,14 @@ while ProcessInfo.processInfo.systemUptime < deadline {
             if let button = dialog.button(for: decision) {
                 AXUIElementPerformAction(button, "AXPress" as CFString)
             }
+            resolvedApproval = (dialog.fingerprint, 8)
             emit("approval_resolved", ["requestId": activeApproval.id])
             pendingApproval = nil
         }
         continue
     } else {
         autoApproved = ""
+        resolvedApproval = nil
         if let old = pendingApproval {
             emit("approval_resolved", ["requestId": old.id])
             pendingApproval = nil

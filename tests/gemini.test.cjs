@@ -837,6 +837,89 @@ test('Gemini idle prompt enters running state directly without flashing into que
   assert.equal(finalDetail.projection.runs.length, 2)
 })
 
+test('Gemini surfaces desktop-initiated inline approval via history and forwards mobile response via approve', async t => {
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-desktop-approval-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const desktopId = 'sidebar.conversation.c_inline_approval'
+  const approveCalls = []
+  const sendCalls = []
+  let pendingApproval = {
+    fingerprint: '运行命令\nnpm test\n拒绝|允许',
+    title: '运行命令',
+    detail: '验证桥接层性能优化后全部单元测试通过\n命令\nnpm test\n正在等待输入',
+    buttons: ['拒绝', '允许'],
+  }
+  const engine = await loadGeminiConversations(dir, {
+    async run(command, input) {
+      if (command === 'list') {
+        return { chats: [{ id: desktopId, title: 'Gemini 系统集成方案' }], selected: desktopId, workspace: 'MobileCodex', busy: false }
+      }
+      if (command === 'history') {
+        return {
+          type: 'history',
+          desktopId,
+          workspace: 'MobileCodex',
+          busy: Boolean(pendingApproval),
+          partial: true,
+          turns: [{ text: '运行单元测试', answer: pendingApproval ? '' : '全部通过', status: pendingApproval ? 'inProgress' : 'completed' }],
+          ...(pendingApproval ? { approval: pendingApproval } : {}),
+        }
+      }
+      if (command === 'approve') {
+        approveCalls.push(input)
+        pendingApproval = null
+        return { type: 'approve', desktopId, decision: input.decision, title: '运行命令' }
+      }
+      if (command === 'send') {
+        sendCalls.push(input)
+        return { markdown: 'sent' }
+      }
+      throw Error(`unexpected command: ${command}`)
+    },
+  })
+  t.after(() => engine.close())
+
+  const id = await engine.create(dir, randomUUID(), { desktopId })
+  const catalogPending = (await engine.catalog()).threads[0]
+  assert.equal(catalogPending.status, 'running')
+  assert.ok(catalogPending.pendingRuntimeRequest?.id)
+  const requestId = catalogPending.pendingRuntimeRequest.id
+
+  const detailPending = await engine.detail(id)
+  assert.equal(detailPending.projection.runtimeRequests.length, 1)
+  assert.equal(detailPending.projection.runtimeRequests[0].id, requestId)
+  const approvalItem = detailPending.projection.turnItems.find(item => item.type === 'approval_request')
+  assert.equal(approvalItem?.prompt, '运行命令')
+  assert.match(approvalItem?.reason ?? '', /npm test/)
+
+  // Queued phone messages wait until the desktop approval is resolved.
+  await engine.prompt(id, randomUUID(), 'hi')
+  await tick()
+  assert.equal(sendCalls.length, 0)
+
+  // Responding from mobile forwards to the Swift helper's approve command.
+  await engine.dispatch({
+    type: 'runtime-request.respond',
+    threadId: id,
+    requestId,
+    decision: 'accept',
+  })
+  assert.deepEqual(approveCalls, [{
+    desktopId,
+    decision: 'allow',
+    fingerprint: '运行命令\nnpm test\n拒绝|允许',
+  }])
+  assert.equal((await engine.catalog()).threads[0].pendingRuntimeRequest, null)
+
+  // Subsequent history sync settles the turn cleanly without re-creating any approval.
+  await engine.syncHistory(id)
+  const settled = await engine.detail(id)
+  assert.equal(settled.projection.runtimeRequests.length, 0)
+  assert.match(JSON.stringify(settled.projection), /全部通过/)
+})
+
+
 
 
 
