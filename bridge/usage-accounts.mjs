@@ -79,8 +79,8 @@ export function geminiLimits(report) {
   const usage = report?.usage
   if (!usage || typeof usage !== 'object') return null
   const rows = [
-    window('gemini:session', 'session', 'Current usage', usage.session, undefined, fiveHours),
-    window('gemini:weekly', 'weekly', 'Weekly limit', usage.weekly, undefined, week),
+    window('gemini:session', 'session', 'Current usage', usage.session, usage.sessionResetsAt, fiveHours),
+    window('gemini:weekly', 'weekly', 'Weekly limit', usage.weekly, usage.weeklyResetsAt, week),
   ].filter(Boolean)
   return rows.length ? rows : null
 }
@@ -271,7 +271,13 @@ export function usageAccountReader({
         })] : []),
         ...(gemini ? [read('gemini', async () => {
           const windows = geminiLimits(await gemini.usageReport?.())
-          return windows ? { windows } : { windows: [], unavailable: { reason: 'unsupported' } }
+          return windows ? { windows } : {
+            windows: [],
+            unavailable: {
+              reason: 'probeFailed',
+              message: 'Could not read Gemini Desktop usage limits. Make sure Gemini is running on Mac and try refreshing.',
+            },
+          }
         })] : []),
       ]).then(entries => {
         current = Object.fromEntries(entries)

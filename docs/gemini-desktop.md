@@ -38,6 +38,6 @@
 - `MOBILELINK_GEMINI_MODEL`：指定默认模型（Mac 模型菜单中的精确名称）。手机端也支持在会话内切换模型，并随单次发送请求透传给 Swift 助手。
 - `MOBILELINK_GEMINI_MODELS`：逗号分隔的自定义可选模型列表；未设置时自动汇总桌面实时探测到的模型与默认模型。
 - `MOBILELINK_GEMINI_ALLOW_MAIN_DISPLAY_MODEL=1`：默认仅在配置了隔离副屏（含自动虚拟显示器）时允许通过 `AXMenuItem` 切换模型；设为 `1` 可显式允许在主屏切换模型。
-- 用量额度：当 Mac 已打开 Gemini 用量设置并暴露百分比数据时，桥接服务会自动读取并汇总到 MobileLink「设置 → 用量」页的 **Gemini Desktop** 卡片，不会主动打开系统菜单。
+- 用量额度：桥接服务支持在 Gemini 空闲时主动读取「设置 → 用量限额」中的当前用量、每周限额及重置时间（若窗口未打开，则通过菜单栏按需打开、抓取后自动关闭，并受冷却时间保护；配置了虚拟显示器时会自动移至副屏），并将最近一次成功读取的额度缓存汇总到 MobileLink「设置 → 用量」页的 **Gemini Desktop** 卡片。
 
 Swift 助手（`gemini-mac-ax`）与可选虚拟显示器助手（`gemini-vdisplay`）位于状态目录 `gemini/`，会话位于 `gemini/sessions/`。服务升级后按源码摘要自动重新编译。重复请求按消息 ID 去重；无法确认已提交任务时暂停队列，已发送的消息不会自动重试。

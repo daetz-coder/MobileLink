@@ -64,31 +64,181 @@ func frame(_ el: AXUIElement) -> CGRect? {
           AXValueGetValue(dim as! AXValue, .cgSize, &size) else { return nil }
     return CGRect(origin: origin, size: size)
 }
+func readInitialJSON() -> [String: Any]? {
+    guard let line = readLine(strippingNewline: true),
+          let data = line.data(using: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    return obj
+}
 func usageWindow(_ window: AXUIElement) -> Bool {
     let title = window.string("AXTitle")
     // Settings pages use short titles (常规, 外观, 用量限额 …); only the chat window is prefixed with the app name.
     return ["用量限额", "Usage limits", "设置", "Settings"].contains(title) ||
         (!title.isEmpty && !title.hasPrefix("Gemini - "))
 }
-func usage() -> [String: Int] {
-    guard let settings = (root?.attr("AXWindows") as? [AXUIElement])?.first(where: usageWindow) else { return [:] }
-    var stack = [settings], result = [String: Int]()
+func findUsageWindow() -> AXUIElement? {
+    (root?.attr("AXWindows") as? [AXUIElement])?.first(where: usageWindow)
+}
+func parseResetTime(_ raw: String) -> String? {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
+    let lower = text.lowercased()
+    guard lower.contains("重置") || lower.contains("reset") else { return nil }
+    let cal = Calendar.current
+    let now = Date()
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime]
+
+    // Pattern 1: Chinese month/day + HH:mm, e.g. "重置时间：12月18日13:55" or "12月18日 13:55"
+    if let regex = try? NSRegularExpression(pattern: #"(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2}):(\d{2})"#),
+       let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+       let mr = Range(m.range(at: 1), in: text), let dr = Range(m.range(at: 2), in: text),
+       let hr = Range(m.range(at: 3), in: text), let minr = Range(m.range(at: 4), in: text),
+       let month = Int(text[mr]), let day = Int(text[dr]),
+       let hour = Int(text[hr]), let minute = Int(text[minr]) {
+        var comps = cal.dateComponents([.year], from: now)
+        comps.month = month; comps.day = day; comps.hour = hour; comps.minute = minute; comps.second = 0
+        if var date = cal.date(from: comps) {
+            if date.timeIntervalSince(now) < -30 * 86400 {
+                comps.year = (comps.year ?? 2026) + 1
+                date = cal.date(from: comps) ?? date
+            }
+            return iso.string(from: date)
+        }
+    }
+    // Pattern 2: Time only HH:mm (with optional AM/PM), e.g. "重置时间：22:55" or "Resets at 10:55 PM"
+    if let regex = try? NSRegularExpression(pattern: #"(\d{1,2}):(\d{2})(?:\s*(am|pm))?"#, options: [.caseInsensitive]),
+       let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+       let hr = Range(m.range(at: 1), in: text), let minr = Range(m.range(at: 2), in: text),
+       var hour = Int(text[hr]), let minute = Int(text[minr]) {
+        if m.range(at: 3).location != NSNotFound, let ampmRange = Range(m.range(at: 3), in: text) {
+            let ampm = text[ampmRange].lowercased()
+            if ampm == "pm" && hour < 12 { hour += 12 }
+            if ampm == "am" && hour == 12 { hour = 0 }
+        }
+        if hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 {
+            var comps = cal.dateComponents([.year, .month, .day], from: now)
+            comps.hour = hour; comps.minute = minute; comps.second = 0
+            if var date = cal.date(from: comps) {
+                if date.timeIntervalSince(now) < -300 {
+                    date = cal.date(byAdding: .day, value: 1, to: date) ?? date
+                }
+                return iso.string(from: date)
+            }
+        }
+    }
+    return nil
+}
+func parseUsage(from settings: AXUIElement) -> [String: Any] {
+    var stack = [settings], result = [String: Any]()
     var section = ""
     for _ in 0..<1500 {
         guard let node = stack.popLast() else { break }
         if node.string("AXRole") == "AXStaticText" {
-            let text = node.value.lowercased()
+            let raw = node.value
+            let text = raw.lowercased()
             if text.contains("当前用量") || text.contains("current usage") { section = "session" }
             if text.contains("每周限额") || text.contains("weekly limit") { section = "weekly" }
             if !section.isEmpty, let range = text.range(of: #"[0-9]{1,3} *%"#, options: .regularExpression),
                let percent = Int(text[range].filter { $0.isNumber }), percent <= 100 {
-                result[section] = percent
-                section = ""
+                if result[section] == nil { result[section] = percent }
+            }
+            if !section.isEmpty, let resetIso = parseResetTime(raw) {
+                let key = section == "session" ? "sessionResetsAt" : "weeklyResetsAt"
+                if result[key] == nil { result[key] = resetIso }
             }
         }
         stack.append(contentsOf: (node.attr("AXChildren") as? [AXUIElement] ?? []).reversed())
     }
     return result
+}
+func usage() -> [String: Any] {
+    guard let settings = findUsageWindow() else { return [:] }
+    return parseUsage(from: settings)
+}
+func findSettingsMenuItem() -> AXUIElement? {
+    guard let menuBar = root?.attr("AXMenuBar") else { return nil }
+    let bar = menuBar as! AXUIElement
+    let topItems = bar.attr("AXChildren") as? [AXUIElement] ?? []
+    for top in topItems.prefix(3) {
+        for submenu in (top.attr("AXChildren") as? [AXUIElement] ?? []) {
+            for item in (submenu.attr("AXChildren") as? [AXUIElement] ?? []) {
+                let cmd = item.string("AXMenuItemCmdChar")
+                let title = item.string("AXTitle").lowercased()
+                if cmd == "," || title.hasPrefix("设置") || title.hasPrefix("settings") || title.hasPrefix("preferences") {
+                    return item
+                }
+            }
+        }
+    }
+    return nil
+}
+func selectUsageLimitsTab(in settings: AXUIElement) -> Bool {
+    var stack = [settings]
+    for _ in 0..<600 {
+        guard let node = stack.popLast() else { break }
+        let role = node.string("AXRole")
+        let desc = node.string("AXDescription").lowercased()
+        let title = node.string("AXTitle").lowercased()
+        let val = node.value.lowercased()
+        let matches = desc == "用量限额" || desc == "usage limits" ||
+            title == "用量限额" || title == "usage limits" ||
+            val == "用量限额" || val == "usage limits"
+        if matches && role != "AXStaticText" && role != "AXWindow" {
+            if AXUIElementPerformAction(node, "AXPress" as CFString) == .success { return true }
+        }
+        if role == "AXRow" {
+            var q = node.attr("AXChildren") as? [AXUIElement] ?? []
+            var hit = false
+            while let c = q.popLast() {
+                let d = c.string("AXDescription").lowercased()
+                let t = c.string("AXTitle").lowercased()
+                let v = c.value.lowercased()
+                if d == "用量限额" || d == "usage limits" || t == "用量限额" || t == "usage limits" || v == "用量限额" || v == "usage limits" {
+                    hit = true
+                    _ = AXUIElementPerformAction(c, "AXPress" as CFString)
+                    break
+                }
+                q.append(contentsOf: c.attr("AXChildren") as? [AXUIElement] ?? [])
+            }
+            if hit {
+                _ = AXUIElementSetAttributeValue(node, "AXSelected" as CFString, kCFBooleanTrue)
+                return true
+            }
+        }
+        stack.append(contentsOf: (node.attr("AXChildren") as? [AXUIElement] ?? []).reversed())
+    }
+    return false
+}
+func pressReloadButton(in settings: AXUIElement) -> Bool {
+    var stack = [settings]
+    for _ in 0..<400 {
+        guard let node = stack.popLast() else { break }
+        if node.string("AXRole") == "AXButton" {
+            let help = node.string("AXHelp").lowercased()
+            let desc = node.string("AXDescription").lowercased()
+            let title = node.string("AXTitle").lowercased()
+            if help.contains("重新加载") || help.contains("reload") || help.contains("refresh") ||
+               desc.contains("重新加载") || desc.contains("reload") || desc.contains("refresh") ||
+               title.contains("重新加载") || title.contains("reload") || title.contains("refresh") {
+                return AXUIElementPerformAction(node, "AXPress" as CFString) == .success
+            }
+        }
+        stack.append(contentsOf: (node.attr("AXChildren") as? [AXUIElement] ?? []).reversed())
+    }
+    return false
+}
+func closeSettingsWindow(_ settings: AXUIElement) {
+    if let closeBtn = settings.attr("AXCloseButton") {
+        _ = AXUIElementPerformAction(closeBtn as! AXUIElement, "AXPress" as CFString)
+    }
+}
+func moveToIsolatedScreenIfConfigured(_ window: AXUIElement) {
+    guard !displayName.isEmpty, let bounds = isolatedScreen() else { return }
+    var point = CGPoint(x: bounds.minX + 40, y: bounds.minY + 40)
+    if let value = AXValueCreate(.cgPoint, &point) {
+        _ = AXUIElementSetAttributeValue(window, "AXPosition" as CFString, value)
+    }
 }
 func windows() -> [AXUIElement] {
     (root?.attr("AXWindows") as? [AXUIElement] ?? []).filter {
@@ -102,6 +252,55 @@ if command == "probe" {
     exit(0)
 }
 guard trusted else { fail("请在 Mac 系统设置中授予辅助功能权限") }
+if command == "usage" {
+    let input = readInitialJSON() ?? [:]
+    let active = (input["active"] as? Bool) ?? true
+    let reload = (input["reload"] as? Bool) ?? true
+    guard running != nil else {
+        emit("usage", ["usage": [:]])
+        exit(0)
+    }
+    var settings = findUsageWindow()
+    var openedByUs = false
+    if settings == nil && active {
+        if let menuItem = findSettingsMenuItem(),
+           AXUIElementPerformAction(menuItem, "AXPress" as CFString) == .success {
+            openedByUs = true
+            let openDeadline = ProcessInfo.processInfo.systemUptime + 2.5
+            while settings == nil && ProcessInfo.processInfo.systemUptime < openDeadline {
+                usleep(100_000)
+                settings = findUsageWindow()
+            }
+            if let win = settings { moveToIsolatedScreenIfConfigured(win) }
+        }
+    }
+    guard let settingsWin = settings else {
+        emit("usage", ["usage": [:]])
+        exit(0)
+    }
+    var data = parseUsage(from: settingsWin)
+    if data["session"] == nil && data["weekly"] == nil && active {
+        _ = selectUsageLimitsTab(in: settingsWin)
+        let tabDeadline = ProcessInfo.processInfo.systemUptime + 3.5
+        while data["session"] == nil && data["weekly"] == nil && ProcessInfo.processInfo.systemUptime < tabDeadline {
+            usleep(150_000)
+            data = parseUsage(from: settingsWin)
+        }
+    } else if reload && !openedByUs {
+        if pressReloadButton(in: settingsWin) {
+            usleep(800_000)
+            let refreshed = parseUsage(from: settingsWin)
+            if refreshed["session"] != nil || refreshed["weekly"] != nil {
+                data = refreshed
+            }
+        }
+    }
+    if openedByUs {
+        closeSettingsWindow(settingsWin)
+    }
+    emit("usage", ["usage": data])
+    exit(0)
+}
 guard let app = running, !app.isHidden, windows().count == 1, let window = windows().first else {
     fail("请打开一个未隐藏、未最小化的 Gemini 主窗口")
 }
@@ -713,12 +912,6 @@ func parseChatLabel(_ raw: String) -> (title: String, running: Bool) {
         }
     }
     return (trimmed, false)
-}
-func readInitialJSON() -> [String: Any]? {
-    guard let line = readLine(strippingNewline: true),
-          let data = line.data(using: .utf8),
-          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-    return obj
 }
 if command == "list" || command == "inspect" {
     let listInput = command == "list" ? (readInitialJSON() ?? [:]) : [:]

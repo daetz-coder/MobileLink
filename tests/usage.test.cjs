@@ -180,6 +180,34 @@ test('antigravity quota windows map remaining fractions and reset times', async 
   assert.equal(Math.round(accounts.antigravity.windows[0].usedPercent), 20)
 })
 
+test('geminiLimits maps session, weekly, reset times and clear probeFailed message when unavailable', async () => {
+  const { geminiLimits, usageAccountReader } = await import('../bridge/usage-accounts.mjs')
+  const windows = geminiLimits({
+    usage: {
+      session: 18,
+      weekly: 21,
+      sessionResetsAt: '2026-12-14T14:55:00Z',
+      weeklyResetsAt: '2026-12-18T05:55:00Z',
+    },
+  })
+  assert.equal(windows.length, 2)
+  assert.equal(windows[0].id, 'gemini:session')
+  assert.equal(windows[0].usedPercent, 18)
+  assert.equal(windows[0].resetsAt, '2026-12-14T14:55:00.000Z')
+  assert.equal(windows[1].id, 'gemini:weekly')
+  assert.equal(windows[1].usedPercent, 21)
+  assert.equal(windows[1].resetsAt, '2026-12-18T05:55:00.000Z')
+
+  const reader = usageAccountReader({
+    openDesktop: () => ({ async call() { return {} }, close() {} }),
+    gemini: { usageReport: async () => ({ usage: {} }) },
+  })
+  const accounts = await reader.refresh()
+  assert.deepEqual(accounts.gemini.windows, [])
+  assert.equal(accounts.gemini.unavailable.reason, 'probeFailed')
+  assert.match(accounts.gemini.unavailable.message, /Gemini Desktop/)
+})
+
 test('antigravity usage history reads native brain transcript.jsonl files and deduplicates by step_index', async t => {
   const { usageSummaryReader } = await import('../bridge/usage-history.mjs')
   const root = await mkdtemp(join(tmpdir(), 'mobilecodex-agy-usage-'))

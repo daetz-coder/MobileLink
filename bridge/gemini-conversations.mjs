@@ -407,7 +407,15 @@ export async function loadGeminiConversations(state, { run } = {}) {
   let lastDesktopInfo = null
   let lastDesktopInfoAt = 0
   let lastDesktopInfoHasUsage = false
+  let lastUsage = null
+  let lastUsageAt = 0
+  let lastActiveUsageAt = 0
+  let usageInFlight = null
   let lastDesktopListAt = 0
+  function hasUsageValues(value) {
+    return Boolean(value && typeof value === 'object' &&
+      (Number.isFinite(value.session) || Number.isFinite(value.weekly)))
+  }
   let lastSidebarSyncAt = 0
   let sidebarSyncPromise = null
   let listInFlight = null
@@ -788,11 +796,15 @@ export async function loadGeminiConversations(state, { run } = {}) {
           }
         }
       }
-      const hasUsage = includeUsage || Boolean(usage && Object.keys(usage).length > 0)
+      const hasUsage = hasUsageValues(usage)
+      if (hasUsage) {
+        lastUsage = usage
+        lastUsageAt = Date.now()
+      }
       const info = {
         chats: uniqueChats,
         model,
-        usage: hasUsage ? usage : lastDesktopInfo?.usage,
+        usage: hasUsage ? usage : lastUsage,
         busy,
         selected,
         workspace,
@@ -981,8 +993,39 @@ export async function loadGeminiConversations(state, { run } = {}) {
     }),
     desktopInfo,
     async usageReport() {
-      if (lastDesktopInfo && lastDesktopInfoHasUsage && Date.now() - lastDesktopInfoAt < 30_000) return lastDesktopInfo
-      return await desktopInfo({ includeUsage: true })
+      if (lastUsage && Date.now() - lastUsageAt < 30_000) return { usage: lastUsage }
+      if (usageInFlight) return await usageInFlight
+      if (active || importing || scanning) return { usage: lastUsage ?? {} }
+      const allowActive = Date.now() - lastActiveUsageAt >= 120_000
+      const bg = startBackground()
+      usageInFlight = (async () => {
+        try {
+          if (allowActive) lastActiveUsageAt = Date.now()
+          const result = await run('usage', { active: allowActive, reload: true }, () => {}, bg.signal)
+          if (hasUsageValues(result?.usage)) {
+            lastUsage = result.usage
+            lastUsageAt = Date.now()
+            return { usage: lastUsage }
+          }
+          if (result && typeof result === 'object' && 'usage' in result) {
+            return { usage: lastUsage ?? {} }
+          }
+        } catch {
+          // Fall back to passive list snapshot (e.g. older helper or mocked test runner).
+        } finally {
+          bg.done()
+        }
+        try {
+          const info = await desktopInfo({ includeUsage: true })
+          if (hasUsageValues(info?.usage)) return { usage: info.usage }
+        } catch {}
+        return { usage: lastUsage ?? {} }
+      })()
+      try {
+        return await usageInFlight
+      } finally {
+        usageInFlight = null
+      }
     },
     async create(cwd, requestId, { desktopId, model } = {}) {
       if (!chatUuid.test(requestId)) throw Error('Invalid Gemini request')

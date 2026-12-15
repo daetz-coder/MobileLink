@@ -93,6 +93,7 @@ const gemini = await loadGeminiConversations(state).catch(() => {
   console.error('Unable to load the Gemini Desktop bridge')
 })
 const upgradeNative=installNativeHost(app,{key,matches,nativeToken,queue:desktopQueue,claude,antigravity,gemini,signedAssets,uploads,state})
+void upgradeNative.refreshUsageAccounts?.().catch(() => {})
 const server = serve({fetch:app.fetch,hostname:'127.0.0.1',port})
 server.on('upgrade',(req,socket,head)=>{
   if(upgradeNative(req,socket,head))return

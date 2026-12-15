@@ -79,6 +79,9 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   });
   const usage = installUsageRoutes(app, {
     readUsage, usageAccounts,
+    onAccountsRefreshed: () => {
+      for (const notify of configWatchers) notify();
+    },
   });
 
   async function workspaceForThread(id) {
@@ -151,6 +154,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   installThreadRoutes(app, host);
   const rpc = createRpcSocket(host);
   const upgrade = rpc.upgrade;
+  upgrade.refreshUsageAccounts = usage.refreshUsageAccounts;
   upgrade.close = () => {
     rpc.close();
     for (const close of closers) {
