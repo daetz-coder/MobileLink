@@ -264,6 +264,39 @@ function sameApartFromStreaming(
   );
 }
 
+// The steady navigation list and live point reads share immutable source objects.
+// A connection transition alone must not reformat every date and run in the catalog.
+const scopedThreads = new WeakMap<
+  OrchestrationV2ThreadShell,
+  Map<string, EnvironmentThreadShell>
+>();
+const scopedThread = (
+  environmentId: EnvironmentId,
+  thread: OrchestrationV2ThreadShell,
+  subagentRequests: ReadonlyMap<ThreadId, PendingSubagentRequest>,
+  connectionPhase: EnvironmentConnectionPhase | undefined,
+) => {
+  let byEnvironment = scopedThreads.get(thread);
+  if (byEnvironment === undefined) {
+    byEnvironment = new Map();
+    scopedThreads.set(thread, byEnvironment);
+  }
+  const request = subagentRequests.get(thread.id) ?? null;
+  const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}`;
+  let value = byEnvironment.get(key);
+  if (value === undefined) {
+    const baseKey = `${environmentId}:${request ?? ""}:`;
+    let base = byEnvironment.get(baseKey);
+    if (!base) {
+      base = presentThreadShell(environmentId, thread, request);
+      byEnvironment.set(baseKey, base);
+    }
+    value = connectionPhase === undefined ? base : { ...base, connectionPhase };
+    byEnvironment.set(key, value);
+  }
+  return value;
+};
+
 export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly connectionPhaseAtom: (
@@ -277,33 +310,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
 }) {
-  // Point reads and aggregate lists share values without keeping an atom alive
-  // for every listed thread. Replaced source objects can be collected.
-  const scopedThreads = new WeakMap<
-    OrchestrationV2ThreadShell,
-    Map<string, EnvironmentThreadShell>
-  >();
-  const scopedThread = (
-    environmentId: EnvironmentId,
-    thread: OrchestrationV2ThreadShell,
-    subagentRequests: ReadonlyMap<ThreadId, PendingSubagentRequest>,
-    connectionPhase: EnvironmentConnectionPhase | undefined,
-  ) => {
-    let byEnvironment = scopedThreads.get(thread);
-    if (byEnvironment === undefined) {
-      byEnvironment = new Map();
-      scopedThreads.set(thread, byEnvironment);
-    }
-    const request = subagentRequests.get(thread.id) ?? null;
-    const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}`;
-    let value = byEnvironment.get(key);
-    if (value === undefined) {
-      value = { ...presentThreadShell(environmentId, thread, request), connectionPhase };
-      byEnvironment.set(key, value);
-    }
-    return value;
-  };
-
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
       (get): ReadonlyArray<OrchestrationV2ThreadShell> =>
