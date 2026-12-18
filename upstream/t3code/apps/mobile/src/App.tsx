@@ -108,6 +108,9 @@ import "../global.css";
 
 markLaunch("app");
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+// Start the local read before setting up navigation, shortcuts and background services.
+// The coordinator takes over the subscription once mounted.
+const releaseLaunchRead = appAtomRegistry.mount(shellCachesReadAtom);
 void hydrateWorkspaceSelections();
 
 const linkingConfig = {
@@ -256,6 +259,7 @@ function SplashScreenCoordinator({ navigationReady }: { readonly navigationReady
     });
     if (!canHide || hidden.current) return;
     hidden.current = true;
+    releaseLaunchRead();
     markLaunch("interactive");
     settleLaunchSplashHomeRows();
     SplashScreen.hide();
