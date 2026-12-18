@@ -256,10 +256,9 @@ export function ThreadQueueControl({
     } catch {
       setQueueText(queueText);
       Dialog.alert(gt("Could not queue task"), gt("Try again."));
-    } finally {
-      busyRef.current = false;
-      setAdding(false);
     }
+    busyRef.current = false;
+    setAdding(false);
   }
 
   const act = async (runId: RunId, action: QueueAction) => {
