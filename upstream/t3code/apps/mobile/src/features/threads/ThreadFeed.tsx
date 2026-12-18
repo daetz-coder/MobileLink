@@ -3707,16 +3707,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    reportHeaderMaterialVisibility(
-      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
-    );
-    if (settling) handleMetricsChange();
-    else if (reader.current === feedThreadKey) {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(savePosition, 160);
-    }
-  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
     const state = listRef.current?.getState();
@@ -3800,10 +3790,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     !props.preparingWorktree &&
     !props.activeWorkStartedAt &&
     !props.runlessWorkActive;
-  const groupedFeed = useMemo(
-    () => (limitOpening ? openingWindow(allRows, viewportWidth, viewportHeight) : allRows),
-    [limitOpening, allRows, viewportWidth, viewportHeight],
-  );
+  const groupedFeed = limitOpening ? openingWindow(allRows, viewportWidth, viewportHeight) : allRows;
   const initialRowEstimate = estimateOpeningRows(allRows, viewportWidth);
   const readingGesture = useRef(0);
   const reader = useRef<string | null>(null);
@@ -3891,6 +3878,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const id = anchor?.key ?? groupedFeed[state.start]?.id;
       const tail = groupedFeed.at(-1)?.id;
       if (id && tail) reading.save({ id, offset: anchor ? -anchor.offset : 0, distance, tail });
+    }
+  };
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    reportHeaderMaterialVisibility(
+      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
+    );
+    if (settling) handleMetricsChange();
+    else if (reader.current === feedThreadKey) {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(savePosition, 160);
     }
   };
   const { contentInsetEndAdjustment } = props;
