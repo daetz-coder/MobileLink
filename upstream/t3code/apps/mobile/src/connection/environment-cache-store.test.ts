@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import { createThreadPreload } from "../persistence/thread-preload";
 import * as MobileDatabase from "../persistence/mobile-database";
 import { make } from "./environment-cache-store";
 
@@ -675,7 +676,86 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("removes the older copy of a thread that grew past the cache limit", () =>
+  it.effect("keeps a usable cache when command output alone exceeds the limit", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const base = threadSnapshotWithItems();
+      const local = base.projection.turnItems[0]!;
+      if (local.type !== "system_notice") throw Error("Expected a notice fixture");
+      const command = {
+        ...local,
+        type: "command_execution" as const,
+        input: "test",
+        output: "x".repeat(4200000),
+      };
+      const visibleTurnItems = base.projection.visibleTurnItems.map((row) =>
+        row.sourceItemId === command.id ? { ...row, item: command } : row,
+      );
+      yield* store.saveThread(ENVIRONMENT_ID, {
+        ...base,
+        projection: { ...base.projection, turnItems: [command], visibleTurnItems },
+      });
+      const saved = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
+      expect(saved.projection.turnItems[0]).toMatchObject({ input: "test", outputOmitted: true });
+      expect(saved.historyCursor).toBe("older-page");
+      expect(command.output.length).toBe(4200000);
+    }),
+  );
+
+  it.effect(
+    "prepares valid threads only for the same SQLite payload and discards invalidations",
+    () =>
+      Effect.gen(function* () {
+        const memory = makeDatabase();
+        const store = yield* make().pipe(
+          Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+        );
+        yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
+        const raw = memory.values.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))!;
+        const jobs: Array<() => Promise<void>> = [];
+        const warm = createThreadPreload((task) => jobs.push(task));
+        warm.enqueue("a", raw);
+        warm.enqueue("b", raw);
+        expect(jobs.length).toBe(1);
+        yield* Effect.promise(jobs.shift()!);
+        expect(warm.take("a", "changed")).toBeUndefined();
+        expect(warm.take("a", raw)?.threadId).toBe(THREAD_ID);
+        expect(warm.take("a", raw)).toBeUndefined();
+        warm.invalidate();
+        yield* Effect.promise(jobs.shift()!);
+        expect(warm.take("b", raw)).toBeUndefined();
+      }),
+  );
+
+  it.effect("round trips a cached history page without crossing cursors or threads", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const page = {
+        items: threadSnapshotWithItems().projection.visibleTurnItems,
+        snapshotSequence: 12,
+        nextCursor: "before",
+        hasMoreHistory: true,
+      };
+      yield* store.saveHistoryPage!(ENVIRONMENT_ID, THREAD_ID, "cursor", page);
+      expect(yield* store.loadHistoryPage!(ENVIRONMENT_ID, THREAD_ID, "cursor")).toEqual(
+        Option.some(page),
+      );
+      expect(yield* store.loadHistoryPage!(ENVIRONMENT_ID, THREAD_ID, "other")).toEqual(
+        Option.none(),
+      );
+      expect(
+        yield* store.loadHistoryPage!(ENVIRONMENT_ID, ThreadId.make("other"), "cursor"),
+      ).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("round trips large messages beyond the compact budget", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
@@ -685,8 +765,10 @@ describe("mobile SQLite environment cache store", () => {
       yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
       expect(memory.values.has(id)).toBe(true);
       yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(2, "x".repeat(200_000)));
-      expect(memory.values.has(id)).toBe(false);
-      expect(memory.removed).toEqual([id]);
+      expect(memory.values.has(id)).toBe(true);
+      const restored = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
+      expect(restored.projection.turnItems.length).toBeGreaterThan(1);
+      expect(memory.removed).toEqual([]);
     }),
   );
 

@@ -117,6 +117,9 @@ function awaitThreadState(
 }
 
 const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (options?: {
+  readonly loadHistoryPage?: NonNullable<
+    Persistence.EnvironmentCacheStore["Service"]["loadHistoryPage"]
+  >;
   readonly cached?: OrchestrationV2ThreadProjection;
   readonly cachedHistory?: {
     readonly historyCursor: string | null;
@@ -226,6 +229,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     retryNow: Ref.update(retryCount, (count) => count + 1),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const cache = Persistence.EnvironmentCacheStore.of({
+    ...(options?.loadHistoryPage ? { loadHistoryPage: options.loadHistoryPage } : {}),
     loadShell: () => Effect.succeedNone,
     saveShell: () => Effect.void,
     loadThread: (_environmentId, threadId) =>
@@ -1178,6 +1182,32 @@ describe("EnvironmentThreads", () => {
           hasMoreHistory: nextCursor !== null,
         }),
       );
+    it.effect("restores a disk page without an HTTP service and supports message jumps", () =>
+      Effect.gen(function* () {
+        const item = command("old", "completed", 0, 0);
+        const harness = yield* makeHarness({
+          cached: cachedItem(command("recent", "completed", 1, 1)),
+          cachedHistory: { historyCursor: "prior", hasMoreHistory: true },
+          historyPaging: "no-http",
+          loadHistoryPage: (_, thread, key) =>
+            thread === THREAD_ID && key === '["prior",null,null]'
+              ? Effect.succeedSome({
+                  snapshotSequence: 1,
+                  items: [localRow(item, 0)],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                })
+              : Effect.succeedNone,
+        });
+        expect(yield* harness.loadEarlier("old")).toEqual({ _tag: "loaded" });
+        const state = yield* SubscriptionRef.get(harness.threadState);
+        expect(Option.getOrThrow(state.data).visibleTurnItems.map((row) => row.item.id)).toContain(
+          item.id,
+        );
+        expect(state.history.hasMoreHistory).toBe(false);
+      }),
+    );
+
     it.effect("loads a long unwrapped turn through its user message and resumes failed pages", () =>
       Effect.gen(function* () {
         const prompt = {

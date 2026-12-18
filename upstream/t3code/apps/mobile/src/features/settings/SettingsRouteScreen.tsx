@@ -1,3 +1,4 @@
+import {useCacheSettings} from "./useCacheSettings";
 import { AsyncResult } from "effect/reactivity";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -351,6 +352,7 @@ function SettingsList() {
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const versionRows = useVersionSettingsRows();
+  const cacheRow = useCacheSettings();
   const prefs = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const syncEnabled = AsyncResult.isSuccess(prefs) && prefs.value.androidBackgroundSync === true;
@@ -376,6 +378,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
             onValueChange={(value) => { void savePreferences({ androidBackgroundSync: value }); }} />,
         }] : []),
         page("SettingsUsage", "chart.bar.xaxis", gt("Usage")),
+        cacheRow,
         page("SettingsAppearance", "paintbrush", gt("Appearance")),
         page("SettingsLanguage", "globe", gt("Language")),
       ],

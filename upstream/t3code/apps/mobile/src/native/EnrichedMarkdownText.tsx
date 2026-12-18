@@ -56,6 +56,21 @@ import {
   enrichedLinkVariantPattern,
 } from "../lib/enrichedLinkPresentation";
 
+// Cache only pure source transformations. Resource URLs, callbacks and theme stay per view.
+const renderedSources = new Map<string, string>();
+function prepareMarkdown(source: string) {
+  const hit = renderedSources.get(source);
+  if (hit !== undefined) return hit;
+  const rendered = markdownWithTextDirection(
+    markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX),
+  );
+  if (source.length <= 16384 && rendered.length <= 32768) {
+    if (renderedSources.size >= 32) renderedSources.delete(renderedSources.keys().next().value!);
+    renderedSources.set(source, rendered);
+  }
+  return rendered;
+}
+
 const EMPTY_FILE_HREFS: ReadonlySet<string> = new Set();
 
 function enrichedStyle(
@@ -431,9 +446,7 @@ function EnrichedMarkdownBody(props: SelectableMarkdownTextProps) {
     // table breaks into a single AST pass instead of parsing the full document twice.
     if (!fileEmbedLabel || !props.markdown.includes("![")) {
       return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
-        ),
+        markdown: prepareMarkdown(props.markdown),
         fileHrefs: EMPTY_FILE_HREFS,
       };
     }
@@ -468,9 +481,7 @@ function EnrichedMarkdownBody(props: SelectableMarkdownTextProps) {
   // onLinksChange never reports them. Joined so a streaming tick keeps the value.
   const textLinkKey = useMemo(
     () =>
-      globalTextLinkRegex
-        ? [...new Set(markdown.match(globalTextLinkRegex) ?? [])].join("\n")
-        : "",
+      globalTextLinkRegex ? [...new Set(markdown.match(globalTextLinkRegex) ?? [])].join("\n") : "",
     [markdown, globalTextLinkRegex],
   );
   const linkUrls = textLinkKey

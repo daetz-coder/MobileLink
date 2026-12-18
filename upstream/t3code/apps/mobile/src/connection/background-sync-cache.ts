@@ -6,8 +6,7 @@ export function isSyncingRun(status: string | undefined) {
     status === "running" || status === "waiting";
 }
 
-// Only opted-in mobile threads checkpoint streaming snapshots. The normal cache writer
-// still owns ordering, compaction, rate limiting and clearing on environment removal.
+export const flushListeners = new Set<() => void>();
 export const backgroundSyncRuns = new Map<string, { runId: RunId; savedTerminal: boolean; onSaved: (terminal: boolean) => void }>();
 
 export function tracksBackgroundThread(environmentId: EnvironmentId, threadId: ThreadId) {

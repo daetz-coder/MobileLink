@@ -1,3 +1,4 @@
+import { useReadingPosition } from "./useReadingPosition";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -272,7 +273,11 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
+import {
+  estimateOpeningRows,
+  openingWindow,
+  resolveThreadFeedFixedItemSize,
+} from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
@@ -362,6 +367,7 @@ function isFreshTimestamp(input: string): boolean {
 }
 
 export interface ThreadFeedHistoryControls {
+  readonly cursor?: string | null;
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
@@ -2548,11 +2554,15 @@ function renderFeedEntry(
                 </Text>
               ) : null}
               <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-                {!entry.pendingMessage ? timestampLabel :
-                  entry.acknowledged ? m(msg("Received by Mac")) :
-                  props.deliveryDeferred ? m(msg("Waiting for connection")) :
-                  entry.pendingMessage.messageId === props.dispatchingMessageId ? m(msg("Sending…")) :
-                  m(msg("Waiting to send"))}
+                {!entry.pendingMessage
+                  ? timestampLabel
+                  : entry.acknowledged
+                    ? m(msg("Received by Mac"))
+                    : props.deliveryDeferred
+                      ? m(msg("Waiting for connection"))
+                      : entry.pendingMessage.messageId === props.dispatchingMessageId
+                        ? m(msg("Sending…"))
+                        : m(msg("Waiting to send"))}
               </Text>
               {String(props.environmentId).startsWith("mobilecodex-") &&
               isUser &&
@@ -3155,7 +3165,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const expandedTextFile = preview?.scope === markdownLinkScope ? preview.textFile : null;
   const openPreview = (
     scope: string,
-    media: { file: FilePreviewSource } | { video: VideoPreviewSource } | { textFile: ThreadFileTarget },
+    media:
+      | { file: FilePreviewSource }
+      | { video: VideoPreviewSource }
+      | { textFile: ThreadFileTarget },
   ) =>
     setPreview((current) => {
       const live = current?.scope === scope ? current : null;
@@ -3667,7 +3680,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Only hide the list while settling an explicit jump target so normal thread opens render immediately without a blank flash.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const hideForInitialJump = Boolean(props.jumpToMessageId) && settling;
-  const listDrawDistance = loadedListKey === feedThreadKey ? 500 : 180;
+  const listDrawDistance = landedListKey === feedThreadKey ? 500 : 80;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastReportedIsAtEndRef = useRef<{ readonly key: string; readonly value: boolean } | null>(
     null,
@@ -3699,6 +3712,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     if (settling) handleMetricsChange();
+    else if (reader.current === feedThreadKey) {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(savePosition, 160);
+    }
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
@@ -3770,10 +3787,112 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         )?.id ?? null)
       : null;
   const [groupFeed] = useState(createThreadFeedGrouping);
-  const groupedFeed = groupFeed(presentedFeed, {
+  const allRows = groupFeed(presentedFeed, {
     workflowOpeningMessageId: workflowOpening?.messageId,
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
+  const limitOpening =
+    Platform.OS === "android" &&
+    loadedListKey !== feedThreadKey &&
+    !jumpToMessageId &&
+    !props.anchorMessageId &&
+    !props.worktreeSetup &&
+    !props.preparingWorktree &&
+    !props.activeWorkStartedAt &&
+    !props.runlessWorkActive;
+  const groupedFeed = useMemo(
+    () => (limitOpening ? openingWindow(allRows, viewportWidth, viewportHeight) : allRows),
+    [limitOpening, allRows, viewportWidth, viewportHeight],
+  );
+  const initialRowEstimate = estimateOpeningRows(allRows, viewportWidth);
+  const readingGesture = useRef(0);
+  const reader = useRef<string | null>(null);
+  const layoutCheck = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel pending native scrolls on navigation, incoming replies and explicit jumps
+  useLayoutEffect(
+    () => () => {
+      readingGesture.current++;
+      if (layoutCheck.current) clearTimeout(layoutCheck.current);
+    },
+    [feedThreadKey, jumpToMessageId, allRows.at(-1)?.id],
+  );
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prevent scroll writes after a route change
+  useEffect(
+    () => () => {
+      reader.current = null;
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    },
+    [feedThreadKey],
+  );
+  const reading = useReadingPosition({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    ready: landedListKey === feedThreadKey,
+    rendered: loadedListKey === feedThreadKey,
+    explicitJump: !!jumpToMessageId,
+    history: props.historyControls,
+    rows: groupedFeed,
+    scroll: (index, { offset, tail, distance }) => {
+      const list = listRef.current;
+      const key = groupedFeed[index]?.id;
+      if (!list || !key) return;
+      const ticket = ++readingGesture.current;
+      const place = async () => {
+        const viewOffset = offset - (usesNativeAutomaticInsets ? barInset : 0);
+        const target = { index, viewOffset, viewPosition: 0, animated: false };
+        const nearEnd =
+          tail === groupedFeed.at(-1)?.id &&
+          distance !== undefined &&
+          Number.isFinite(distance) &&
+          distance <= list.getState().scrollLength * 3;
+        const placeFromEnd = (gap: number) => {
+          const state = list.getState();
+          return list.scrollToOffset({
+            offset: Math.max(0, state.scroll + state.distanceFromEnd - gap),
+            animated: false,
+          });
+        };
+        if (nearEnd) await placeFromEnd(distance);
+        else await list.scrollToIndex(target);
+        // The initial prepend and native Markdown can finish in different frames.
+        const correct = () => {
+          if (
+            ticket !== readingGesture.current ||
+            listRef.current !== list ||
+            list.getState().dataKey !== feedThreadKey
+          )
+            return;
+          if (nearEnd) {
+            if (Math.abs(list.getState().distanceFromEnd - distance) > 1)
+              void placeFromEnd(distance);
+            return;
+          }
+          const anchor = list.anchorVisibleContent({ key, hold: false });
+          const currentIndex = list.getState().indexByKey(key);
+          if (anchor && currentIndex !== undefined && Math.abs(anchor.offset + offset) > 1)
+            void list.scrollToIndex({ ...target, index: currentIndex });
+        };
+        if (ticket !== readingGesture.current) return;
+        requestAnimationFrame(correct);
+        layoutCheck.current = setTimeout(correct, 220);
+      };
+      void place();
+    },
+  });
+  const savePosition = () => {
+    const list = listRef.current;
+    if (!list || settling || reader.current !== feedThreadKey) return;
+    const state = list.getState();
+    const distance = state.distanceFromEnd;
+    if (distance < 3) reading.save(null);
+    else {
+      const anchor = list.anchorVisibleContent({ hold: false });
+      const id = anchor?.key ?? groupedFeed[state.start]?.id;
+      const tail = groupedFeed.at(-1)?.id;
+      if (id && tail) reading.save({ id, offset: anchor ? -anchor.offset : 0, distance, tail });
+    }
+  };
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
@@ -4262,7 +4381,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ? { estimatedListSize: { height: viewportHeight, width: viewportWidth } }
               : {})}
             scrollToOverflowEnabled
-            estimatedItemSize={180}
+            showImmediately={limitOpening && viewportWidth > 0 && viewportHeight > 0}
+            estimatedItemSize={initialRowEstimate}
             alignItemsAtEnd
             initialScrollAtEnd
             onReady={() => {
@@ -4274,6 +4394,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
+            onScrollBeginDrag={() => {
+              if (layoutCheck.current) clearTimeout(layoutCheck.current);
+              reader.current = feedThreadKey;
+              readingGesture.current++;
+              reading.cancel();
+            }}
+            onScrollEndDrag={savePosition}
+            onMomentumScrollEnd={savePosition}
             onScroll={handleScroll}
             scrollEventThrottle={16}
             ListHeaderComponent={
@@ -4408,7 +4536,15 @@ function MessageImageGalleryScope(props: {
           ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
         ]
       : [];
-  return <FilePreviewGallery value={images}>{images.length > 0
-    ? <ThreadImageFailureGroup environmentId={environmentId}>{props.children}</ThreadImageFailureGroup>
-    : props.children}</FilePreviewGallery>;
+  return (
+    <FilePreviewGallery value={images}>
+      {images.length > 0 ? (
+        <ThreadImageFailureGroup environmentId={environmentId}>
+          {props.children}
+        </ThreadImageFailureGroup>
+      ) : (
+        props.children
+      )}
+    </FilePreviewGallery>
+  );
 }

@@ -2,6 +2,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2ThreadHistoryPage,
   type ServerConfig,
   type ThreadId,
   type VcsListRefsResult,
@@ -97,6 +98,18 @@ export class EnvironmentCacheStore extends Context.Service<
       origin?: ShellCacheOrigin,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /** Checkpoint bounded streaming windows for threads receiving background updates. */
+    readonly flushRequests?: import("effect/Stream").Stream<void>;
+    readonly loadHistoryPage?: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      key: string,
+    ) => Effect.Effect<Option.Option<OrchestrationV2ThreadHistoryPage>>;
+    readonly saveHistoryPage?: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      key: string,
+      page: OrchestrationV2ThreadHistoryPage,
+    ) => Effect.Effect<void>;
     readonly persistActiveThread?: (environmentId: EnvironmentId, threadId: ThreadId) => boolean;
     readonly loadThread: (
       environmentId: EnvironmentId,

@@ -32,6 +32,17 @@ describe("thread content presentation", () => {
     });
   });
 
+  it("explains an empty cache while a lost connection retries", () => {
+    expect(
+      projectThreadContentPresentation({
+        hasDetail: false,
+        detailError: null,
+        detailDeleted: false,
+        connectionState: "reconnecting",
+      }).kind,
+    ).toBe("unavailable");
+  });
+
   it("shows a sync failure over cached messages instead of syncing forever", () => {
     expect(threadSyncStatusLabel("cached", "ready", true)).toBe("Could not sync messages");
     expect(threadSyncStatusLabel("cached", "ready", false)).toBe("Syncing messages…");

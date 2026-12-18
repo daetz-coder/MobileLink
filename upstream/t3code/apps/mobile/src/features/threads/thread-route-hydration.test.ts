@@ -117,7 +117,7 @@ describe("threadRouteOpensDraft", () => {
     expect(
       threadRouteOpensDraft({ connectionState: "reconnecting", detailStatus: "deleted" }),
     ).toBe(true);
-    expect(threadRouteOpensDraft({ connectionState: "offline", detailStatus: "empty" })).toBe(true);
+    expect(threadRouteOpensDraft({ connectionState: "offline", detailStatus: "empty" })).toBe(false);
   });
 });
 

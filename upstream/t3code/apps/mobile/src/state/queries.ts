@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import { runtime } from "../lib/runtime";
+import { MobileDatabase } from "../persistence/mobile-database";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -108,6 +111,7 @@ export function useThreadSearch(
   environmentIds: ReadonlyArray<EnvironmentId>,
   query: string,
   scope: ThreadSearchScope = {},
+  localIds: ReadonlyArray<EnvironmentId> = environmentIds,
 ): {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   /** The query `matches` are for, which lags the typed one while a search runs. */
@@ -132,6 +136,51 @@ export function useThreadSearch(
   const result = useAtomValue(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
   );
+  const localKey =
+    normalizedQuery.length >= 2 &&
+    normalizedQuery === debouncedQuery &&
+    !scope.titlesOnly &&
+    localIds.length
+      ? JSON.stringify([localIds, normalizedQuery, scope.projectIds])
+      : null;
+  const [local, setLocal] = useState<{
+    key: string;
+    matches: EnvironmentThreadSearchMatch[];
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize SQLite results with the current project and environment set
+  useEffect(() => {
+    if (!localKey) return;
+    let active = true;
+    const [ids, term, projects] = JSON.parse(localKey) as [
+      EnvironmentId[],
+      string,
+      ProjectId[] | null,
+    ];
+    void runtime
+      .runPromise(
+        MobileDatabase.pipe(
+          Effect.flatMap((db) =>
+            Effect.forEach(
+              ids,
+              (id) =>
+                db.searchMessages?.(id, term) ??
+                Effect.succeed([] as EnvironmentThreadSearchMatch[]),
+            ),
+          ),
+        ),
+      )
+      .then((pages) => {
+        if (active)
+          setLocal({
+            key: localKey,
+            matches: pages.flat().filter((row) => !projects || projects.includes(row.projectId)),
+          });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [localKey]);
   const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
   const failed = settledQuery !== null && !result.isLoading && result.failed;
   // What fast environments returned shows without waiting for a slow one;
@@ -165,11 +214,25 @@ export function useThreadSearch(
       for (const release of releases) release();
     };
   }, [shownKey]);
+  const localMatches = local?.key === localKey ? local.matches : EMPTY_THREAD_SEARCH_MATCHES;
+  const combined = useMemo(() => {
+    if (!localMatches.length) return visible.matches;
+    const remote = visible.query === normalizedQuery ? visible.matches : [];
+    return [
+      ...remote,
+      ...localMatches.filter(
+        (row) =>
+          !remote.some(
+            (other) => other.environmentId === row.environmentId && other.threadId === row.threadId,
+          ),
+      ),
+    ];
+  }, [localMatches, visible.matches, visible.query, normalizedQuery]);
   return {
-    matches: visible.matches,
-    query: visible.query,
+    matches: combined,
+    query: localMatches.length ? normalizedQuery : visible.query,
     isPending,
-    failed,
+    failed: failed && !localMatches.length,
   };
 }
 

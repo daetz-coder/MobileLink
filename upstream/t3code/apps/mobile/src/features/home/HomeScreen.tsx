@@ -368,6 +368,7 @@ export function HomeScreen(props: HomeScreenProps) {
       : {
           projectIds: v2ScopedProjectGroup.projectRefs.map((ref) => ref.projectId),
         },
+    props.environments.filter(e=>props.selectedEnvironmentId===null || e.environmentId===props.selectedEnvironmentId).map(e=>e.environmentId),
   );
   const threadSearchMatchByKey = useThreadListSearchMatches(props.threads, threadSearch);
   const v2ProjectTitleByProjectKey = new Map(

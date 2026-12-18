@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
+import {flushListeners} from "./background-sync-cache";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
@@ -114,6 +115,7 @@ const layerWakeups = Wakeups.layer({
             let backgroundedAtMs = AppState.currentState === "background" ? nowMs : null;
             return AppState.addEventListener("change", (state) => {
               if (state === "background") {
+                for (const flush of flushListeners) flush();
                 backgroundedAtMs = Date.now();
                 return;
               }

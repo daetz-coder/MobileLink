@@ -405,6 +405,7 @@ function ThreadRouteContent(
       return undefined;
     }
     return {
+      cursor: history.historyCursor,
       hasMoreHistory: history.hasMoreHistory,
       loading: history.loading,
       error: history.error === null ? null : threadErrorText(history.error, m),

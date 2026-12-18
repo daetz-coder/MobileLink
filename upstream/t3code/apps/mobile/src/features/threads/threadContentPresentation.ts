@@ -42,11 +42,7 @@ export function projectThreadContentPresentation(input: {
       detail: input.detailError,
     };
   }
-  if (
-    input.connectionState === "connected" ||
-    input.connectionState === "connecting" ||
-    input.connectionState === "reconnecting"
-  ) {
+  if (input.connectionState === "connected" || input.connectionState === "connecting") {
     return THREAD_CONTENT_LOADING;
   }
   return {

@@ -55,7 +55,7 @@ export function threadRouteOpensDraft(input: {
   if (input.detailStatus === "deleted") {
     return true;
   }
-  return input.connectionState !== "reconnecting" && input.connectionState !== "connecting";
+  return input.connectionState !== "offline" && input.connectionState !== "reconnecting" && input.connectionState !== "connecting";
 }
 
 /**

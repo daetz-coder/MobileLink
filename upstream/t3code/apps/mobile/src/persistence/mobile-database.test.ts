@@ -38,6 +38,88 @@ describe("offline pull request cache", () => {
     return sqlite;
   }
 
+  it.effect("warms small thread records without serving stale or cross-environment data", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const database = yield* MobileDatabase.make;
+      yield* database.saveCache(environmentId, "thread", "a", 1, "one");
+      yield* database.saveCache(environmentId, "thread", "b", 1, "two");
+      yield* database.loadCache(environmentId, "shell", "snapshot");
+      yield* Effect.yieldNow;
+      sqlite.exec("DELETE FROM client_cache WHERE cache_key = 'a'");
+      expect(yield* database.loadCache(otherEnvironment, "thread", "a")).toEqual(Option.none());
+      expect(yield* database.loadCache(environmentId, "thread", "a")).toEqual(Option.some("one"));
+      yield* database.saveCache(environmentId, "thread", "b", 1, "new");
+      expect(yield* database.loadCache(environmentId, "thread", "b")).toEqual(Option.some("new"));
+    }),
+  );
+
+  it.effect("round trips split Unicode pages and forgets only the removed thread", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const db = yield* MobileDatabase.make;
+      const key = JSON.stringify(["a", "cursor"]);
+      const body = "x".repeat(131071) + "🙂中文".repeat(50000);
+      yield* db.saveCache(environmentId, "history", key, 1, body);
+      yield* db.saveCache(otherEnvironment, "history", key, 1, "safe");
+      expect(yield* db.loadCache(environmentId, "history", key)).toEqual(Option.some(body));
+      expect(
+        (yield* db.inspectCaches).find((r) => r.environmentId === environmentId)?.payloadBytes,
+      ).toBe(Buffer.byteLength(body));
+      yield* db.saveCache(environmentId, "history", key, 1, "small");
+      expect(sqlite.prepare("SELECT * FROM cache_blocks").all()).toHaveLength(0);
+      yield* db.saveCache(environmentId, "history", key, 1, body);
+      yield* db.removeCache(environmentId, "thread", "a");
+      expect(sqlite.prepare("SELECT * FROM cache_blocks").all()).toHaveLength(0);
+      expect(yield* db.loadCache(otherEnvironment, "history", key)).toEqual(Option.some("safe"));
+    }),
+  );
+
+  it.effect(
+    "finds offline historical text only within its environment and clears it with the page",
+    () =>
+      Effect.gen(function* () {
+        yield* Effect.promise(sqliteDatabase);
+        const db = yield* MobileDatabase.make;
+        yield* db.saveCache(environmentId, "thread", "one", 1, "snapshot", {
+          threadId: "one",
+          projectId: "project",
+          messages: [],
+        });
+        yield* db.saveCache(environmentId, "history", "page", 1, "page", {
+          threadId: "one",
+          messages: [{ id: "id", role: "user", text: "阿嚏小队 history" }],
+        });
+        expect(yield* db.searchMessages!(environmentId, "小队")).toMatchObject([
+          { messageId: "id", projectId: "project", threadId: "one" },
+        ]);
+        expect(yield* db.searchMessages!(otherEnvironment, "小队")).toEqual([]);
+        yield* db.clearCacheKind(environmentId, "history");
+        expect(yield* db.searchMessages!(environmentId, "小队")).toEqual([]);
+      }),
+  );
+
+  it.effect("evicts expired and over-budget rows without clearing preferences or projects", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const db = yield* MobileDatabase.make;
+      yield* db.saveCache(environmentId, "shell", "snapshot", 1, "projects");
+      yield* db.saveCache(environmentId, "history", "a", 1, "older");
+      yield* db.saveCache(environmentId, "history", "b", 1, "newer");
+      sqlite.exec(
+        "UPDATE client_cache SET updated_at=1 WHERE cache_key='a'; UPDATE client_cache SET bytes=500000000 WHERE cache_key='b'",
+      );
+      yield* db.policy!({ days: 30, limitMiB: 256, preload: false });
+      expect(yield* db.loadCache(environmentId, "history", "a")).toEqual(Option.none());
+      expect(yield* db.loadCache(environmentId, "history", "b")).toEqual(Option.none());
+      expect(yield* db.loadCache(environmentId, "shell", "snapshot")).toEqual(
+        Option.some("projects"),
+      );
+      yield* db.clearAllCaches;
+      expect(yield* db.policy!()).toMatchObject({ days: 30, limitMiB: 256, preload: false });
+    }),
+  );
+
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
       yield* Effect.promise(sqliteDatabase);

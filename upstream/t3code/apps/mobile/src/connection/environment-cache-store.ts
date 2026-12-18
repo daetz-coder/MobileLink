@@ -7,7 +7,13 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
 } from "@t3tools/client-runtime/platform";
-import { type EnvironmentId, ServerConfig, VcsListRefsResult } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2TurnItem,
+  ServerConfig,
+  VcsListRefsResult,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,9 +24,27 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
-import { noteBackgroundSnapshotSaved, tracksBackgroundThread } from "./background-sync-cache";
+import * as Stream from "effect/Stream";
+import * as Queue from "effect/Queue";
+import { flushListeners, noteBackgroundSnapshotSaved } from "./background-sync-cache";
 import { decodeStoredShellSnapshot } from "./shell-cache-decoding";
 
+const messageIndex = (items: readonly OrchestrationV2TurnItem[]) =>
+  items.flatMap((item) =>
+    item.type === "assistant_message" || item.type === "user_message"
+      ? [
+          {
+            id: item.messageId,
+            role: item.type === "assistant_message" ? "assistant" : "user",
+            text: item.text,
+          },
+        ]
+      : [],
+  );
+const pageId = (threadId: string, key: string) => JSON.stringify([threadId, key]);
+const historyCodec = Schema.fromJsonString(OrchestrationV2ThreadHistoryPage);
+const encodePage = Schema.encodeEffect(historyCodec);
+const decodePage = Schema.decodeUnknownEffect(historyCodec);
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
 
@@ -94,14 +118,73 @@ function loadDecodedCache<A, B, E>(input: {
   );
 }
 
+// On overflow, retry without recoverable tool bodies. Keep all message text,
+// row identities, pending requests and history cursors intact.
+function omitOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type === "command_execution" && item.output) {
+    const { output, ...rest } = item;
+    return { ...rest, outputOmitted: true };
+  }
+  if (item.type === "dynamic_tool" && item.output != null) {
+    const { output, ...rest } = item;
+    return { ...rest, outputOmitted: true };
+  }
+  if (item.type === "file_change" && item.diffStr) {
+    const { diffStr, oldStr, newStr, ...rest } = item;
+    return { ...rest, outputOmitted: true };
+  }
+  return item;
+}
+
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder();
   const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({ format: "compact" });
+  const encodeLarge = makeStoredThreadSnapshotEncoder({
+    format: "compact",
+    maxJsonLength: 32 * 1024 * 1024,
+  });
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
-    persistActiveThread: tracksBackgroundThread,
+    flushRequests: Stream.callback<void>((queue) => {
+      const flush = () => {
+        Queue.offerUnsafe(queue, undefined);
+      };
+      return Effect.acquireRelease(
+        Effect.sync(() => {
+          flushListeners.add(flush);
+        }),
+        () =>
+          Effect.sync(() => {
+            flushListeners.delete(flush);
+          }),
+      );
+    }),
+    persistActiveThread: () => true,
+    loadHistoryPage: Effect.fn("MobileCache.loadHistoryPage")((environmentId, threadId, key) =>
+      loadDecodedCache({
+        database,
+        environmentId,
+        kind: "history",
+        cacheKey: pageId(threadId, key),
+        operation: "load-thread",
+        decode: decodePage,
+        select: Option.some,
+      }).pipe(Effect.orElseSucceed(() => Option.none())),
+    ),
+    saveHistoryPage: Effect.fn("MobileCache.saveHistoryPage")(
+      (environmentId, threadId, key, page) =>
+        encodePage(page).pipe(
+          Effect.flatMap((raw) =>
+            database.saveCache(environmentId, "history", pageId(threadId, key), 1, raw, {
+              threadId,
+              messages: messageIndex(page.items.map((row) => row.item)),
+            }),
+          ),
+          Effect.ignore,
+        ),
+    ),
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
         database,
@@ -152,7 +235,19 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         kind: "thread",
         cacheKey: threadId,
         operation: "load-thread",
-        decode: decodeStoredThreadSnapshot,
+        decode: (raw) => {
+          const started = performance.now();
+          const hit = database.takePreloadedThread?.(environmentId, threadId, raw);
+          MobileDatabase.cacheStats.decodedHit = hit !== undefined;
+          const decode = hit ? Effect.succeed(hit) : decodeStoredThreadSnapshot(raw);
+          return decode.pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                MobileDatabase.cacheStats.decodeMs = Math.round(performance.now() - started);
+              }),
+            ),
+          );
+        },
         select: (stored) =>
           stored.environmentId === environmentId && stored.threadId === threadId
             ? Option.some(stored.snapshot)
@@ -162,12 +257,32 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
-      const payload = yield* encodeStoredThreadSnapshot({
+      let payload = yield* encodeStoredThreadSnapshot({
         environmentId,
         threadId,
         snapshot,
       }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
       if (!isLatest()) return;
+      if (Option.isNone(payload)) {
+        const projection = snapshot.projection;
+        const reduced = new Map<OrchestrationV2TurnItem, OrchestrationV2TurnItem>();
+        for (const item of projection.turnItems) {
+          const slim = omitOutput(item);
+          if (slim !== item) reduced.set(item, slim);
+        }
+        {
+          const turnItems = projection.turnItems.map((item) => reduced.get(item) ?? item);
+          const visibleTurnItems = projection.visibleTurnItems.map((row) =>
+            reduced.has(row.item) ? { ...row, item: reduced.get(row.item)! } : row,
+          );
+          payload = yield* encodeLarge({
+            environmentId,
+            threadId,
+            snapshot: { ...snapshot, projection: { ...projection, turnItems, visibleTurnItems } },
+          }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+          if (!isLatest()) return;
+        }
+      }
       // An older copy of a thread now too large to keep would paint stale on reopen.
       yield* Option.match(payload, {
         onNone: () => database.removeCache(environmentId, "thread", threadId),
@@ -178,9 +293,15 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
             threadId,
             COMPACT_THREAD_CACHE_SCHEMA_VERSION,
             encoded,
+            {
+              threadId,
+              projectId: snapshot.projection.thread.projectId,
+              messages: messageIndex(snapshot.projection.visibleTurnItems.map((row) => row.item)),
+            },
           ),
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
-      if (Option.isSome(payload) && isLatest()) noteBackgroundSnapshotSaved(environmentId, snapshot);
+      if (Option.isSome(payload) && isLatest())
+        noteBackgroundSnapshotSaved(environmentId, snapshot);
     }),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);

@@ -69,6 +69,8 @@ import {
   type EnvironmentThreadStatus,
 } from "./threadState.ts";
 
+const pageIdentity = (cursor: string, view?: string, anchor?: string) =>
+  JSON.stringify([cursor, view, anchor]);
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
 
 function statusWithoutLiveData(
@@ -165,8 +167,11 @@ function shouldPersistThread(
   if (history.expanded) {
     return false;
   }
-  return persistActive || !thread.runs.some(
-    (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
+  return (
+    persistActive ||
+    !thread.runs.some(
+      (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
+    )
   );
 }
 
@@ -275,6 +280,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       : candidate;
   const owner = {};
   if (resumeCache) resumeCache.owner = owner;
+  const openedAt = yield* Clock.currentTimeMillis;
   const loaded =
     retained === undefined
       ? yield* cache.loadThread(environmentId, threadId).pipe(
@@ -290,6 +296,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ),
         )
       : Option.none<OrchestrationV2ThreadDetailSnapshot>();
+  const cacheReadyAt = yield* Clock.currentTimeMillis;
+  yield* Effect.logDebug("Thread cache ready", {
+    source: retained ? "memory" : Option.isSome(loaded) ? "disk" : "miss",
+    durationMs: cacheReadyAt - openedAt,
+  });
+  let awaitingFirstSnapshot = true;
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
   const cached = Option.filter(
     loaded,
@@ -428,7 +440,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }),
   );
 
-  yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
+  const persistLatest = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
+    snapshot === queuedSnapshot && snapshot !== savedSnapshot ? persist(snapshot) : Effect.void;
+  yield* runCachePersistence(persistence, persistLatest, cache.flushRequests ? 3000 : 10000).pipe(
+    Effect.forkScoped,
+  );
+  if (cache.flushRequests) {
+    yield* cache.flushRequests.pipe(
+      Stream.runForEach(() => (queuedSnapshot ? persistLatest(queuedSnapshot) : Effect.void)),
+      Effect.forkScoped,
+    );
+  }
 
   const setConnecting = SubscriptionRef.update(state, (current) =>
     current.status === "deleted" || Option.isSome(current.error)
@@ -502,7 +524,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
-    if (shouldPersistThread(thread, next.history, cache.persistActiveThread?.(environmentId, threadId))) {
+    if (
+      shouldPersistThread(
+        thread,
+        next.history,
+        cache.persistActiveThread?.(environmentId, threadId),
+      )
+    ) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -672,7 +700,37 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setDeleted();
       return;
     }
-    if (result._tag === "applied" && shouldPersistThread(result.projection, result.history, cache.persistActiveThread?.(environmentId, threadId))) {
+    // Replay live changes on the last bounded window, keeping separately paged rows out of it.
+    if (
+      result._tag === "applied" &&
+      result.history.expanded &&
+      queuedSnapshot &&
+      cache.saveHistoryPage
+    ) {
+      let window = queuedSnapshot.projection;
+      for (const item of fresh) {
+        const next = applyOrchestrationV2ProjectionEvent(window, item.event, {
+          partialTimeline: true,
+          latestLocalTurnOrdinal: queuedSnapshot.latestLocalTurnOrdinal ?? null,
+        });
+        if (next) window = next;
+      }
+      if (window !== queuedSnapshot.projection)
+        yield* queuePersist({
+          ...queuedSnapshot,
+          projection: window,
+          snapshotSequence: sequence,
+          latestLocalTurnOrdinal: result.history.latestLocalTurnOrdinal,
+        });
+    }
+    if (
+      result._tag === "applied" &&
+      shouldPersistThread(
+        result.projection,
+        result.history,
+        cache.persistActiveThread?.(environmentId, threadId),
+      )
+    ) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -702,6 +760,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
+      if (awaitingFirstSnapshot) {
+        awaitingFirstSnapshot = false;
+        yield* Effect.logDebug("Thread socket snapshot decoded", {
+          afterCacheMs: (yield* Clock.currentTimeMillis) - cacheReadyAt,
+          rows: item.projection.visibleTurnItems.length,
+        });
+      }
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
@@ -850,28 +915,42 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const runLoad = Effect.gen(function* () {
       while (true) {
         const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
-        if (Option.isNone(preparedOption) || Option.isNone(httpClient))
-          return yield* failLoad("Environment is not connected.");
-        const views =
-          workAnchorId !== undefined
+        const localJumpPage =
+          workAnchorId === undefined && throughEntryId !== undefined && cache.loadHistoryPage
+            ? yield* cache.loadHistoryPage(environmentId, threadId, pageIdentity(requestCursor))
+            : Option.none();
+        const views = Option.isSome(localJumpPage)
+          ? [undefined]
+          : workAnchorId !== undefined
             ? ["work" as const]
             : throughEntryId === undefined
               ? [undefined]
               : ["conversation" as const, undefined];
         let nextCursor: string | null = null;
         for (const view of views) {
-          const pageResult = yield* fetchEnvironmentThreadHistoryPage({
-            prepared: preparedOption.value,
-            threadId,
-            cursor: requestCursor,
-            throughEntryId: workAnchorId ?? throughEntryId,
-            view,
-            signer: dpopSigner,
-            remoteAuthorization,
-          }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
-          if (Result.isFailure(pageResult))
-            return yield* failLoad(formatHistoryError(pageResult.failure));
-          const page = pageResult.success;
+          const pageKey = pageIdentity(requestCursor, view, workAnchorId ?? throughEntryId);
+          const stored = Option.isSome(localJumpPage)
+            ? localJumpPage
+            : yield* (
+                cache.loadHistoryPage?.(environmentId, threadId, pageKey) ?? Effect.succeedNone
+              );
+          let page = Option.getOrUndefined(stored);
+          if (!page) {
+            if (Option.isNone(preparedOption) || Option.isNone(httpClient))
+              return yield* failLoad("Environment is not connected.");
+            const pageResult = yield* fetchEnvironmentThreadHistoryPage({
+              prepared: preparedOption.value,
+              threadId,
+              cursor: requestCursor,
+              throughEntryId: workAnchorId ?? throughEntryId,
+              view,
+              signer: dpopSigner,
+              remoteAuthorization,
+            }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
+            if (Result.isFailure(pageResult))
+              return yield* failLoad(formatHistoryError(pageResult.failure));
+            page = pageResult.success;
+          }
           const complete = view !== "conversation";
           const keepPaging =
             complete &&
@@ -930,6 +1009,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           );
           if (result._tag !== "loaded") return result;
           if (complete) yield* applyLock.withPermits(1)(remember);
+          if (
+            Option.isNone(stored) &&
+            cache.saveHistoryPage &&
+            !page.items.some(
+              ({ item }) => "status" in item && isOrchestrationV2WorkActive(item.status),
+            )
+          ) {
+            yield* cache.saveHistoryPage(environmentId, threadId, pageKey, page);
+          }
           nextCursor = keepPaging ? page.nextCursor : null;
         }
         if (nextCursor === null) return { _tag: "loaded" } as const;
@@ -1141,6 +1229,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           );
           const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
             yield* snapshotLoader.load(prepared, threadId);
+          yield* Effect.logDebug("Thread HTTP snapshot result", {
+            afterCacheMs: (yield* Clock.currentTimeMillis) - cacheReadyAt,
+            result: httpResult._tag,
+          });
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;

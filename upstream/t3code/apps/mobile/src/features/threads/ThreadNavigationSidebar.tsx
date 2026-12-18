@@ -214,6 +214,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     selectedProjectScope === null
       ? {}
       : { projectIds: selectedProjectScope.projectRefs.map((ref) => ref.projectId) },
+    workspaceEnvironments.filter(e=>options.selectedEnvironmentId===null || e.environmentId===options.selectedEnvironmentId).map(e=>e.environmentId),
   );
   // This map reaches LegendList's extraData, which re-renders every row whenever it changes
   // identity; the hook keeps it stable.
