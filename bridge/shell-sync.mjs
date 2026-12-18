@@ -48,13 +48,13 @@ export function createShellSync(load, nextSequence, limit = 512) {
     refreshedAt = loadEpoch === epoch ? Date.now() : 0;
     return current;
   }
-  return {
+  const api = {
     read() {
       if (current && Date.now() - refreshedAt < 350) return Promise.resolve(current);
       if (!pending) {
         const loadEpoch = epoch;
         const promise = load()
-          .then((snapshot) => update(snapshot, loadEpoch))
+          .then((snapshot) => loadEpoch === epoch ? update(snapshot, loadEpoch) : api.read())
           .finally(() => {
             if (pending === promise) pending = null;
           });
@@ -72,4 +72,5 @@ export function createShellSync(load, nextSequence, limit = 512) {
       return events.filter((e) => e.sequence > cursor);
     },
   };
+  return api;
 }

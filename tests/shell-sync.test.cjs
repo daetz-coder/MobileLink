@@ -81,3 +81,18 @@ test("invalidate during an in-flight load prevents stale snapshot from caching",
   assert.equal(calls, 2);
   assert.equal(secondRead.threads[0].title, "fresh");
 });
+
+test("a late invalidated read cannot replace a newer catalog or publish reverse deltas", async () => {
+  const { createShellSync } = await import("../bridge/shell-sync.mjs");
+  let seq=0;
+  const old = Promise.withResolvers();
+  let first=true;
+  const fresh={snapshotSequence:2,projects:[],threads:[{id:"a",title:"new"}]};
+  const catalog=createShellSync(async()=>{if(first){first=false;return old.promise;}return fresh;},()=>++seq);
+  const read=catalog.read();
+  catalog.invalidate();
+  const latest=await catalog.read();
+  old.resolve({snapshotSequence:1,projects:[],threads:[]});
+  assert.deepEqual(await read, latest);
+  assert.deepEqual(catalog.since(latest.snapshotSequence),[]);
+});
