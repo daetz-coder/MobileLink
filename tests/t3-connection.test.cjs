@@ -118,6 +118,9 @@ test("new Codex chat validates and sends the model and effort before running its
       },
     }),
   });
+  const descriptor = await (await app.request("/.well-known/t3/environment")).json();
+  assert.equal(descriptor.capabilities.shellThreadFamilies, false);
+  assert.equal(descriptor.capabilities.shellOlderSettled, false);
   const requestId = randomUUID();
   const body = { requestId, projectId: threadShell(thread).projectId, text: "hello", model: "model" };
   const create = (fields) => app.request("/api/mobilecodex/threads", {

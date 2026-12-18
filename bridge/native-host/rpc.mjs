@@ -401,6 +401,8 @@ export function createRpcSocket(host) {
                 ...(gemini ? { gemini: { driver: "gemini", enabled: true, displayName: "Gemini Desktop" } } : {}),
                 ...(antigravity ? { antigravity: { driver: "antigravity", enabled: true, displayName: "Antigravity" } } : {}),
               } } : {},
+              shellThreadFamilies: false,
+              shellOlderSettled: false,
               shellResumeCompletionMarker: true,
               threadResumeCompletionMarker: true,
               threadSnapshotPagination: true,

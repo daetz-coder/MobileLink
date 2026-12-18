@@ -46,6 +46,9 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     orchestrationProtocolVersion: 2,
     capabilities: {
       connectionProbe: true,
+      // Explicit flags let mobile request the catalog while the socket is opening.
+      shellThreadFamilies: false,
+      shellOlderSettled: false,
       mobileCodexWorkspace: true,
       vcsBranchStatus: true,
       ...(pins ? { threadPinning: true } : {}),
