@@ -283,9 +283,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
           if (!isLatest()) return;
         }
       }
-      // An older copy of a thread now too large to keep would paint stale on reopen.
+      // An over-budget write is not a deletion. Preserve the last resumable window and its pages.
       yield* Option.match(payload, {
-        onNone: () => database.removeCache(environmentId, "thread", threadId),
+        onNone: () => Effect.fail(persistenceError("save-thread", "Thread exceeds storage budget")),
         onSome: (encoded) =>
           database.saveCache(
             environmentId,
@@ -299,7 +299,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
               messages: messageIndex(snapshot.projection.visibleTurnItems.map((row) => row.item)),
             },
           ),
-      }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+      }).pipe(Effect.mapError(error=>error instanceof Persistence.ConnectionPersistenceError ? error : mapDatabaseError("save-thread")(error)));
       if (Option.isSome(payload) && isLatest())
         noteBackgroundSnapshotSaved(environmentId, snapshot);
     }),

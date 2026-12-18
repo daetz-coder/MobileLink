@@ -755,6 +755,18 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
+  it.effect("preserves the previous window when even a reduced snapshot is too large", () =>
+    Effect.gen(function*(){
+      const memory=makeDatabase();
+      const store=yield* make().pipe(Effect.provideService(MobileDatabase.MobileDatabase,memory.database));
+      yield* store.saveThread(ENVIRONMENT_ID,threadSnapshotWithItems());
+      const tooLarge=threadSnapshotWithManyItems(3,"x".repeat(850000));
+      expect((yield* Effect.result(store.saveThread(ENVIRONMENT_ID,tooLarge)))._tag).toBe("Failure");
+      expect(Option.isSome(yield* store.loadThread(ENVIRONMENT_ID,THREAD_ID))).toBe(true);
+      expect(memory.removed).toEqual([]);
+    }),
+  );
+
   it.effect("round trips large messages beyond the compact budget", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
