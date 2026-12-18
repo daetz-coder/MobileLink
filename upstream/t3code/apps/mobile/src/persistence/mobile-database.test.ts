@@ -120,46 +120,80 @@ describe("offline pull request cache", () => {
     }),
   );
 
-  it.effect("backfills older snapshots in batches on offline search without renewing their age", () =>
-    Effect.gen(function*(){
-      const sqlite=yield* Effect.promise(sqliteDatabase);
-      const db=yield* MobileDatabase.make;
-      for(let i=0;i<10;i++){
-        const threadId="legacy"+i;
-        const payload=JSON.stringify({environmentId,threadId,snapshot:{projection:{thread:{projectId:"p"},
-          visibleTurnItems:[{item:{type:"assistant_message",messageId:"msg",text:"旧消息"}}]}}});
-        sqlite.prepare("INSERT INTO client_cache(environment_id,kind,cache_key,schema_version,payload,updated_at) VALUES(?,'thread',?,6,?,1)").run(environmentId,threadId,payload);
-      }
-      expect(yield* db.searchMessages!(environmentId,"旧消息")).toHaveLength(10);
-      expect(sqlite.prepare("SELECT * FROM client_cache WHERE updated_at<>1").all()).toHaveLength(0);
-    }),
+  it.effect(
+    "backfills older snapshots in batches on offline search without renewing their age",
+    () =>
+      Effect.gen(function* () {
+        const sqlite = yield* Effect.promise(sqliteDatabase);
+        const db = yield* MobileDatabase.make;
+        for (let i = 0; i < 10; i++) {
+          const threadId = "legacy" + i;
+          const payload = JSON.stringify({
+            environmentId,
+            threadId,
+            snapshot: {
+              projection: {
+                thread: { projectId: "p" },
+                visibleTurnItems: [
+                  { item: { type: "assistant_message", messageId: "msg", text: "旧消息" } },
+                ],
+              },
+            },
+          });
+          sqlite
+            .prepare(
+              "INSERT INTO client_cache(environment_id,kind,cache_key,schema_version,payload,updated_at) VALUES(?,'thread',?,6,?,1)",
+            )
+            .run(environmentId, threadId, payload);
+        }
+        expect(yield* db.searchMessages!(environmentId, "旧消息")).toHaveLength(10);
+        expect(sqlite.prepare("SELECT * FROM client_cache WHERE updated_at<>1").all()).toHaveLength(
+          0,
+        );
+      }),
   );
 
   it.effect("filters project scope before the 50-result limit", () =>
-    Effect.gen(function*(){
+    Effect.gen(function* () {
       yield* Effect.promise(sqliteDatabase);
-      const db=yield* MobileDatabase.make;
-      for (let i=0;i<=50;i++) {
-        const threadId="thread"+i;
-        yield* db.saveCache(environmentId,"thread",threadId,6,"snapshot",{threadId,projectId:i?"other":"target",
-          messages:[{id:"m",role:"user",text:"test"}]});
+      const db = yield* MobileDatabase.make;
+      for (let i = 0; i <= 50; i++) {
+        const threadId = "thread" + i;
+        yield* db.saveCache(environmentId, "thread", threadId, 6, "snapshot", {
+          threadId,
+          projectId: i ? "other" : "target",
+          messages: [{ id: "m", role: "user", text: "test" }],
+        });
       }
-      expect(yield* db.searchMessages!(environmentId,"test",["target"])).toMatchObject([{threadId:"thread0"}]);
-      expect(yield* db.searchMessages!(environmentId,"test",[])).toEqual([]);
-      expect(yield* db.searchMessages!(environmentId,"test")).toHaveLength(50);
+      expect(yield* db.searchMessages!(environmentId, "test", ["target"])).toMatchObject([
+        { threadId: "thread0" },
+      ]);
+      expect(yield* db.searchMessages!(environmentId, "test", [])).toEqual([]);
+      expect(yield* db.searchMessages!(environmentId, "test")).toHaveLength(50);
     }),
   );
 
-  it.effect("keeps a searchable root ahead of a newer oversized history page",()=>Effect.gen(function*(){
-    const sqlite=yield* Effect.promise(sqliteDatabase);
-    const db=yield* MobileDatabase.make;
-    yield* db.saveCache(environmentId,"thread","t",6,"root",{threadId:"t",projectId:"p",messages:[]});
-    yield* db.saveCache(environmentId,"history","page",1,"body",{threadId:"t",messages:[]});
-    sqlite.exec("UPDATE client_cache SET bytes=150000000; UPDATE client_cache SET updated_at=updated_at+1 WHERE kind='history'");
-    yield* db.policy!({days:180,limitMiB:256,preload:true});
-    expect(yield* db.loadCache(environmentId,"thread","t")).toEqual(Option.some("root"));
-    expect(yield* db.loadCache(environmentId,"history","page")).toEqual(Option.none());
-  }));
+  it.effect("keeps a searchable root ahead of a newer oversized history page", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const db = yield* MobileDatabase.make;
+      yield* db.saveCache(environmentId, "thread", "t", 6, "root", {
+        threadId: "t",
+        projectId: "p",
+        messages: [],
+      });
+      yield* db.saveCache(environmentId, "history", "page", 1, "body", {
+        threadId: "t",
+        messages: [],
+      });
+      sqlite.exec(
+        "UPDATE client_cache SET bytes=150000000; UPDATE client_cache SET updated_at=updated_at+1 WHERE kind='history'",
+      );
+      yield* db.policy!({ days: 180, limitMiB: 256, preload: true });
+      expect(yield* db.loadCache(environmentId, "thread", "t")).toEqual(Option.some("root"));
+      expect(yield* db.loadCache(environmentId, "history", "page")).toEqual(Option.none());
+    }),
+  );
 
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {

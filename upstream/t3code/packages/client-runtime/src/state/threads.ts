@@ -366,8 +366,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
   let savedSnapshot = queuedSnapshot;
+  let writeEpoch = cache.writeEpoch?.("thread");
   const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
     Effect.suspend(() => {
+      writeEpoch = cache.writeEpoch?.("thread");
       queuedSnapshot = snapshot;
       return Queue.offer(persistence, snapshot);
     });
@@ -376,7 +378,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     snapshot: OrchestrationV2ThreadDetailSnapshot,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
-    if (committed.state.status === "deleted") return;
+    if (committed.state.status === "deleted" || writeEpoch !== cache.writeEpoch?.("thread")) return;
     if (
       committed.persisted &&
       matchesThreadSnapshot(
@@ -862,6 +864,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         (row) => row.sourceItemId === workAnchorId,
       )?.item.deferredWork?.cursor ?? null;
     const current = yield* SubscriptionRef.get(state);
+    const pageEpoch = cache.writeEpoch?.("history");
     const initialCursor =
       workAnchorId === undefined ? current.history.historyCursor : workCursor(current);
     if (
@@ -1011,6 +1014,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (complete) yield* applyLock.withPermits(1)(remember);
           if (
             Option.isNone(stored) &&
+            pageEpoch === cache.writeEpoch?.("history") &&
             cache.saveHistoryPage &&
             !page.items.some(
               ({ item }) => "status" in item && isOrchestrationV2WorkActive(item.status),

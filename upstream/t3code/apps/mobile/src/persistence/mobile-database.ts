@@ -105,6 +105,7 @@ function databaseError(operation: typeof MobileDatabaseOperation.Type) {
 export class MobileDatabase extends Context.Service<
   MobileDatabase,
   {
+    readonly writeEpoch?: (kind: "thread" | "history" | "shell") => number;
     readonly takePreloadedThread?: (
       id: EnvironmentId,
       threadId: string,
@@ -235,6 +236,8 @@ const makeAvailable = Effect.gen(function* () {
   // Warm only six small local records after shell startup. A write invalidates
   // both cached and in-flight reads, including clears from the settings screen.
   const warmKey = (id: string, key: string) => `${id.length}:${id}${key}`;
+  let epoch = 0,
+    pageEpoch = 0;
   const warm = new Map<string, string>();
   const decoded = createThreadPreload((task) => {
     if (typeof requestIdleCallback === "function") requestIdleCallback(task);
@@ -315,7 +318,8 @@ const makeAvailable = Effect.gen(function* () {
   const indexLegacy = async (id: string) => {
     let changed;
     do {
-      const batch = await database.runAsync(`
+      const batch = await database.runAsync(
+        `
         WITH legacy AS MATERIALIZED (
           SELECT cache_key, json_extract(payload,'$.snapshot.projection.thread.projectId') project,
             (SELECT json_group_array(json_object('id',value->>'$.item.messageId',
@@ -332,11 +336,15 @@ const makeAvailable = Effect.gen(function* () {
         UPDATE client_cache SET thread_id=client_cache.cache_key, project_id=legacy.project,
           messages=legacy.body, bytes=length(CAST(payload AS BLOB))+length(CAST(legacy.body AS BLOB))
         FROM legacy WHERE environment_id=? AND kind='thread' AND client_cache.cache_key=legacy.cache_key
-      `,id,id);
-      changed=batch.changes;
-    } while(changed===8);
+      `,
+        id,
+        id,
+      );
+      changed = batch.changes;
+    } while (changed === 8);
   };
   return MobileDatabase.of({
+    writeEpoch: (kind) => (kind === "history" ? pageEpoch : epoch),
     takePreloadedThread: (id, threadId, raw) => decoded.take(warmKey(id, threadId), raw),
     policy: Effect.fn("MobileDatabase.policy")((change) =>
       Effect.tryPromise({
@@ -363,8 +371,8 @@ const makeAvailable = Effect.gen(function* () {
         try: async () => {
           let job = indexing.get(environmentId);
           if (!job) {
-            job = indexLegacy(environmentId).finally(()=>indexing.delete(environmentId));
-            indexing.set(environmentId,job);
+            job = indexLegacy(environmentId).finally(() => indexing.delete(environmentId));
+            indexing.set(environmentId, job);
           }
           await job;
           return database.getAllAsync<EnvironmentThreadSearchMatch>(
@@ -567,6 +575,7 @@ const makeAvailable = Effect.gen(function* () {
     clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")((environmentId, kind) =>
       Effect.tryPromise({
         try: () => {
+          if (kind === "history") pageEpoch++;
           if (kind === "thread") invalidate();
           return database.runAsync(
             "DELETE FROM client_cache WHERE environment_id = ? AND kind = ?",
@@ -580,6 +589,8 @@ const makeAvailable = Effect.gen(function* () {
     clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
       Effect.tryPromise({
         try: () => {
+          epoch++;
+          pageEpoch++;
           invalidate();
           return database.runAsync(
             "DELETE FROM client_cache WHERE environment_id = ?",
@@ -591,6 +602,8 @@ const makeAvailable = Effect.gen(function* () {
     ),
     clearAllCaches: Effect.tryPromise({
       try: () => {
+        epoch++;
+        pageEpoch++;
         invalidate();
         return database.runAsync("DELETE FROM client_cache");
       },

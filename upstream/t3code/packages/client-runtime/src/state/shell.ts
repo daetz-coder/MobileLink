@@ -218,6 +218,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   const persistenceLock = yield* Semaphore.make(1);
   let lastPersisted: LiveShell | undefined;
+  let writeEpoch = cache.writeEpoch?.("shell");
   // Rows still waiting for their deferred pull request links, which must not be saved:
   // the cache would keep them without links until the next server refresh.
   let pendingLinkRows: ReadonlySet<OrchestrationV2ThreadShell> = new Set();
@@ -226,7 +227,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   ) {
     while (true) {
       const latest = yield* Ref.get(latestLive);
-      if (Option.isNone(latest) || latest.value === lastPersisted) return;
+      if (
+        Option.isNone(latest) ||
+        latest.value === lastPersisted ||
+        writeEpoch !== cache.writeEpoch?.("shell")
+      )
+        return;
       const { snapshot, origin } = latest.value;
       if (snapshot.threads.some((thread) => pendingLinkRows.has(thread))) return;
       if (
@@ -429,6 +435,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       );
     }
     if (Option.isSome(next.snapshot)) {
+      writeEpoch = cache.writeEpoch?.("shell");
       yield* Ref.set(
         latestLive,
         Option.some({ snapshot: next.snapshot.value, origin: nextOrigin }),

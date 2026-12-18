@@ -676,6 +676,21 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
+  it.effect("a settings clear cancels an in-flight encode", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      let epoch = 0;
+      const db = MobileDatabase.MobileDatabase.of({ ...memory.database, writeEpoch: () => epoch });
+      const store = yield* make().pipe(Effect.provideService(MobileDatabase.MobileDatabase, db));
+      const pending = yield* store
+        .saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(1))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      epoch++;
+      yield* Fiber.join(pending);
+      expect(memory.values.size).toBe(0);
+    }),
+  );
+
   it.effect("keeps a usable cache when command output alone exceeds the limit", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
@@ -756,13 +771,17 @@ describe("mobile SQLite environment cache store", () => {
   );
 
   it.effect("preserves the previous window when even a reduced snapshot is too large", () =>
-    Effect.gen(function*(){
-      const memory=makeDatabase();
-      const store=yield* make().pipe(Effect.provideService(MobileDatabase.MobileDatabase,memory.database));
-      yield* store.saveThread(ENVIRONMENT_ID,threadSnapshotWithItems());
-      const tooLarge=threadSnapshotWithManyItems(3,"x".repeat(850000));
-      expect((yield* Effect.result(store.saveThread(ENVIRONMENT_ID,tooLarge)))._tag).toBe("Failure");
-      expect(Option.isSome(yield* store.loadThread(ENVIRONMENT_ID,THREAD_ID))).toBe(true);
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
+      const tooLarge = threadSnapshotWithManyItems(3, "x".repeat(850000));
+      expect((yield* Effect.result(store.saveThread(ENVIRONMENT_ID, tooLarge)))._tag).toBe(
+        "Failure",
+      );
+      expect(Option.isSome(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toBe(true);
       expect(memory.removed).toEqual([]);
     }),
   );

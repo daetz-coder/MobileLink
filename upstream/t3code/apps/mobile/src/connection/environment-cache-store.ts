@@ -147,6 +147,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   });
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
+    writeEpoch: (kind) => database.writeEpoch?.(kind) ?? 0,
     flushRequests: Stream.callback<void>((queue) => {
       const flush = () => {
         Queue.offerUnsafe(queue, undefined);
@@ -174,16 +175,25 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       }).pipe(Effect.orElseSucceed(() => Option.none())),
     ),
     saveHistoryPage: Effect.fn("MobileCache.saveHistoryPage")(
-      (environmentId, threadId, key, page) =>
-        encodePage(page).pipe(
+      (environmentId, threadId, key, page) => {
+        const epoch = database.writeEpoch?.("history");
+        return encodePage(page).pipe(
           Effect.flatMap((raw) =>
-            database.saveCache(environmentId, "history", pageId(threadId, key), 1, raw, {
-              threadId,
-              messages: messageIndex(page.items.map((row) => row.item)),
+            epoch !== database.writeEpoch?.("history")
+              ? Effect.void
+              : database.saveCache(environmentId, "history", pageId(threadId, key), 1, raw, {
+                  threadId,
+                  messages: messageIndex(page.items.map((row) => row.item)),
+                }),
+          ),
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              if (!(error instanceof MobileDatabase.MobileDatabaseError))
+                MobileDatabase.cacheStats.failures++;
             }),
           ),
-          Effect.ignore,
-        ),
+        );
+      },
     ),
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
@@ -211,12 +221,14 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {
+        const epoch = database.writeEpoch?.("shell");
         const payload = yield* encodeStoredShellSnapshot({
           schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
           environmentId,
           snapshot,
           ...(origin === undefined ? {} : { origin }),
         }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+        if (epoch !== database.writeEpoch?.("shell")) return;
         yield* database
           .saveCache(
             environmentId,
@@ -256,7 +268,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+      const epoch = database.writeEpoch?.("thread");
+      const current = threadWriteOrder.beginSave(environmentId, threadId);
+      const isLatest = () => epoch === database.writeEpoch?.("thread") && current();
       let payload = yield* encodeStoredThreadSnapshot({
         environmentId,
         threadId,
@@ -299,7 +313,13 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
               messages: messageIndex(snapshot.projection.visibleTurnItems.map((row) => row.item)),
             },
           ),
-      }).pipe(Effect.mapError(error=>error instanceof Persistence.ConnectionPersistenceError ? error : mapDatabaseError("save-thread")(error)));
+      }).pipe(
+        Effect.mapError((error) =>
+          error instanceof Persistence.ConnectionPersistenceError
+            ? error
+            : mapDatabaseError("save-thread")(error),
+        ),
+      );
       if (Option.isSome(payload) && isLatest())
         noteBackgroundSnapshotSaved(environmentId, snapshot);
     }),

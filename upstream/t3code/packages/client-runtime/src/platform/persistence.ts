@@ -98,6 +98,7 @@ export class EnvironmentCacheStore extends Context.Service<
       origin?: ShellCacheOrigin,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /** Checkpoint bounded streaming windows for threads receiving background updates. */
+    readonly writeEpoch?: (kind: "thread" | "history" | "shell") => number;
     readonly flushRequests?: import("effect/Stream").Stream<void>;
     readonly loadHistoryPage?: (
       environmentId: EnvironmentId,
