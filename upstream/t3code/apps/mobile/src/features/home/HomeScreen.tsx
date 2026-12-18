@@ -428,13 +428,33 @@ export function HomeScreen(props: HomeScreenProps) {
   const pendingOrder = usePendingThreadOrder();
   const { order, recentThreadKeys, reorder, setSort, folderSort, loaded: chatOrderLoaded } =
     useProjectChatOrder(props.threads, props.visible, now);
+  // Defer off-screen project groups only during the very first Android layout.
+  // The order and the canonical workspace still see all rows, including pending work.
+  const [fullList,setFullList]=useState(Platform.OS!=="android");
+  const folders=order.recent?.folders.keys;
+  const openingThreads=useMemo(()=>{
+    if(fullList || !folders?.length || !chatOrderLoaded || props.threads.length<150 ||
+       hasSearchQuery || selectedEnvironmentId || v2ProjectScopeKey || props.pendingTasks.length ||
+       restoredOffset || selectedThreadKey || props.onCloseArrangement) return props.threads;
+    const first=new Set(folders.slice(0,5));
+    const rows=props.threads.filter(row=>first.has(scopedProjectKey(row.environmentId,row.projectId)));
+    return rows.length>=12 ? rows:props.threads;
+  },[fullList,folders,chatOrderLoaded,props.threads,hasSearchQuery,selectedEnvironmentId,
+     v2ProjectScopeKey,props.pendingTasks.length,restoredOffset,selectedThreadKey,props.onCloseArrangement]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the rest of the virtual list after its first native frame
+  useEffect(()=>{
+    if(fullList || !props.threads.length || !props.visible) return;
+    const frame=requestAnimationFrame(()=>{ idle=requestIdleCallback(()=>setFullList(true),{timeout:350}); });
+    let idle:number|undefined;
+    return ()=>{cancelAnimationFrame(frame);if(idle!==undefined)cancelIdleCallback(idle);};
+  },[fullList,props.threads.length,props.visible]);
   const {
     layout: threadListV2Layout,
     items: flatItems,
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
-    threads: props.threads,
+    threads: openingThreads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -462,7 +482,7 @@ export function HomeScreen(props: HomeScreenProps) {
     Boolean(props.searchQuery.trim()),
     order,
   );
-  const canArrange = chatOrderLoaded && !props.searchQuery.trim() && groups.length > 0;
+  const canArrange = openingThreads === props.threads && chatOrderLoaded && !props.searchQuery.trim() && groups.length > 0;
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;

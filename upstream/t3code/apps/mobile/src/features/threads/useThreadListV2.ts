@@ -84,6 +84,8 @@ export function useThreadListV2(input: {
   );
   // Compute move availability per section; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
+    if (input.pinReorderEnvironmentIds.size===0 &&
+        (workingShelfEnabled || input.activeReorderEnvironmentIds.size===0)) return new Map<string,never>();
     const sectionAvailability = (section: "pinned" | "active") =>
       computeThreadMoveAvailability({
         allThreads: threads,
