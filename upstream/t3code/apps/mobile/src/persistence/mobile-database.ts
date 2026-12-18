@@ -135,6 +135,10 @@ export class MobileDatabase extends Context.Service<
       query: string,
       projects?: readonly string[] | null,
     ) => Effect.Effect<EnvironmentThreadSearchMatch[], MobileDatabaseError>;
+    readonly invalidateHistory?: (
+      environmentId: EnvironmentId,
+      threadId: string,
+    ) => Effect.Effect<void, MobileDatabaseError>;
     readonly removeCache: (
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
@@ -546,6 +550,19 @@ const makeAvailable = Effect.gen(function* () {
             return databaseError("save-cache")(cause);
           },
         }).pipe(Effect.asVoid),
+    ),
+    invalidateHistory: Effect.fn("MobileDatabase.invalidateHistory")((environmentId, threadId) =>
+      Effect.tryPromise({
+        try: () => {
+          pageEpoch++;
+          return database.runAsync(
+            "DELETE FROM client_cache WHERE environment_id=? AND kind='history' AND thread_id=?",
+            environmentId,
+            threadId,
+          );
+        },
+        catch: databaseError("remove-cache"),
+      }).pipe(Effect.asVoid),
     ),
     removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
       Effect.tryPromise({

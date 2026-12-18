@@ -100,6 +100,10 @@ export class EnvironmentCacheStore extends Context.Service<
     /** Checkpoint bounded streaming windows for threads receiving background updates. */
     readonly writeEpoch?: (kind: "thread" | "history" | "shell") => number;
     readonly flushRequests?: import("effect/Stream").Stream<void>;
+    readonly invalidateHistory?: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+    ) => Effect.Effect<void>;
     readonly loadHistoryPage?: (
       environmentId: EnvironmentId,
       threadId: ThreadId,

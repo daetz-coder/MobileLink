@@ -491,6 +491,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
 
+  let historyGeneration = 0;
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
     options?: {
@@ -500,6 +501,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   ) {
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
+    if ((options?.history || options?.resetHistory) && cache.invalidateHistory) {
+      const before = yield* SubscriptionRef.get(state);
+      if (Option.isSome(before.data)) {
+        const oldStamp = DateTime.toEpochMillis(before.data.value.thread.updatedAt);
+        const newStamp = DateTime.toEpochMillis(thread.thread.updatedAt);
+        // A rollback or replacement can reuse a page cursor for different content.
+        const cursor = queuedSnapshot?.historyCursor ?? before.history.historyCursor;
+        if (
+          newStamp < oldStamp ||
+          (newStamp !== oldStamp &&
+            (options.history?.historyCursor === cursor || !options.history?.hasMoreHistory))
+        ) {
+          historyGeneration++;
+          yield* cache.invalidateHistory(environmentId, threadId);
+        }
+      }
+    }
     // Atomic with concurrent history meta updates: never get-then-set the whole
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
@@ -864,6 +882,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         (row) => row.sourceItemId === workAnchorId,
       )?.item.deferredWork?.cursor ?? null;
     const current = yield* SubscriptionRef.get(state);
+    const generation = historyGeneration;
     const pageEpoch = cache.writeEpoch?.("history");
     const initialCursor =
       workAnchorId === undefined ? current.history.historyCursor : workCursor(current);
@@ -978,7 +997,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 ThreadHistoryController.ThreadHistoryLoadEarlierResult,
                 EnvironmentThreadState,
               ] => {
-                if (!isCurrent(latest)) return [staleResult(latest), latest];
+                if (generation !== historyGeneration || !isCurrent(latest))
+                  return [staleResult(latest), latest];
                 if (Option.isNone(latest.data) || latest.status === "deleted")
                   return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
                 return [

@@ -195,6 +195,21 @@ describe("offline pull request cache", () => {
     }),
   );
 
+  it.effect("invalidates reused cursors only in the replaced thread", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(sqliteDatabase);
+      const db = yield* MobileDatabase.make;
+      for (const threadId of ["one", "two"])
+        yield* db.saveCache(environmentId, "history", threadId, 1, "body", {
+          threadId,
+          messages: [],
+        });
+      yield* db.invalidateHistory!(environmentId, "one");
+      expect(yield* db.loadCache(environmentId, "history", "one")).toEqual(Option.none());
+      expect(yield* db.loadCache(environmentId, "history", "two")).toEqual(Option.some("body"));
+    }),
+  );
+
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
       yield* Effect.promise(sqliteDatabase);

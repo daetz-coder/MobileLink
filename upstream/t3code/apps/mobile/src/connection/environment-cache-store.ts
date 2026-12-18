@@ -163,6 +163,10 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       );
     }),
     persistActiveThread: () => true,
+    invalidateHistory: Effect.fn("MobileCache.invalidateHistory")(
+      (id, threadId) =>
+        database.invalidateHistory?.(id, threadId).pipe(Effect.ignore) ?? Effect.void,
+    ),
     loadHistoryPage: Effect.fn("MobileCache.loadHistoryPage")((environmentId, threadId, key) =>
       loadDecodedCache({
         database,
