@@ -173,6 +173,8 @@ export function createRpcSocket(host) {
                     };
                   }),
                 );
+                // Only the final event in a batch represents the complete projection.
+                if (delta.events.length) rememberDetail(sequence, detailFingerprint(data, compact).hash);
                 previousSequence = sequence;
               } else if (delta.kind === "snapshot") {
                 const { hash, snapshot } = detailFingerprint(data, compact);

@@ -87,9 +87,11 @@ test("subscribeThread sends domain events after the first snapshot", async () =>
   const threadId = "22222222-2222-4222-8222-222222222222";
   const detailWatchers = new Map();
   let text = "hello";
+  const { createDetailFingerprints } = await import("../bridge/native-host/detail-fingerprints.mjs");
+  const fp = createDetailFingerprints({ compactSnapshot: x => x });
   let reads = 0;
   const projection = () => {
-    const updatedAt = `2026-01-01T00:00:0${reads}.000Z`;
+    const updatedAt = `2026-01-01T00:00:0${Math.min(reads, 2)}.000Z`;
     const item = {
       id: "item-1", ordinal: 0, runId: "run-1", type: "assistant_message",
       text, status: "running",
@@ -115,10 +117,7 @@ test("subscribeThread sends domain events after the first snapshot", async () =>
     refreshRequestWatchers: () => {},
     bridgeFor: () => null,
     openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
-    detailVersions: new Map(),
-    detailHash: (data) => `hash-${data.snapshotSequence}`,
-    detailFingerprint: (data) => ({ hash: `hash-${data.snapshotSequence}`, snapshot: data }),
-    rememberDetail: () => {},
+    ...fp,
     compactSnapshot: (value) => value,
     catalog: { since: () => null },
     detail: async () => ({ snapshotSequence: ++reads, projection: projection() }),
@@ -162,6 +161,13 @@ test("subscribeThread sends domain events after the first snapshot", async () =>
     ).length, 1);
     ws.send(JSON.stringify({ _tag: "Interrupt", requestId: "sub" }));
     await waitFor(() => !detailWatchers.has(threadId));
+    messages.length = 0;
+    ws.send(JSON.stringify({
+      _tag: "Request", id: "resume", tag: "orchestration.subscribeThread",
+      payload: { threadId, afterSequence: events.at(-1).sequence, requestCompletionMarker: true },
+    }));
+    await waitFor(() => messages.some(m => m.values?.some(v => v.kind === "synchronized")));
+    assert.deepEqual(messages.flatMap(m => m.values ?? []).map(v => v.kind), ["synchronized"]);
   } finally {
     ws.close();
     await new Promise((resolve) => server.close(resolve));
