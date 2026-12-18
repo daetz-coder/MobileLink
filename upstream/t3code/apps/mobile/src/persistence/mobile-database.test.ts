@@ -120,6 +120,21 @@ describe("offline pull request cache", () => {
     }),
   );
 
+  it.effect("backfills older snapshots in batches on offline search without renewing their age", () =>
+    Effect.gen(function*(){
+      const sqlite=yield* Effect.promise(sqliteDatabase);
+      const db=yield* MobileDatabase.make;
+      for(let i=0;i<10;i++){
+        const threadId="legacy"+i;
+        const payload=JSON.stringify({environmentId,threadId,snapshot:{projection:{thread:{projectId:"p"},
+          visibleTurnItems:[{item:{type:"assistant_message",messageId:"msg",text:"旧消息"}}]}}});
+        sqlite.prepare("INSERT INTO client_cache(environment_id,kind,cache_key,schema_version,payload,updated_at) VALUES(?,'thread',?,6,?,1)").run(environmentId,threadId,payload);
+      }
+      expect(yield* db.searchMessages!(environmentId,"旧消息")).toHaveLength(10);
+      expect(sqlite.prepare("SELECT * FROM client_cache WHERE updated_at<>1").all()).toHaveLength(0);
+    }),
+  );
+
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
       yield* Effect.promise(sqliteDatabase);

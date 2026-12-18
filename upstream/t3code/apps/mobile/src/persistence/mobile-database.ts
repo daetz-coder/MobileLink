@@ -299,6 +299,32 @@ const makeAvailable = Effect.gen(function* () {
       .catch(() => {});
   };
 
+  // Migrate on first search, never on the path to displaying the cached catalog.
+  const indexing = new Map<string, Promise<void>>();
+  const indexLegacy = async (id: string) => {
+    let changed;
+    do {
+      const batch = await database.runAsync(`
+        WITH legacy AS MATERIALIZED (
+          SELECT cache_key, json_extract(payload,'$.snapshot.projection.thread.projectId') project,
+            (SELECT json_group_array(json_object('id',value->>'$.item.messageId',
+              'role',CASE value->>'$.item.type' WHEN 'user_message' THEN 'user' ELSE 'assistant' END,
+              'text',value->>'$.item.text'))
+             FROM json_each(payload,'$.snapshot.projection.visibleTurnItems')
+             WHERE value->>'$.item.type' IN ('user_message','assistant_message')) AS body
+          FROM client_cache WHERE environment_id=? AND kind='thread' AND thread_id IS NULL
+            AND payload!='@mobilelink/blocks/1' AND json_valid(payload)
+            AND json_extract(payload,'$.environmentId')=environment_id
+            AND json_extract(payload,'$.threadId')=cache_key
+          LIMIT 8
+        )
+        UPDATE client_cache SET thread_id=client_cache.cache_key, project_id=legacy.project,
+          messages=legacy.body, bytes=length(CAST(payload AS BLOB))+length(CAST(legacy.body AS BLOB))
+        FROM legacy WHERE environment_id=? AND kind='thread' AND client_cache.cache_key=legacy.cache_key
+      `,id,id);
+      changed=batch.changes;
+    } while(changed===8);
+  };
   return MobileDatabase.of({
     takePreloadedThread: (id, threadId, raw) => decoded.take(warmKey(id, threadId), raw),
     policy: Effect.fn("MobileDatabase.policy")((change) =>
@@ -323,8 +349,14 @@ const makeAvailable = Effect.gen(function* () {
     ),
     searchMessages: Effect.fn("MobileDatabase.searchMessages")((environmentId, query) =>
       Effect.tryPromise({
-        try: () =>
-          database.getAllAsync<EnvironmentThreadSearchMatch>(
+        try: async () => {
+          let job = indexing.get(environmentId);
+          if (!job) {
+            job = indexLegacy(environmentId).finally(()=>indexing.delete(environmentId));
+            indexing.set(environmentId,job);
+          }
+          await job;
+          return database.getAllAsync<EnvironmentThreadSearchMatch>(
             `
         WITH hits AS (
           SELECT c.environment_id AS environmentId,c.thread_id AS threadId,t.project_id AS projectId,
@@ -341,7 +373,8 @@ const makeAvailable = Effect.gen(function* () {
             query,
             environmentId,
             query,
-          ),
+          );
+        },
         catch: databaseError("load-cache"),
       }),
     ),
