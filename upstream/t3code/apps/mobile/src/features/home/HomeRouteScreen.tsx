@@ -1,6 +1,6 @@
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
-import { use, useEffect, useMemo, useState, type ReactNode } from "react";
+import { use, useMemo, useState, type ReactNode } from "react";
 import {
   NativePrimaryColumnContext,
   NativeWorkspaceTabActivityContext,
@@ -56,18 +56,17 @@ export function HomeRouteScreen() {
 function AndroidHomeTabs({ showRecent }: { readonly showRecent: boolean }) {
   const [recentReady, setRecentReady] = useState(showRecent);
   if (showRecent && !recentReady) setRecentReady(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares the recent list after the initial screen has rendered
-  useEffect(() => {
-    if (recentReady) return;
-    const handle = requestIdleCallback(() => setRecentReady(true), { timeout: 2_000 });
-    return () => cancelIdleCallback(handle);
-  }, [recentReady]);
+  // Keep visited tabs mounted, but don't build a second 600-row list during first paint.
+  const [projectsReady, setProjectsReady] = useState(!showRecent);
+  if (!showRecent && !projectsReady) setProjectsReady(true);
 
   return (
     <View style={styles.tabArea}>
-      <AndroidHomeTab active={!showRecent}>
-        <ProjectChats />
-      </AndroidHomeTab>
+      {projectsReady ? (
+        <AndroidHomeTab active={!showRecent}>
+          <ProjectChats />
+        </AndroidHomeTab>
+      ) : null}
       {recentReady ? (
         <AndroidHomeTab active={showRecent}>
           <RecentChats />

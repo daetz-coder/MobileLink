@@ -910,7 +910,8 @@ export function HomeScreen(props: HomeScreenProps) {
                 getItemType={(item) => item.type}
                 itemsAreEqual={threadListV2ListItemsAreEqual}
                 estimatedItemSize={ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT}
-                drawDistance={THREAD_LIST_V2_DRAW_DISTANCE}
+                showImmediately={Platform.OS === "android" && hasRowsToLayOut}
+                drawDistance={Platform.OS === "android" ? 300 : THREAD_LIST_V2_DRAW_DISTANCE}
                 recycleItems
                 extraData={v2ExtraData}
                 ListHeaderComponent={v2ListHeader}
