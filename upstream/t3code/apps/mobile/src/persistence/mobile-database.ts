@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { createSearchIndex } from "./search-index";
+import { afterLaunch } from "../lib/launchTiming";
 import { createThreadPreload } from "./thread-preload";
 const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 3;
@@ -251,8 +252,10 @@ const makeAvailable = Effect.gen(function* () {
     pageEpoch = 0;
   const warm = new Map<string, string>();
   const decoded = createThreadPreload((task) => {
-    if (typeof requestIdleCallback === "function") requestIdleCallback(task);
-    else setTimeout(task, 20);
+    afterLaunch(() => {
+      if (typeof requestIdleCallback === "function") requestIdleCallback(task);
+      else setTimeout(task, 20);
+    });
   });
   let generation = 0;
   const started = new Set<string>();

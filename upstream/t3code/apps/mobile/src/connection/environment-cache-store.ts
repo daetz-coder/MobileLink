@@ -19,7 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { markLaunch } from "../lib/launchTiming";
+import { markLaunch, afterLaunch } from "../lib/launchTiming";
 import * as MobileDatabase from "../persistence/mobile-database";
 import {
   attachProjectFaviconDatabase,
@@ -224,7 +224,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         Effect.tap(() =>
           Effect.sync(() => {
             markLaunch("shell-loaded");
-            void projectFaviconDatabaseCache.hydrate().catch(() => {});
+            afterLaunch(() => {
+              void projectFaviconDatabaseCache.hydrate().catch(() => {});
+            });
           }),
         ),
       );
