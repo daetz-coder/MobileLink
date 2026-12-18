@@ -61,7 +61,7 @@ for folder in ("assets", "modules"):
     if not os.path.isdir(base):
         continue
     for dirpath, dirnames, filenames in os.walk(base):
-        dirnames.sort()
+        dirnames[:] = sorted(d for d in dirnames if d not in {"build", ".gradle", ".cxx", "node_modules"})
         for name in sorted(filenames):
             if name == ".DS_Store":
                 continue
@@ -80,6 +80,21 @@ if [[ "${MOBILELINK_FORCE_PREBUILD:-0}" == "1" || ! -f "$android_dir/app/build.g
 else
   echo "Skipping expo prebuild (native config unchanged; set MOBILELINK_FORCE_PREBUILD=1 to force)"
 fi
+# Expo embeds the version code in the generated Gradle file. Keep it in sync
+# even when native inputs are unchanged and prebuild was skipped.
+python3 - "$android_dir/app/build.gradle" "$MOBILELINK_ANDROID_VERSION_CODE" <<'PYCODE'
+from pathlib import Path
+import re, sys
+path, code = Path(sys.argv[1]), sys.argv[2]
+if not re.fullmatch(r"[0-9]+", code) or not 3 <= int(code) <= 2100000000:
+    raise SystemExit("Invalid Android version code")
+source = path.read_text()
+updated, count = re.subn(r"(?m)^( +versionCode +)[0-9]+$", lambda match: match[1] + code, source)
+if count != 1:
+    raise SystemExit("Cannot locate generated Android versionCode")
+if updated != source:
+    path.write_text(updated)
+PYCODE
 printf '%s\n' "$MOBILELINK_ANDROID_VERSION_CODE" > "$version_code_file"
 mobilelink_apply_gradle_limits "$android_dir" release
 mobilelink_prepare_ninja_wrapper "$android_dir"
