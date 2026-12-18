@@ -159,12 +159,14 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   const rpc = createRpcSocket(host);
   const upgrade = rpc.upgrade;
   upgrade.refreshUsageAccounts = usage.refreshUsageAccounts;
+  upgrade.warmCatalog = catalogs.readCatalog;
   upgrade.close = () => {
     rpc.close();
-    void host.flushFingerprints();
+    const flushed = host.flushFingerprints();
     for (const close of closers) {
       try { close(); } catch {}
     }
+    return flushed;
   };
   return upgrade;
 }

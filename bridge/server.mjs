@@ -99,18 +99,20 @@ server.on('upgrade',(req,socket,head)=>{
   if(upgradeNative(req,socket,head))return
   socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
 })
+// Start the first provider scan after binding. A phone arriving now shares the same read.
+setImmediate(() => { if (!shuttingDown) void upgradeNative.warmCatalog().catch(() => {}); });
 let shuttingDown = false
 function shutdown(){
   if(shuttingDown) return
   shuttingDown = true
-  upgradeNative.close?.()
+  const fingerprints = upgradeNative.close?.()
   uploads.close?.()
   claude?.close?.()
   antigravity?.close?.()
-  gemini?.close?.()
+  const workspaceWrites = gemini?.close?.()
   queueConnection?.close?.()
   desktopQueue.close?.()
-  server.close(()=>process.exit(0))
+  server.close(()=>{void Promise.allSettled([fingerprints, workspaceWrites]).then(()=>process.exit(0))})
   setTimeout(()=>process.exit(0),3000).unref()
 }
 process.once('SIGTERM',shutdown)
