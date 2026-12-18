@@ -1,6 +1,4 @@
 import * as Effect from "effect/Effect";
-import { runtime } from "../lib/runtime";
-import { MobileDatabase } from "../persistence/mobile-database";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -156,15 +154,17 @@ export function useThreadSearch(
       string,
       ProjectId[] | null,
     ];
-    void runtime
-      .runPromise(
-        MobileDatabase.pipe(
-          Effect.flatMap((db) =>
-            Effect.forEach(
-              ids,
-              (id) =>
-                db.searchMessages?.(id, term, projects) ??
-                Effect.succeed([] as EnvironmentThreadSearchMatch[]),
+    void Promise.all([import("../lib/runtime"), import("../persistence/mobile-database")])
+      .then(([{ runtime }, { MobileDatabase }]) =>
+        runtime.runPromise(
+          MobileDatabase.pipe(
+            Effect.flatMap((db) =>
+              Effect.forEach(
+                ids,
+                (id) =>
+                  db.searchMessages?.(id, term, projects) ??
+                  Effect.succeed([] as EnvironmentThreadSearchMatch[]),
+              ),
             ),
           ),
         ),
