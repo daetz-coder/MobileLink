@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { markLaunch } from "../lib/launchTiming";
 import * as MobileDatabase from "../persistence/mobile-database";
 import {
   attachProjectFaviconDatabase,
@@ -199,14 +200,18 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         );
       },
     ),
-    loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
-      loadDecodedCache({
+    loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) => {
+      markLaunch("shell-read");
+      return loadDecodedCache({
         database,
         environmentId,
         kind: "shell",
         cacheKey: "snapshot",
         operation: "load-shell",
-        decode: decodeStoredShellSnapshot,
+        decode: (raw) => {
+          markLaunch("shell-decode");
+          return decodeStoredShellSnapshot(raw);
+        },
         select: (stored) =>
           stored.environmentId === environmentId
             ? Option.some(
@@ -216,11 +221,14 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
               )
             : Option.none(),
       }).pipe(
-        Effect.tap(() => Effect.sync(() => {
-          void projectFaviconDatabaseCache.hydrate().catch(() => {});
-        })),
-      ),
-    ),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            markLaunch("shell-loaded");
+            void projectFaviconDatabaseCache.hydrate().catch(() => {});
+          }),
+        ),
+      );
+    }),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {
         const epoch = database.writeEpoch?.("shell");

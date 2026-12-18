@@ -1,3 +1,4 @@
+import { markLaunch } from "./lib/launchTiming";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
@@ -105,6 +106,7 @@ import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
 
+markLaunch("app");
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 void hydrateWorkspaceSelections();
 
@@ -254,6 +256,7 @@ function SplashScreenCoordinator({ navigationReady }: { readonly navigationReady
     });
     if (!canHide || hidden.current) return;
     hidden.current = true;
+    markLaunch("interactive");
     settleLaunchSplashHomeRows();
     SplashScreen.hide();
     void nativeLaunchOverlay?.hideLaunchOverlay?.(!reduceMotion).catch(() => {});
@@ -319,6 +322,7 @@ function AppContent() {
                 ref={attachRootNavigation}
                 linking={appLinking}
                 onReady={() => {
+                  markLaunch("navigation");
                   handleNavigationReady();
                   setNavigationReady(true);
                 }}

@@ -7,6 +7,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useDeadlinePassed } from "../../lib/clock";
+import { markLaunch } from "../../lib/launchTiming";
 import { useWorkspaceState } from "../../state/workspace";
 import {
   workspaceConnectionStatusPresentation,
@@ -36,6 +37,13 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
   const { state } = useWorkspaceState();
   const m = useMessages();
   const presentation = workspaceConnectionStatusPresentation(state, m);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- record the first live workspace once per process
+  useEffect(()=>{
+    if(state.hasReadyEnvironment) {
+      markLaunch("connected");
+      if(state.hasLoadedShellSnapshot && !state.hasSyncingConnectedEnvironment) markLaunch("live");
+    }
+  },[state.hasReadyEnvironment,state.hasLoadedShellSnapshot,state.hasSyncingConnectedEnvironment]);
   const hasStatus = presentation !== null;
   // When the current status run began; a gap in the status restarts the delay.
   const [statusSince, setStatusSince] = useState(() => (hasStatus ? Date.now() : null));

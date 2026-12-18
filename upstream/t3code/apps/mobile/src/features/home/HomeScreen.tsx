@@ -1,3 +1,4 @@
+import { markLaunch } from "../../lib/launchTiming";
 import { ProjectChatArrangement } from "../threads/ProjectChatArrangement";
 import { useProjectChatOrder, useProjectThreadSections, ProjectThreadSection } from "../threads/ProjectThreadSection";
 import { useGT, useMessages } from "gt-react-native";
@@ -897,6 +898,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 ref={listRef}
                 onLoad={() => {
+                  if (threadListV2Items.length) markLaunch("home-rows");
                   settleLaunchSplashHomeRows();
                   activateVisibleRows(threadListV2Items);
                 }}
