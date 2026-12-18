@@ -293,7 +293,11 @@ test('Gemini surfaces desktop approval dialogs and forwards mobile responses', a
 test('Gemini syncSidebarWorkspaces syncs folder-matched chats in order, discards unattached, and caches scans', async t => {
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'gemini-sync-test-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const scannedBatches = []
   const historyCalls = []
   const chats = [
@@ -339,7 +343,7 @@ test('Gemini syncSidebarWorkspaces syncs folder-matched chats in order, discards
       throw Error(`unexpected command: ${command}`)
     },
   })
-  t.after(() => engine.close())
+  closeEngine = () => engine.close()
 
   const roots = ['/work/MobileCodex', '/work/OtherApp']
   // Default sync is passive: never clicks sidebar items, only records the currently open chat from list
@@ -403,7 +407,11 @@ test('Gemini exposes runtime modes and sends full-access to the desktop helper',
 test('Gemini refreshes bound desktop threads for turns started on the Mac', async t => {
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'gemini-new-turn-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const desktopId = 'sidebar.conversation.c_new_turn'
   let turns = [{ text: 'q1', answer: 'a1', status: 'completed' }]
   const historyInputs = []
@@ -418,7 +426,7 @@ test('Gemini refreshes bound desktop threads for turns started on the Mac', asyn
     throw Error(`unexpected command: ${command}`)
   }
   const engine = await loadGeminiConversations(dir, { run })
-  t.after(() => engine.close())
+  closeEngine = () => engine.close()
   const id = await engine.create(dir, randomUUID(), { desktopId })
   assert.equal((await engine.detail(id)).projection.runs.length, 1)
 
@@ -474,7 +482,11 @@ test('Gemini keeps an imported live turn running after an earlier phone job', as
 test('Gemini syncHistory imports in-progress desktop thinking turns and retries auto-sync after transient failure', async t => {
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'gemini-live-sync-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
   let phase = 'fail'
   const engine = await loadGeminiConversations(dir, {
     async run(command) {
@@ -522,7 +534,7 @@ test('Gemini syncHistory imports in-progress desktop thinking turns and retries 
       throw Error(`unexpected command: ${command}`)
     },
   })
-  t.after(() => engine.close())
+  closeEngine = () => engine.close()
 
   await engine.syncSidebarWorkspaces(['/work/sneeze-squad'])
   const { threads } = await engine.catalog()
@@ -563,7 +575,11 @@ test('Gemini syncHistory imports in-progress desktop thinking turns and retries 
 test('Gemini tracks desktop-initiated running state and auto-syncs history on completion', async t => {
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'gemini-desktop-run-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
   let running = true
   let historyCalls = 0
   const engine = await loadGeminiConversations(dir, {
@@ -591,7 +607,7 @@ test('Gemini tracks desktop-initiated running state and auto-syncs history on co
       throw Error(`unexpected command: ${command}`)
     },
   })
-  t.after(() => engine.close())
+  closeEngine = () => engine.close()
 
   const roots = ['/work/sneeze-squad']
   await engine.syncSidebarWorkspaces(roots, { force: true })
@@ -615,7 +631,11 @@ test('Gemini tracks desktop-initiated running state and auto-syncs history on co
 test('Gemini does not hold phone queue during delegated desktop runs and auto-dispatches on completion', async t => {
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'gemini-delegated-queue-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const desktopId = 'sidebar.conversation.c_delegated'
   let desktopBusy = true
   const sent = []
@@ -641,7 +661,7 @@ test('Gemini does not hold phone queue during delegated desktop runs and auto-di
       throw Error(`unexpected command: ${command}`)
     },
   })
-  t.after(() => engine.close())
+  closeEngine = () => engine.close()
 
   await engine.syncSidebarWorkspaces(['/work/MobileCodex'], { force: true })
   const threadId = (await engine.catalog()).threads[0].id
@@ -668,7 +688,11 @@ test('Gemini does not hold phone queue during delegated desktop runs and auto-di
 test('Gemini preempts in-flight background history on send and coalesces concurrent list calls', async t => {
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'gemini-preempt-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const desktopId = 'sidebar.conversation.c_preempt'
   let listCalls = 0
   let historyAborted = false
@@ -704,7 +728,7 @@ test('Gemini preempts in-flight background history on send and coalesces concurr
       throw Error(`unexpected command: ${command}`)
     },
   })
-  t.after(() => engine.close())
+  closeEngine = () => engine.close()
 
   const id = await engine.create(dir, randomUUID(), { desktopId })
   const p1 = engine.desktopInfo()
@@ -726,7 +750,11 @@ test('Gemini deduplicates prompt-less scrollback fragments and compacts bloated 
   const { writeFileSync, mkdirSync } = require('node:fs')
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'gemini-compact-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const uuid = randomUUID()
   const threadId = 'gemini:' + uuid
   const desktopId = 'sidebar.conversation.c_bloat'
@@ -782,7 +810,7 @@ test('Gemini deduplicates prompt-less scrollback fragments and compacts bloated 
       throw Error(`unexpected command: ${command}`)
     },
   })
-  t.after(() => engine.close())
+  closeEngine = () => engine.close()
 
   const afterLoad = await engine.detail(threadId)
   assert.equal(afterLoad.projection.runs.length, 2)
@@ -840,7 +868,11 @@ test('Gemini idle prompt enters running state directly without flashing into que
 test('Gemini surfaces desktop-initiated inline approval via history and forwards mobile response via approve', async t => {
   const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'gemini-desktop-approval-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const desktopId = 'sidebar.conversation.c_inline_approval'
   const approveCalls = []
   const sendCalls = []
@@ -878,7 +910,7 @@ test('Gemini surfaces desktop-initiated inline approval via history and forwards
       throw Error(`unexpected command: ${command}`)
     },
   })
-  t.after(() => engine.close())
+  closeEngine = () => engine.close()
 
   const id = await engine.create(dir, randomUUID(), { desktopId })
   const catalogPending = (await engine.catalog()).threads[0]

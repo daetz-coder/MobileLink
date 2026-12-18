@@ -56,8 +56,9 @@ function createWorkspaceCache(filePath) {
   } catch {}
   let writeChain = Promise.resolve()
   let saveScheduled = false
+  let stopped = false
   function save() {
-    if (saveScheduled) return
+    if (stopped || saveScheduled) return
     saveScheduled = true
     writeChain = writeChain.then(async () => {
       saveScheduled = false
@@ -77,7 +78,7 @@ function createWorkspaceCache(filePath) {
     entries.set(id, { workspace: nextWorkspace, title: nextTitle, checkedAt: Date.now() })
     return changed
   }
-  return { entries, set, save }
+  return { entries, set, save, close() { stopped = true; return writeChain } }
 }
 
 function buildModels(discoveredNames) {
@@ -984,6 +985,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       for (const id of [...desktopApprovals.keys()]) clearDesktopApproval(id)
       active?.terminate()
       run.close?.()
+      return workspaceCache.close()
     },
     async workspaceForThread(id) { return lookup(id).cwd },
     providerInfo: () => ({
