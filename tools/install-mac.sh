@@ -94,3 +94,24 @@ rm -rf "$legacy_runtime"
 if [[ -d "$HOME/.mobilecodex" && ! -d "$HOME/.mobilelink" ]]; then
   echo "状态目录仍为 ~/.mobilecodex；重命名为 ~/.mobilelink 即可迁移，服务会继续读取旧目录。" >&2
 fi
+
+# Only repair the legacy relative-config agent after its config has moved.
+frp_label=com.mobilecodex.frpc
+frp_plist="$HOME/Library/LaunchAgents/$frp_label.plist"
+old_client="$HOME/.mobilecodex/frp/client"
+new_client="$HOME/.mobilelink/frp/client"
+if [[ -f "$frp_plist" && ! -e "$old_client/frpc.toml" && -f "$new_client/frpc.toml" ]] &&
+   [[ "$(plutil -extract WorkingDirectory raw "$frp_plist")" == "$old_client" &&
+      "$(plutil -extract Label raw "$frp_plist")" == "$frp_label" &&
+      "$(plutil -extract ProgramArguments.2 raw "$frp_plist")" == frpc.toml ]]; then
+  frpc="$(plutil -extract ProgramArguments.0 raw "$frp_plist")"
+  if [[ "$frpc" == */frpc && -x "$frpc" ]] && (cd "$new_client" && "$frpc" verify -c frpc.toml); then
+    plutil -replace WorkingDirectory -string "$new_client" "$frp_plist"
+    if launchctl print "$domain/$frp_label" >/dev/null 2>&1; then
+      launchctl bootout "$domain/$frp_label"
+      launchctl bootstrap "$domain" "$frp_plist"
+    fi
+  else
+    echo "FRP 配置未通过校验，已保留原服务配置。" >&2
+  fi
+fi
