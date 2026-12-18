@@ -8,23 +8,23 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
-  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  CommandId,
   MessageId,
   type ChatAttachment,
   type EnvironmentId,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { DateTime } from "effect";
+import { DateTime, Option } from "effect";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
@@ -44,8 +44,10 @@ import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
-import { uuidv4 } from "../../lib/uuid";
-import { useSavedRemoteConnection } from "../../state/use-remote-environment-registry";
+import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
+import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
+import { enqueueThreadOutboxMessage, threadOutboxManager } from "../../state/thread-outbox";
+import { pendingQueueRows } from "./pending-thread-feed";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -74,9 +76,35 @@ function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
 }
 
+function usePendingQueue(target: QueueTarget | null) {
+  const environmentId = target?.environmentId;
+  const threadId = target?.threadId;
+  const pending = useMemo(
+    () =>
+      Atom.make((get) => {
+        if (!environmentId?.startsWith("mobilecodex-") || !threadId) return [];
+        const key = scopedThreadKey(environmentId, threadId);
+        const local = get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[key] ?? [];
+        const receipts = get(acknowledgedThreadMessagesAtom);
+        if (!local.length && !receipts.length) return [];
+        const state = get(environmentThreadDetails.stateAtom({ environmentId, threadId }));
+        return pendingQueueRows(key, local, receipts, {
+          sequence: state.sequence,
+          messages: Option.getOrUndefined(state.data)?.messages,
+        });
+      }),
+    [environmentId, threadId],
+  );
+  return useAtomValue(pending);
+}
+
 export function useThreadQueuedCount(target: QueueTarget | null) {
-  return useAtomValue(
-    target === null ? EMPTY_QUEUED_COUNT_ATOM : environmentThreadDetails.queuedCountAtom(target),
+  const pending = usePendingQueue(target);
+  return (
+    pending.length +
+    useAtomValue(
+      target === null ? EMPTY_QUEUED_COUNT_ATOM : environmentThreadDetails.queuedCountAtom(target),
+    )
   );
 }
 
@@ -179,18 +207,11 @@ export function ThreadQueueControl({
   });
   const macQueue = target.environmentId.startsWith("mobilecodex-");
   const claudeQueue = macQueue && target.threadId.startsWith("claude:");
-  const antigravityQueue = macQueue && target.threadId.startsWith("antigravity:");
-  const bridgeQueue = claudeQueue || antigravityQueue || (macQueue && target.threadId.startsWith("gemini:"));
-  const connection = useSavedRemoteConnection(macQueue && !inline && !bridgeQueue ? target.environmentId : null);
+  const pending = usePendingQueue(target);
   const formatTime = useMessageTimeFormatter();
   const shell = useQuietThreadShell(macQueue ? target : null);
-  const appendBridgeMessage = useAtomCommand(threadEnvironment.startTurn, {
-    label: "queue message",
-    reportFailure: false,
-  });
   const [queueText, setQueueText] = useState("");
   const [adding, setAdding] = useState(false);
-  const submission = useRef({ text: "", id: "" });
   const [resuming, setResuming] = useState(false);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -202,7 +223,8 @@ export function ThreadQueueControl({
     (macQueue && workflow?.activeRun?.status === "running");
   const canChange = canOperate && (!macQueue || shell?.archivedAt == null);
 
-  const canAppend = canChange && (bridgeQueue ? shell != null : Boolean(connection?.bearerToken));
+  const canAppend = canChange && shell != null;
+  const count = queuedRuns.length + pending.length;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
@@ -217,54 +239,26 @@ export function ThreadQueueControl({
   async function appendToQueue() {
     const text = queueText.trim();
     if (!text || busyRef.current || !canAppend) return;
-    if (submission.current.text !== text) submission.current = { text, id: uuidv4() };
+    const metadata = makeQueuedMessageMetadata();
     busyRef.current = true;
     setAdding(true);
-    const queued = await settlePromise(async () => {
-      if (bridgeQueue) {
-        if (!shell) return false;
-        const result = await appendBridgeMessage({
-          ...target,
-          input: {
-            threadId: target.threadId,
-            message: {
-              messageId: MessageId.make(submission.current.id),
-              role: "user",
-              text,
-              attachments: [],
-            },
-            runtimeMode: shell.runtimeMode,
-            interactionMode: shell.interactionMode,
-            dispatchMode: "queue",
-            creationSource: "mobile",
-          },
-        });
-        return result._tag === "Success";
-      }
-      if (connection?.bearerToken) {
-        const url = new URL(
-          "/api/mobilecodex/desktop-queue/" + encodeURIComponent(target.threadId),
-          connection.httpBaseUrl,
-        );
-        const response = await fetch(url.href, {
-          method: "POST",
-          headers: {
-            Authorization: "Bearer " + connection.bearerToken,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ text, clientUserMessageId: submission.current.id }),
-        });
-        return response.ok;
-      }
-      return false;
-    });
-    busyRef.current = false;
-    setAdding(false);
-    if (queued._tag === "Success" && queued.value) {
-      submission.current = { text: "", id: "" };
-      setQueueText("");
-    } else {
+    setQueueText("");
+    try {
+      await enqueueThreadOutboxMessage({
+        ...target,
+        messageId: MessageId.make(metadata.messageId),
+        commandId: CommandId.make(metadata.commandId),
+        createdAt: metadata.createdAt,
+        text,
+        attachments: [],
+        dispatchMode: "queue",
+      });
+    } catch {
+      setQueueText(queueText);
       Dialog.alert(gt("Could not queue task"), gt("Try again."));
+    } finally {
+      busyRef.current = false;
+      setAdding(false);
     }
   }
 
@@ -274,7 +268,11 @@ export function ThreadQueueControl({
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
     if (action === "edit") {
-      if (editing !== null || editBlockedReason !== null || queuedRuns[index]?.run.queueCanEdit === false)
+      if (
+        editing !== null ||
+        editBlockedReason !== null ||
+        queuedRuns[index]?.run.queueCanEdit === false
+      )
         return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
@@ -342,7 +340,9 @@ export function ThreadQueueControl({
       // UIKit must inset content beneath the floating translucent iOS header.
       contentInsetAdjustmentBehavior={inline ? "never" : "automatic"}
       contentContainerClassName={inline ? "px-3" : "px-5 pb-6"}
-      contentContainerStyle={inline ? undefined : { paddingBottom: Math.max(insets.bottom, 16) + 8 }}
+      contentContainerStyle={
+        inline ? undefined : { paddingBottom: Math.max(insets.bottom, 16) + 8 }
+      }
     >
       {workflow?.isHeld && queuedRuns.length > 0 ? (
         <View
@@ -385,7 +385,7 @@ export function ThreadQueueControl({
       {editBlockedReason !== null && queuedRuns.length > 0 ? (
         <Text className="py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
       ) : null}
-      {queuedRuns.length === 0 ? (
+      {count === 0 ? (
         <Text className="pt-3 text-center text-sm text-foreground-muted">
           <T>No messages waiting in this queue.</T>
         </Text>
@@ -403,12 +403,7 @@ export function ThreadQueueControl({
           />
           <Button
             label={gt("Queue")}
-            disabled={
-              adding ||
-              !canAppend ||
-              busyRunId !== null ||
-              !queueText.trim()
-            }
+            disabled={adding || !canAppend || busyRunId !== null || !queueText.trim()}
             onPress={() => void appendToQueue()}
           />
         </View>
@@ -494,13 +489,19 @@ export function ThreadQueueControl({
                       <Text className="text-2xs font-t3-medium tabular-nums text-foreground-secondary">
                         {index + 1}
                       </Text>
-                      <SymbolView name="clock" size={11} tintColorClassName="accent-foreground-muted" />
+                      <SymbolView
+                        name="clock"
+                        size={11}
+                        tintColorClassName="accent-foreground-muted"
+                      />
                       <Text className="text-2xs tabular-nums text-foreground-muted">
                         {requestedTime}
                       </Text>
                     </View>
                   ) : null}
-                  {macQueue ? <Text className="text-2xs text-foreground-muted">{gt("In agent queue")}</Text> : null}
+                  {macQueue ? (
+                    <Text className="text-2xs text-foreground-muted">{gt("In agent queue")}</Text>
+                  ) : null}
                   {message ? (
                     <QueuedRunSender environmentId={target.environmentId} message={message} />
                   ) : null}
@@ -571,7 +572,9 @@ export function ThreadQueueControl({
         );
         return (
           <View key={run.id} className="flex-row items-center border-b border-border bg-sheet">
-            {inline || claudeQueue ? row : (
+            {inline || claudeQueue ? (
+              row
+            ) : (
               <QueueRowSwipeable
                 enabled={controls.canDismiss}
                 background={theme["--color-sheet"]}
@@ -583,12 +586,20 @@ export function ThreadQueueControl({
           </View>
         );
       })}
+      {pending.map((message) => (
+        <View key={message.messageId} className="gap-1 border-b border-border py-2">
+          <Text numberOfLines={2} className="text-sm text-foreground">
+            {message.text || message.attachments.map((file) => file.name).join(", ")}
+          </Text>
+          <Text className="text-xs text-foreground-muted">{gt("Sending…")}</Text>
+        </View>
+      ))}
     </ScrollView>
   );
 
-  const countLabel = gt("{count, plural, other {{count} queued}}", { count: queuedRuns.length });
+  const countLabel = gt("{count, plural, other {{count} queued}}", { count });
   if (inline) {
-    if (!queuedRuns.length) return null;
+    if (!count) return null;
     return (
       <View className="mx-3 mb-1 overflow-hidden rounded-2xl border border-border bg-sheet">
         {claudeQueue && onOpenQueue ? (
@@ -600,7 +611,11 @@ export function ThreadQueueControl({
           >
             <ProviderIcon provider="claudeAgent" size={14} />
             <Text className="flex-1 font-t3-medium text-sm text-foreground">{countLabel}</Text>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-foreground-muted" />
+            <SymbolView
+              name="chevron.right"
+              size={12}
+              tintColorClassName="accent-foreground-muted"
+            />
           </Pressable>
         ) : null}
         {content}

@@ -1999,9 +1999,18 @@ export async function loadAntigravityConversations(state, {
           }
           stale = cached.stale
         }
-        if (Array.isArray(stale) && stale.length > 0) {
-          turns = stale
-          void cached.read.then(() => notify(id, false)).catch(() => {})
+        if (allowStale && !cursor && !cached.turns &&
+            (stale?.length || turns.length || current.preview)) {
+          // A cold replay can take ten seconds. Paint the local preview and
+          // refresh once on success, without a notification loop on failure.
+          if (stale?.length) turns = stale
+          if (!cached.refreshScheduled) {
+            cached.refreshScheduled = true
+            void cached.read.then(loaded => {
+              if (!closed && loaded?.length && acpHistories.get(current.conversationId) === cached)
+                notify(id, false)
+            }).catch(() => {})
+          }
         } else {
           const loaded = await cached.read
           if (Array.isArray(loaded) && loaded.length > 0) {

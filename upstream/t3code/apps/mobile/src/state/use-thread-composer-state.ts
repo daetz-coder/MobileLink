@@ -115,7 +115,10 @@ import { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
-import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
+import {
+  DEFAULT_FOLLOW_UP_BEHAVIOR,
+  shouldQueueAntigravityFollowUp,
+} from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
 import { environmentThreadDetails } from "./threads";
 import {
@@ -882,11 +885,28 @@ export function useThreadComposerState(input: {
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
     );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction;
+    const queueAntigravity = shouldQueueAntigravityFollowUp({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      active:
+        activeThreadBusy ||
+        (selectedThreadDetailBehindShell && threadRuntimeIsActive(thread.runtime)),
+      hasBacklog:
+        queueHeld ||
+        (queueWorkflow?.queuedRuns.length ?? 0) > 0 ||
+        selectedThreadQueuedMessages.length > 0 ||
+        acknowledgedMessages.some(
+          (message) =>
+            message.environmentId === thread.environmentId && message.threadId === thread.id,
+        ),
+      answeringRequest: beforeDispatch !== undefined,
+    });
+    const followUpDispatchMode =
+      setupRunning || queueAntigravity
+        ? "queue"
+        : followUpAction === "auto"
+          ? null
+          : followUpAction;
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);

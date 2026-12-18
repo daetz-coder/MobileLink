@@ -133,6 +133,35 @@ export function appendGuestPendingMessages(
   ];
 }
 
+function belongsInQueue(message: QueuedThreadMessage) {
+  return (
+    message.environmentId.startsWith("mobilecodex-") &&
+    message.creation === undefined &&
+    message.dispatchMode === "queue"
+  );
+}
+
+// Delivery can publish a receipt before removing the local copy, and the server
+// can echo either before or after that transition. Keep one row per client id.
+export function pendingQueueRows(
+  threadKey: string,
+  outbox: ReadonlyArray<QueuedThreadMessage>,
+  receipts: ReadonlyArray<AcknowledgedThreadMessage>,
+  thread: Parameters<typeof threadHasCaughtUpTo>[1],
+) {
+  const rows = new Map<string, QueuedThreadMessage>();
+  for (const message of [...receipts, ...outbox]) {
+    if (
+      belongsInQueue(message) &&
+      scopedThreadKey(message.environmentId, message.threadId) === threadKey &&
+      !threadHasCaughtUpTo(message, thread)
+    ) {
+      rows.set(message.messageId, message);
+    }
+  }
+  return [...rows.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
 export function appendPendingThreadMessages(
   presentedFeed: ReadonlyArray<ThreadFeedEntry>,
   feed: ReadonlyArray<ThreadFeedEntry>,
@@ -150,7 +179,7 @@ export function appendPendingThreadMessages(
       return pendingMessage ? { ...entry, pendingMessage, acknowledged: false } : entry;
     }),
     ...queuedMessages
-      .filter((message) => !deliveredIds.has(message.messageId))
+      .filter((message) => !belongsInQueue(message) && !deliveredIds.has(message.messageId))
       .map((pendingMessage): PendingThreadFeedEntry => ({
         type: "message",
         id: pendingMessage.messageId,

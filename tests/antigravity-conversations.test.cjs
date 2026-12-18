@@ -1118,3 +1118,49 @@ test('antigravity print mode projects thinking/tools/subagents and salvages thou
   assert.ok(reasoningTexts.includes('Trailing thought before crash'))
 })
 
+
+test('Antigravity keeps the phone message ID in running and paused queues without a chat bubble', { timeout: 5000 }, async (t) => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-queue-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const binary = join(root, 'agy')
+  writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const launched = Promise.withResolvers()
+  const { launch, calls } = fakeLaunch([child => launched.resolve(child)])
+  const bridge = await loadAntigravityConversations(join(root, 'state'), {
+    home: join(root, 'home'), configuredBinary: binary, launch,
+  })
+  t.after(() => bridge.close())
+  const first = '11111111-1111-4111-8111-111111111111'
+  const threadId = await bridge.create(root, first)
+  await bridge.prompt(threadId, first, 'Working')
+  const child = await launched.promise
+  const enqueue = messageId => bridge.dispatch({
+    type: 'message.dispatch', threadId, messageId, text: 'Same message',
+    dispatchMode: { type: 'queue_after_active' },
+  })
+  const check = async (ids, held) => {
+    const { projection } = await bridge.detail(threadId, { bounded: true, allowStale: true })
+    const queued = projection.runs.filter(run => run.status === 'queued')
+    assert.deepEqual(queued.map(run => run.userMessageId), ids)
+    assert.ok(queued.every(run => Boolean(run.queueHeld) === held))
+    for (const id of ids) {
+      assert.equal(projection.messages.filter(message => message.id === id).length, 1)
+      assert.ok(!projection.visibleTurnItems.some(row => row.item.id === id))
+    }
+    assert.equal(calls.length, 1)
+  }
+  const second = '22222222-2222-4222-8222-222222222222'
+  await enqueue(second)
+  await enqueue(second)
+  await check([second], false)
+  const paused = Promise.withResolvers()
+  const stop = bridge.onCatalogChange(() => paused.resolve())
+  child.stdout.end()
+  child.emit('close', 1)
+  await paused.promise
+  stop()
+  const third = '33333333-3333-4333-8333-333333333333'
+  await enqueue(third)
+  await check([second, third], true)
+})

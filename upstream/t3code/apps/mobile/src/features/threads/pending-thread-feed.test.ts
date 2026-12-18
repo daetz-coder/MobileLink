@@ -7,6 +7,8 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { AtomRegistry } from "effect/reactivity";
+import { createThreadOutboxManager } from "../../state/thread-outbox-manager";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
@@ -15,6 +17,7 @@ import {
   createThreadFeedGrouping,
   isCompactionCommandFeedEntry,
   selectPendingAcknowledgedMessages,
+  pendingQueueRows,
 } from "./pending-thread-feed";
 
 const pending = (id: string): QueuedThreadMessage => ({
@@ -255,5 +258,93 @@ describe("pending timeline messages", () => {
     } as const;
     const working = appendPendingThreadMessages([thinking], [], [pending("queued")]);
     expect(appendTurn(working, { zen: false })).toBe(working);
+  });
+});
+
+describe("MobileLink queue placement", () => {
+  const queued = (id: string) => ({
+    ...pending(id),
+    environmentId: EnvironmentId.make("mobilecodex-test"),
+    dispatchMode: "queue" as const,
+    text: "same text",
+  });
+
+  it("never paints a queued follow-up as a chat bubble before or after the receipt", () => {
+    expect(appendPendingThreadMessages([], [], [queued("a")])).toEqual([]);
+    expect(appendAcceptedThreadMessages([], [queued("a")], null)).toEqual([]);
+    const normal = { ...queued("b"), dispatchMode: "steer" as const };
+    expect(appendPendingThreadMessages([], [], [normal, queued("a")]).map((row) => row.id)).toEqual(
+      ["b"],
+    );
+  });
+
+  it("shows the queue before storage settles and rolls it back if saving fails", async () => {
+    const registry = AtomRegistry.make();
+    const manager = createThreadOutboxManager({
+      registry,
+      storage: {
+        load: async () => ({ messages: [], errors: [] }),
+        write: async () => {
+          throw new Error("disk full");
+        },
+        remove: async () => undefined,
+      },
+    });
+    const key = "mobilecodex-test:thread";
+    const read = () => registry.get(manager.queuedMessagesByThreadKeyAtom)[key] ?? [];
+    const message = queued("local");
+    try {
+      const saving = manager.enqueue(message);
+      expect(pendingQueueRows(key, read(), [], { sequence: 0, messages: [] })).toEqual([message]);
+      expect(appendPendingThreadMessages([], [], read())).toEqual([]);
+      await expect(saving).rejects.toMatchObject({ operation: "enqueue" });
+      expect(read()).toEqual([]);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("hands an Antigravity follow-up to the Mac queue without a chat bubble", () => {
+    const message = { ...queued("follow-up"), threadId: ThreadId.make("antigravity:session") };
+    const key = "mobilecodex-test:antigravity:session";
+    const before = { sequence: 1, messages: [] };
+    expect(pendingQueueRows(key, [message], [], before)).toEqual([message]);
+    expect(appendPendingThreadMessages([], [], [message])).toEqual([]);
+    expect(appendAcceptedThreadMessages([], [message], null)).toEqual([]);
+    expect(
+      pendingQueueRows(key, [message], [message], {
+        sequence: 2,
+        messages: [{ id: message.messageId }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("keeps one row across receipt and snapshot races without matching by text", () => {
+    const first = queued("first");
+    const second = queued("second");
+    const receipt = { ...first, sequence: 3 };
+    const key = "mobilecodex-test:thread";
+    const before = { sequence: 2, messages: [] };
+    expect(pendingQueueRows(key, [first], [], before)).toEqual([first]);
+    expect(pendingQueueRows(key, [first, second], [receipt], before)).toEqual([first, second]);
+    expect(pendingQueueRows(key, [], [receipt], before)).toEqual([receipt]);
+    expect(
+      pendingQueueRows(key, [first, second], [], {
+        sequence: 2,
+        messages: [{ id: first.messageId }],
+      }),
+    ).toEqual([second]);
+    expect(pendingQueueRows(key, [], [receipt], { sequence: 3, messages: [] })).toEqual([]);
+    expect(pendingQueueRows(key, [], [], before)).toEqual([]);
+    expect(pendingQueueRows("mobilecodex-test:other", [first], [receipt], before)).toEqual([]);
+  });
+
+  it("leaves ordinary sends and non-MobileLink queues in the feed", () => {
+    const normal = { ...pending("direct"), environmentId: queued("a").environmentId };
+    const external = { ...pending("remote"), dispatchMode: "queue" as const };
+    expect(appendPendingThreadMessages([], [], [normal, external]).map((row) => row.id)).toEqual([
+      "direct",
+      "remote",
+    ]);
   });
 });
