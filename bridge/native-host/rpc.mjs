@@ -582,16 +582,26 @@ export function createRpcSocket(host) {
           case "orchestration.getThreadProjection":
             return result(id, (await detail(client, payload.threadId)).projection);
           case "orchestration.getTurnItem": {
-            let cursor = null;
-            let pages = 0;
-            do {
-              const page = await detail(client, payload.threadId, { bounded: true, cursor });
-              pages += 1;
-              const item = page.projection.turnItems.find((row) => row.id === payload.itemId);
+            const { threadId, itemId } = payload;
+            const hint = host.pageForItem?.(threadId, itemId);
+            if (hint) {
+              const hinted = await detail(client, threadId, { bounded: true, cursor: hint }).catch(() => null);
+              const item = hinted?.projection.turnItems.find(row => row.id === itemId);
               if (item) return result(id, { item });
-              if (page.historyCursor === cursor) break;
+            }
+            let cursor = null;
+            const seen = new Set();
+            const deadline = performance.now() + 20_000;
+            do {
+              if (ws.readyState !== WebSocket.OPEN) return;
+              if (seen.has(cursor) || performance.now() >= deadline)
+                throw Error("History lookup interrupted. Refresh the conversation and retry.");
+              seen.add(cursor);
+              const page = await detail(client, threadId, { bounded: true, cursor });
+              const item = page.projection.turnItems.find(row => row.id === itemId);
+              if (item) return result(id, { item });
               cursor = page.historyCursor;
-            } while (cursor && pages < 50);
+            } while (cursor);
             return result(id, { item: null });
           }
           case "orchestration.dispatchCommand": {

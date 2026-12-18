@@ -84,3 +84,11 @@ test("snapshot fingerprints survive restarts without saving message text",async 
   await fs.writeFile(file,"broken");
   assert.equal(make().detailVersions.size,0);
 });
+
+test("history page hints are scoped to the thread and never store item bodies",async()=>{
+  const {createThreadViews}=await import("../bridge/native-host/views.mjs");
+  const views=createThreadViews({isBridgeThread:()=>true,bridgeFor:()=>({detail:async()=>snapshot("one","completed")})});
+  await views.detail(null,"one",{cursor:"older",bounded:true});
+  assert.equal(views.pageForItem("one","one:item:1"),"older");
+  assert.equal(views.pageForItem("two","one:item:1"),undefined);
+});

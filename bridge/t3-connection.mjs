@@ -150,6 +150,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     catalogWatchers: catalogs.catalogWatchers, refreshCatalogWatchers: catalogs.refreshCatalogWatchers,
     detailWatchers: catalogs.detailWatchers,
     refreshRequestWatchers: catalogs.refreshRequestWatchers,
+    pageForItem: views.pageForItem,
     shell: views.shell, detail: views.detail, withDesktop: views.withDesktop, compactSnapshot: views.compactSnapshot,
     ...createDetailFingerprints({ compactSnapshot: views.compactSnapshot, state }),
     threadSearch, dispatch,

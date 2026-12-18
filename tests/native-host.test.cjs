@@ -448,3 +448,34 @@ try{
  assert.equal(reads,1); assert.deepEqual(observed,[['3'],['3']]);
 }finally{ws.close();rpc.close();await new Promise(r=>server.close(r))}
 });
+
+test("tool detail remains reachable beyond fifty pages", async()=>{
+const threadId='mock-thread';
+let reads=0;
+const {createRpcSocket}=await import('../bridge/native-host/rpc.mjs');
+const rpc=createRpcSocket({
+ takeTicket:()=>true,detailWatchers:new Map(),catalogWatchers:new Set(),requestSources:new Map(),
+ refreshRequestWatchers:()=>{},bridgeFor:()=>null,openDesktop:()=>({close(){}}),
+ detail:async(_,id,{cursor})=>{
+   const page=Number(cursor ?? 1);
+   reads++;
+   return {historyCursor:page<51?String(page+1):null,projection:{turnItems:[{id:'item-'+page}]}};
+ },
+});
+const server=createServer();
+server.on('upgrade',rpc.upgrade);
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const ws=new WebSocket('ws://127.0.0.1:'+server.address().port+'/ws?wsTicket=test');
+
+try {
+  await new Promise((resolve,reject)=>{ws.once('open',resolve);ws.once('error',reject)});
+  for(const page of [50,51]){
+    reads=0;
+    const id='item-'+page;
+    const answer=new Promise(resolve=>ws.once('message',raw=>resolve(JSON.parse(raw).exit)));
+    ws.send(JSON.stringify({_tag:'Request',id,tag:'orchestration.getTurnItem',payload:{threadId,itemId:id}}));
+    const result=await answer;
+    assert.equal(result.value.item.id,id); assert.equal(reads,page);
+  }
+}finally{ws.close();rpc.close();await new Promise(r=>server.close(r))}
+});

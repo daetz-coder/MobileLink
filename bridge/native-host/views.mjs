@@ -56,12 +56,30 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
     if (!visits) return merged;
     return { ...merged, threads: merged.threads.map((thread) => visits.apply(thread)) };
   }
+  // Store page hints only. A shifted or expired cursor must never substitute a different item.
+  const pages = new Map();
+  const itemKey = (id, item) => JSON.stringify([id, item]);
+  function rememberPage(id, cursor, snapshot) {
+    if (!cursor) return snapshot;
+    for (const item of snapshot.projection?.turnItems ?? []) {
+      const key = itemKey(id, item.id);
+      pages.delete(key);
+      pages.set(key, cursor);
+      if (pages.size > 8192) pages.delete(pages.keys().next().value);
+    }
+    return snapshot;
+  }
+  function pageForItem(id, item) {
+    return pages.get(itemKey(id, item));
+  }
   const pendingDetails = new Map();
   function detail(client, id, options) {
     const key = JSON.stringify([id, options]);
     const pending = pendingDetails.get(key);
     if (pending) return pending;
-    const read = readDetail(client, id, options).finally(() => pendingDetails.delete(key));
+    const read = readDetail(client, id, options)
+      .then(snapshot => rememberPage(id, options?.cursor, snapshot))
+      .finally(() => pendingDetails.delete(key));
     pendingDetails.set(key, read);
     return read;
   }
@@ -96,5 +114,5 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
     }
     return snapshot;
   }
-  return { readDesktopShell, withDesktop, compactSnapshot, shell, detail };
+  return { readDesktopShell, withDesktop, compactSnapshot, shell, detail, pageForItem };
 }
