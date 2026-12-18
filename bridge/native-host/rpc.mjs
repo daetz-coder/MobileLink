@@ -101,6 +101,14 @@ export function createRpcSocket(host) {
     };
     connectDesktop();
     function projectRequests(snapshot) {
+      // Concurrent subscriptions may share the desktop read. Request cards belong to this projection.
+      const p = snapshot.projection;
+      if (![requests, ...requestSources.keys()].some(source =>
+        source.summaries().some(row => row.threadId === p.thread.id))) return snapshot;
+      snapshot = { ...snapshot, projection: {
+        ...p, runtimeRequests: [...(p.runtimeRequests ?? [])],
+        turnItems: [...p.turnItems], visibleTurnItems: [...(p.visibleTurnItems ?? [])],
+      } };
       const projected = new Set();
       requests.project(snapshot, projected);
       for (const source of requestSources.keys()) {

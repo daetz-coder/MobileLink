@@ -407,3 +407,32 @@ test("a reconnect after a bridge restart skips identical content and replaces ch
     await restored.flushFingerprints();
   }
 });
+
+test("overlapping subscriptions each project one approval", async () => {
+const {createRpcSocket}=await import('../bridge/native-host/rpc.mjs');
+const {createThreadViews}=await import('../bridge/native-host/views.mjs');
+const {createDetailFingerprints}=await import('../bridge/native-host/detail-fingerprints.mjs');
+const threadId='mock-thread';
+let reads=0;
+const views=createThreadViews({isBridgeThread:()=>true,bridgeFor:()=>({detail:async()=>{
+  reads++;
+  await new Promise(r=>setTimeout(r,80));
+  return {snapshotSequence:1,projection:{thread:{id:threadId},runtimeRequests:[],turnItems:[],visibleTurnItems:[]}};
+}})});
+const rpc=createRpcSocket({...views,...createDetailFingerprints(views),takeTicket:()=>true,detailWatchers:new Map(),catalogWatchers:new Set(),requestSources:new Map(),refreshRequestWatchers:()=>{},bridgeFor:()=>null,openDesktop:observe=>{
+ observe({method:'item/commandExecution/requestApproval',id:3,params:{threadId,command:'test'}});
+ return {call:async()=>({data:[]}),close(){}};
+}});
+const server=createServer();
+server.on('upgrade',rpc.upgrade);
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const ws=new WebSocket('ws://127.0.0.1:'+server.address().port+'/ws?wsTicket=test');
+const observed=[];
+ws.on('message',raw=>{for(const item of JSON.parse(raw).values??[])if(item.kind==='snapshot')observed.push(item.projection.runtimeRequests.map(q=>q.id))});
+try{
+ await new Promise((resolve,reject)=>{ws.once('open',resolve);ws.once('error',reject)});
+ for(const id of ['one','two'])ws.send(JSON.stringify({_tag:'Request',id,tag:'orchestration.subscribeThread',payload:{threadId,requestCompletionMarker:true}}));
+ await waitFor(()=>observed.length===2);
+ assert.equal(reads,1); assert.deepEqual(observed,[['3'],['3']]);
+}finally{ws.close();rpc.close();await new Promise(r=>server.close(r))}
+});
