@@ -118,6 +118,10 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
     ) => Effect.Effect<Option.Option<string>, MobileDatabaseError>;
+    readonly hasHistoryPage?: (
+      id: EnvironmentId,
+      key: string,
+    ) => Effect.Effect<boolean, MobileDatabaseError>;
     readonly listCache: (
       kind: ClientCacheKind,
     ) => Effect.Effect<ReadonlyArray<string>, MobileDatabaseError>;
@@ -462,6 +466,17 @@ const makeAvailable = Effect.gen(function* () {
       }
       return Option.fromNullishOr(raw);
     }),
+    hasHistoryPage: Effect.fn("MobileDatabase.hasHistoryPage")((id, key) =>
+      Effect.tryPromise({
+        try: async () =>
+          !!(await database.getFirstAsync(
+            "SELECT 1 FROM client_cache WHERE environment_id=? AND kind='history' AND cache_key=?",
+            id,
+            key,
+          )),
+        catch: databaseError("load-cache"),
+      }),
+    ),
     listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
       Effect.tryPromise({
         try: () =>

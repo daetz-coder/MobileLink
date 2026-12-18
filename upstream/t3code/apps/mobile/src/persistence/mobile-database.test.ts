@@ -62,6 +62,9 @@ describe("offline pull request cache", () => {
       const body = "x".repeat(131071) + "🙂中文".repeat(50000);
       yield* db.saveCache(environmentId, "history", key, 1, body);
       yield* db.saveCache(otherEnvironment, "history", key, 1, "safe");
+      const hits = MobileDatabase.cacheStats.hits;
+      expect(yield* db.hasHistoryPage!(environmentId, key)).toBe(true);
+      expect(MobileDatabase.cacheStats.hits).toBe(hits);
       expect(yield* db.loadCache(environmentId, "history", key)).toEqual(Option.some(body));
       expect(
         (yield* db.inspectCaches).find((r) => r.environmentId === environmentId)?.payloadBytes,

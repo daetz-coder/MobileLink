@@ -5,7 +5,6 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { runtime } from "../../lib/runtime";
 import { MobileDatabase, cacheStats } from "../../persistence/mobile-database";
 
-
 type Position = { id: string; offset: number; tail?: string; distance?: number };
 export function useReadingPosition(input: {
   environmentId: EnvironmentId;
@@ -13,12 +12,14 @@ export function useReadingPosition(input: {
   ready: boolean;
   rendered: boolean;
   explicitJump: boolean;
-  history: {
-    readonly cursor?: string | null;
-    readonly loading: boolean;
-    readonly error: string | null;
-    readonly onLoadEarlier: () => void;
-  } | undefined;
+  history:
+    | {
+        readonly cursor?: string | null;
+        readonly loading: boolean;
+        readonly error: string | null;
+        readonly onLoadEarlier: () => void;
+      }
+    | undefined;
   rows: readonly { id: string }[];
   scroll: (index: number, position: Position) => void;
 }) {
@@ -97,11 +98,13 @@ export function useReadingPosition(input: {
     void runtime
       .runPromise(
         MobileDatabase.pipe(
-          Effect.flatMap((db) => db.loadCache(environmentId, "history", pageKey)),
+          Effect.flatMap(
+            (db) => db.hasHistoryPage?.(environmentId, pageKey) ?? Effect.succeed(false),
+          ),
         ),
       )
       .then((value) => {
-        if (active && !cancelled.current && Option.isSome(value)) {
+        if (active && !cancelled.current && value) {
           requested.current.add(cursor);
           earlier();
         }
