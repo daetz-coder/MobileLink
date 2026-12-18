@@ -135,6 +135,21 @@ describe("offline pull request cache", () => {
     }),
   );
 
+  it.effect("filters project scope before the 50-result limit", () =>
+    Effect.gen(function*(){
+      yield* Effect.promise(sqliteDatabase);
+      const db=yield* MobileDatabase.make;
+      for (let i=0;i<=50;i++) {
+        const threadId="thread"+i;
+        yield* db.saveCache(environmentId,"thread",threadId,6,"snapshot",{threadId,projectId:i?"other":"target",
+          messages:[{id:"m",role:"user",text:"test"}]});
+      }
+      expect(yield* db.searchMessages!(environmentId,"test",["target"])).toMatchObject([{threadId:"thread0"}]);
+      expect(yield* db.searchMessages!(environmentId,"test",[])).toEqual([]);
+      expect(yield* db.searchMessages!(environmentId,"test")).toHaveLength(50);
+    }),
+  );
+
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
       yield* Effect.promise(sqliteDatabase);

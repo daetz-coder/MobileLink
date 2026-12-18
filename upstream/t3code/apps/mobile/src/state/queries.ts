@@ -163,7 +163,7 @@ export function useThreadSearch(
             Effect.forEach(
               ids,
               (id) =>
-                db.searchMessages?.(id, term) ??
+                db.searchMessages?.(id, term, projects) ??
                 Effect.succeed([] as EnvironmentThreadSearchMatch[]),
             ),
           ),

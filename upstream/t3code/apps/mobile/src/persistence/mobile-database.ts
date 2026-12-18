@@ -130,6 +130,7 @@ export class MobileDatabase extends Context.Service<
     readonly searchMessages?: (
       environmentId: EnvironmentId,
       query: string,
+      projects?: readonly string[] | null,
     ) => Effect.Effect<EnvironmentThreadSearchMatch[], MobileDatabaseError>;
     readonly removeCache: (
       environmentId: EnvironmentId,
@@ -347,7 +348,7 @@ const makeAvailable = Effect.gen(function* () {
         catch: databaseError("save-preferences"),
       }),
     ),
-    searchMessages: Effect.fn("MobileDatabase.searchMessages")((environmentId, query) =>
+    searchMessages: Effect.fn("MobileDatabase.searchMessages")((environmentId, query, projects) =>
       Effect.tryPromise({
         try: async () => {
           let job = indexing.get(environmentId);
@@ -366,12 +367,15 @@ const makeAvailable = Effect.gen(function* () {
           FROM client_cache c JOIN client_cache t ON t.environment_id=c.environment_id
           AND t.kind='thread' AND t.cache_key=c.thread_id,json_each(c.messages) j
           WHERE c.environment_id=? AND t.project_id IS NOT NULL AND c.kind IN ('thread','history')
+          AND (? IS NULL OR t.project_id IN (SELECT value FROM json_each(?)))
           AND instr(lower(j.value->>'text'),lower(?))>0
         ) SELECT environmentId,threadId,projectId,source,messageId,NULL AS messageCreatedAt,
           substr(body,max(1,pos-48),220) AS snippet FROM hits WHERE n=1 ORDER BY stamp DESC LIMIT 50
         `,
             query,
             environmentId,
+            projects ? JSON.stringify(projects) : null,
+            projects ? JSON.stringify(projects) : null,
             query,
           );
         },
