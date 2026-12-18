@@ -970,13 +970,24 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   assert.equal(parent2?.status, 'running')
 
   // Verify ACP invoke_subagent maps to providerSubagent -> projected subagents
-  await bridge.prompt(`antigravity:${parentId}`, 'req-sub', 'Check subagents')
-  let detail
-  for (let i = 0; i < 30; i++) {
-    detail = await bridge.detail(`antigravity:${parentId}`)
-    if (detail.projection.subagents.some(item => item.status === 'completed')) break
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
+  const id = `antigravity:${parentId}`
+  const finished = Promise.withResolvers()
+  let stopped = false
+  const watch = bridge.follow(id, () => {
+    if (stopped) return
+    void bridge.detail(id).then(snapshot => {
+      if (snapshot.projection.subagents.some(item => item.status === 'completed')) {
+        finished.resolve(snapshot)
+      }
+    }, finished.reject)
+  })
+  const deadline = setTimeout(() => finished.reject(Error("No subagent completion notification")), 10000)
+  t.after(() => { clearTimeout(deadline); watch.stop(); bridge.close() })
+  await bridge.prompt(id, 'req-sub', 'Check subagents')
+  const detail = await finished.promise
+  stopped = true
+  clearTimeout(deadline)
+  watch.stop()
   assert.equal(detail.projection.subagents.length, 1)
   assert.equal(detail.projection.subagents[0].title, 'Backend Audit')
   assert.equal(detail.projection.subagents[0].prompt, 'Audit backend bugs')
