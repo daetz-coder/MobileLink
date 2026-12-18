@@ -98,3 +98,22 @@ test("an ambiguous transport failure keeps the receipt and blocks a silent re-ad
   await assert.rejects(() => submissions.add("thread-1", "message-3", input), SubmissionConflict);
   assert.equal(calls, 1);
 });
+
+test("an offline retry after retention reconciles a pending receipt instead of sending twice", async t => {
+  const {createQueueSubmissions} = require("../bridge/queue-submissions.cjs");
+  const directory = await mkdtemp(join(tmpdir(), "ml-retry-"));
+  t.after(() => rm(directory, {recursive:true,force:true}));
+  let calls=0;
+  const queue=[];
+  const submissions=createQueueSubmissions({
+    directory, nativeItems:async()=>queue,
+    client:{request:async()=>{calls++;throw Error("lost response");}},
+  });
+  await assert.rejects(submissions.add("t","id",[]), /lost response/);
+  const old=new Date(Date.now()-8*86400000);
+  await utimes(join(directory,"id.json"),old,old);
+  await submissions.prune();
+  queue.push({id:"queued",clientUserMessageId:"id"});
+  assert.equal((await submissions.add("t","id",[])).queuedSubmissionId,"queued");
+  assert.equal(calls,1);
+});

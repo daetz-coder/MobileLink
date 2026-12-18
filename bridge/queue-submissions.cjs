@@ -32,7 +32,7 @@ function createQueueSubmissions({ directory, client, nativeItems }) {
     const initialTemporary = `${path}.${randomUUID()}.tmp`;
     try {
       // Link into place so a crash never leaves a truncated receipt at the final name.
-      await writeFile(initialTemporary, JSON.stringify(receipt), { mode: 0o600 });
+      await writeFile(initialTemporary, JSON.stringify(receipt), { mode: 0o600, flush: true });
       await link(initialTemporary, path);
       created = true;
     } catch (error) {
@@ -95,7 +95,7 @@ function createQueueSubmissions({ directory, client, nativeItems }) {
     await writeFile(
       temporary,
       JSON.stringify({ ...receipt, status: "accepted", result }),
-      { mode: 0o600 },
+      { mode: 0o600, flush: true },
     );
     await rename(temporary, path);
     return result;
@@ -112,7 +112,15 @@ function createQueueSubmissions({ directory, client, nativeItems }) {
         const path = join(target, name);
         try {
           const info = await stat(path);
-          if (info.isFile() && now - info.mtimeMs > retention) await unlink(path);
+          if (!info.isFile() || now - info.mtimeMs <= retention) continue;
+          // A missing acknowledgement is not proof of non-delivery. Keep its retry guard
+          // and the only recovery copy of a promotion until explicitly resolved.
+          if (name.endsWith(".json")) {
+            if (target !== directory || pending.has(name.slice(0, -5))) continue;
+            const receipt = JSON.parse(await readFile(path, "utf8"));
+            if (receipt.status === "pending") continue;
+          }
+          await unlink(path);
         } catch {}
       }
     }
