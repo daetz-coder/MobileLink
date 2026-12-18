@@ -4,7 +4,10 @@ const waiting = new Set<() => void>();
 let launching = false;
 
 export function beginLaunch() {
+  if (stages.has("interactive") || launching) return;
   launching = true;
+  // Headless Android launches may never mount the splash coordinator.
+  setTimeout(endLaunch, 8000);
 }
 export function afterLaunch(work: () => void) {
   if (launching) waiting.add(work);
@@ -31,6 +34,6 @@ export function markLaunch(
 ) {
   if (stages.has(stage)) return;
   stages.add(stage);
-  if (stage === "interactive") endLaunch();
+  if (stage === "interactive") requestAnimationFrame(endLaunch);
   console.info("[MobileLink launch]", stage, Math.round(performance.now() - started));
 }

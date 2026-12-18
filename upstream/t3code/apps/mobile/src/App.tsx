@@ -1,4 +1,4 @@
-import { markLaunch,beginLaunch,afterLaunch } from "./lib/launchTiming";
+import { markLaunch, beginLaunch, afterLaunch } from "./lib/launchTiming";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
@@ -106,7 +106,7 @@ import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
 
-if(Platform.OS==="android")beginLaunch();
+if (Platform.OS === "android") beginLaunch();
 markLaunch("app");
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 // Start the local read before setting up navigation, shortcuts and background services.
@@ -193,10 +193,15 @@ function handleNavigationReady(): void {
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
-function deferredRegistration(install:()=>()=>void) {
-  let dispose:(()=>void)|undefined;
-  const off=afterLaunch(()=>{dispose=install();});
-  return ()=>{off();dispose?.();};
+function deferredRegistration(install: () => () => void) {
+  let dispose: (() => void) | undefined;
+  const off = afterLaunch(() => {
+    dispose = install();
+  });
+  return () => {
+    off();
+    dispose?.();
+  };
 }
 
 const appServiceDisposers = [
