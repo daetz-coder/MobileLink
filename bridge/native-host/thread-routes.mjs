@@ -1,3 +1,4 @@
+import { workCursorPrefix, workPage } from "./deferred-work.mjs";
 import { createHash } from "node:crypto";
 import { readGitBranch } from "../thread-git-review.mjs";
 import { threadResult } from "../thread-result.mjs";
@@ -207,6 +208,7 @@ export function installThreadRoutes(app, host) {
         const compact = bounded && c.req.query("compactTurnItems") === "1";
         const s = await detail(client, c.req.param("threadId"), {
           bounded,
+          deferWork: bounded && c.req.query("deferWork") === "1",
           deferMedia: bounded && c.req.query("deferWork") === "1",
           // The app's first paint already asks for the compacted shape, so it can take a
           // slightly stale history while the bridge replays the current one.
@@ -235,6 +237,8 @@ export function installThreadRoutes(app, host) {
       let cursor = c.req.query("cursor");
       if (!cursor) throw Error("Missing history cursor");
       const through = c.req.query("throughEntryId");
+      if (c.req.query("view") === "work" && cursor.startsWith(workCursorPrefix))
+        return workPage(detail, client, c.req.param("threadId"), cursor, through);
       const pages = [];
       let page;
       let found = false;
@@ -242,6 +246,7 @@ export function installThreadRoutes(app, host) {
         page = await detail(client, c.req.param("threadId"), {
           bounded: true,
           cursor,
+          deferWork: !through && c.req.query("deferWork") === "1",
           deferMedia: c.req.query("deferWork") === "1",
         });
         const pageItems = page.projection.visibleTurnItems;

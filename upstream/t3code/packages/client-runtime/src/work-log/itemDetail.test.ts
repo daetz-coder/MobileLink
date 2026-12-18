@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { isJsonToolText, turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
+import {
+  isJsonToolText,
+  turnItemNeedsDetailFetch,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "./itemDetail.ts";
 
 describe("isJsonToolText", () => {
   it.each([
@@ -28,7 +33,7 @@ describe("isJsonToolText", () => {
   });
 });
 
-function toolItem(output: unknown): OrchestrationV2TurnItem {
+function toolItem(output: unknown): Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }> {
   return {
     id: TurnItemId.make("images"),
     threadId: ThreadId.make("thread"),
@@ -246,4 +251,19 @@ describe("file search output text", () => {
       "a.ts\nb.ts",
     );
   });
+});
+
+it("fetches omitted edits and reasoning and displays the retrieved diff", () => {
+  const edit = {
+    ...toolItem(null),
+    type: "file_change" as const,
+    fileName: "test.ts",
+    diffStr: "+hello",
+  };
+  expect(turnItemNeedsDetailFetch(edit)).toBe(false);
+  expect(turnItemOutputText(edit)).toBe("+hello");
+  expect(turnItemNeedsDetailFetch({ ...edit, outputOmitted: true })).toBe(true);
+  expect(turnItemOutputText({ ...edit, outputOmitted: true })).toBeNull();
+  const thought = { ...toolItem(null), type: "reasoning" as const, text: "…", streaming: false };
+  expect(turnItemNeedsDetailFetch({ ...thought, outputOmitted: true })).toBe(true);
 });

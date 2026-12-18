@@ -1,3 +1,4 @@
+import { deferWork } from "./deferred-work.mjs";
 import { mergeShellCatalogs } from "../chat-bridge-core.mjs";
 import { detailSnapshot, nextSequence, shellSnapshot } from "../t3-desktop.mjs";
 
@@ -55,7 +56,16 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
     if (!visits) return merged;
     return { ...merged, threads: merged.threads.map((thread) => visits.apply(thread)) };
   }
-  async function detail(client, id, options) {
+  const pendingDetails = new Map();
+  function detail(client, id, options) {
+    const key = JSON.stringify([id, options]);
+    const pending = pendingDetails.get(key);
+    if (pending) return pending;
+    const read = readDetail(client, id, options).finally(() => pendingDetails.delete(key));
+    pendingDetails.set(key, read);
+    return read;
+  }
+  async function readDetail(client, id, options) {
     if (isBridgeThread(id)) {
       const bridge = bridgeFor(id);
       if (!bridge) throw Error("Chat bridge is unavailable");
@@ -71,7 +81,9 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
       }
       return snapshot;
     }
-    const snapshot = await detailSnapshot(client, queue, id, await defaultModel(client), options);
+    const full = await detailSnapshot(client, queue, id, await defaultModel(client), options);
+    const snapshot = options?.bounded && options.deferWork
+      ? deferWork(full, options.cursor ?? null) : full;
     pins?.apply(snapshot.projection.thread);
     if (visits && snapshot?.projection?.thread) {
       return {

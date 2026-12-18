@@ -1960,6 +1960,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("reasoning"),
+    outputOmitted: Schema.optional(Schema.Boolean),
     text: Schema.String,
     streaming: Schema.Boolean,
   }),
@@ -1988,6 +1989,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("file_change"),
+    outputOmitted: Schema.optional(Schema.Boolean),
     fileName: TrimmedNonEmptyString,
     additions: Schema.optional(NonNegativeInt),
     deletions: Schema.optional(NonNegativeInt),
@@ -2870,6 +2872,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("reasoning"),
+    outputOmitted: Schema.optional(Schema.Boolean),
     text: Schema.String,
     streaming: Schema.Boolean,
   }),
@@ -2898,6 +2901,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("file_change"),
+    outputOmitted: Schema.optional(Schema.Boolean),
     fileName: TrimmedNonEmptyString,
     additions: Schema.optional(NonNegativeInt),
     deletions: Schema.optional(NonNegativeInt),

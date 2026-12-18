@@ -47,7 +47,7 @@ export function mobileRequests() {
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: p.turnItems.length,
+          ordinal: Math.max(p.turnItems.length, (p.turnItems.at(-1)?.ordinal ?? -1) + 1, (snapshot.latestLocalTurnOrdinal ?? -1) + 1),
           status: "waiting",
           title: null,
           startedAt: createdAt,

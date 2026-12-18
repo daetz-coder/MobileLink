@@ -57,3 +57,30 @@ test("snapshots are left alone when the client did not ask for compaction", asyn
   const input = snapshot("11111111-1111-4111-8111-111111111111");
   assert.equal(views.compactSnapshot(input, false), input);
 });
+
+test("simultaneous identical reads share work without pinning stale results or crossing pages", async () => {
+  const {createThreadViews}=await import("../bridge/native-host/views.mjs");
+  let reads=0;
+  const views=createThreadViews({isBridgeThread:()=>true,bridgeFor:()=>({detail:async()=>++reads})});
+  const read=cursor=>views.detail(null,"thread",{bounded:true,cursor});
+  assert.deepEqual(await Promise.all([read("A"),read("A"),read("B")]),[1,1,2]);
+  assert.equal(await read("A"),3);
+});
+
+test("snapshot fingerprints survive restarts without saving message text",async t=>{
+  const fs=require("node:fs/promises");
+  const {join}=require("node:path");
+  const state=await fs.mkdtemp(join(require("node:os").tmpdir(),"ml-resume-"));
+  t.after(()=>fs.rm(state,{recursive:true,force:true}));
+  const {createDetailFingerprints}=await import("../bridge/native-host/detail-fingerprints.mjs");
+  const make=()=>createDetailFingerprints({compactSnapshot:x=>x,state});
+  const first=make();
+  const hash=first.detailHash({text:"private conversation"});
+  first.rememberDetail(100,hash);
+  await first.flushFingerprints();
+  assert.equal(make().detailVersions.get(100),hash);
+  const file=join(state,"detail-fingerprints-v1.json");
+  assert.ok(!(await fs.readFile(file,"utf8")).includes("private conversation"));
+  await fs.writeFile(file,"broken");
+  assert.equal(make().detailVersions.size,0);
+});

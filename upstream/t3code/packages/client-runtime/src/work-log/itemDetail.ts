@@ -199,6 +199,8 @@ export function turnItemDetailRevision(item: OrchestrationV2TurnItem): string {
 
 export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
+    case "reasoning":
+    case "file_change":
     case "command_execution":
       return item.outputOmitted === true;
     case "dynamic_tool":
@@ -256,6 +258,9 @@ function fileSearchResultsText(results: ReadonlyArray<OrchestrationV2FileSearchR
 
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
+    case "file_change":
+      if (item.outputOmitted) return null;
+      return item.diffStr || [item.oldStr, item.newStr].filter(Boolean).join("\n") || null;
     case "command_execution": {
       const output = commandItemOutput(item);
       return output?.trim() ? output : null;

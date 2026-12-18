@@ -148,7 +148,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     detailWatchers: catalogs.detailWatchers,
     refreshRequestWatchers: catalogs.refreshRequestWatchers,
     shell: views.shell, detail: views.detail, withDesktop: views.withDesktop, compactSnapshot: views.compactSnapshot,
-    ...createDetailFingerprints({ compactSnapshot: views.compactSnapshot }),
+    ...createDetailFingerprints({ compactSnapshot: views.compactSnapshot, state }),
     threadSearch, dispatch,
   };
   installThreadRoutes(app, host);
@@ -157,6 +157,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   upgrade.refreshUsageAccounts = usage.refreshUsageAccounts;
   upgrade.close = () => {
     rpc.close();
+    void host.flushFingerprints();
     for (const close of closers) {
       try { close(); } catch {}
     }

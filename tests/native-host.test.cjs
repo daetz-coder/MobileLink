@@ -359,3 +359,51 @@ test("thread.visit short-circuits cleanly and refreshes catalog watchers even wh
     rpc.close();
   }
 });
+
+test("a reconnect after a bridge restart skips identical content and replaces changed content", async t => {
+  const fs = require("node:fs/promises");
+  const { join } = require("node:path");
+  const { createRpcSocket } = await import("../bridge/native-host/rpc.mjs");
+  const { createDetailFingerprints } = await import("../bridge/native-host/detail-fingerprints.mjs");
+  const state = await fs.mkdtemp(join(require("node:os").tmpdir(), "ml-sync-"));
+  t.after(() => fs.rm(state, { recursive: true, force: true }));
+  const threadId = "33333333-3333-4333-8333-333333333333";
+  const compactSnapshot = snapshot => snapshot;
+  const projection = {thread: {id:threadId, title:"unchanged"}, turnItems:[],visibleTurnItems:[]};
+  const previous = createDetailFingerprints({compactSnapshot,state});
+  previous.rememberDetail(31,previous.detailHash({snapshotSequence:31,projection}));
+  await previous.flushFingerprints();
+  const restored = createDetailFingerprints({compactSnapshot,state});
+  let sequence=31;
+  const detailWatchers=new Map();
+  const rpc=createRpcSocket({
+    ...restored,compactSnapshot,detailWatchers,takeTicket:()=>true,
+    catalogWatchers:new Set(),requestSources:new Map(),refreshRequestWatchers:()=>{},
+    bridgeFor:()=>null,openDesktop:()=>({call:async()=>({data:[]}),close(){}}),
+    catalog:{since:()=>null},detail:async()=>({snapshotSequence:++sequence,projection}),
+  });
+  const server = createServer();
+  server.on("upgrade", rpc.upgrade);
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  try {
+    for (const changed of [false,true]) {
+      if (changed) projection.thread.title="changed";
+      const ws=new WebSocket(`ws://127.0.0.1:${server.address().port}/ws?wsTicket=test`);
+      const chunks=[];
+      ws.on("message",raw=>{const data=JSON.parse(raw); if(data._tag==="Chunk") chunks.push(...data.values);});
+      try {
+        await new Promise((resolve,reject)=>{ws.once("open",resolve);ws.once("error",reject);});
+        ws.send(JSON.stringify({_tag:"Request",id:"sub",tag:"orchestration.subscribeThread",
+          payload:{threadId,afterSequence:31,requestCompletionMarker:true,acceptCompactTurnItems:true}}));
+        await waitFor(()=>chunks.some(item=>item.kind==="synchronized"));
+        assert.deepEqual(chunks.map(item=>item.kind),changed?["snapshot","synchronized"]:["synchronized"]);
+        if (changed) assert.equal(chunks[0].projection.thread.title,"changed");
+      } finally {ws.close();}
+      await waitFor(()=>!detailWatchers.has(threadId));
+    }
+  } finally {
+    rpc.close();
+    await new Promise(resolve=>server.close(resolve));
+    await restored.flushFingerprints();
+  }
+});

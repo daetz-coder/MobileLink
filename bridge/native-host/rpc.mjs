@@ -521,6 +521,7 @@ export function createRpcSocket(host) {
                   await detail(client, payload.threadId, {
                     live,
                     bounded: payload.acceptBoundedSnapshot === true,
+                    deferWork: payload.acceptDeferredWork === true,
                     deferMedia: payload.acceptDeferredWork === true,
                     allowStale: payload.acceptCompactTurnItems === true &&
                       payload.acceptBoundedSnapshot === true,
