@@ -100,6 +100,10 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
   return debounced;
 }
 
+function loadSearchStorage() {
+  return Promise.all([import("../lib/runtime"), import("../persistence/mobile-database")]);
+}
+
 /**
  * Server matches for a thread search: message hits, and on environments that leave older settled
  * threads out of the shell, the rows of the best older matches, mounted into the thread list while
@@ -154,7 +158,7 @@ export function useThreadSearch(
       string,
       ProjectId[] | null,
     ];
-    void Promise.all([import("../lib/runtime"), import("../persistence/mobile-database")])
+    void loadSearchStorage()
       .then(([{ runtime }, { MobileDatabase }]) =>
         runtime.runPromise(
           MobileDatabase.pipe(
