@@ -23,7 +23,7 @@ case "${JAVA_HOME:-}" in
 esac
 
 cleanup() {
-  (cd "$android_dir" 2>/dev/null && ./gradlew --stop >/dev/null 2>&1) || true
+  # The single-use build daemon exits itself. A global --stop would interrupt other worktrees.
   rm -rf "$temp_dir"
 }
 trap cleanup EXIT
@@ -98,7 +98,7 @@ PYCODE
 printf '%s\n' "$MOBILELINK_ANDROID_VERSION_CODE" > "$version_code_file"
 mobilelink_apply_gradle_limits "$android_dir" release
 mobilelink_prepare_ninja_wrapper "$android_dir"
-(cd "$mobile/android" && ./gradlew :app:assembleRelease :app:mobileLinkRuntimeInventory \
+(cd "$mobile/android" && ./gradlew --no-daemon :app:assembleRelease :app:mobileLinkRuntimeInventory \
   -I "$root/tools/distribution/android-notices.gradle" -PreactNativeArchitectures=arm64-v8a --max-workers="$max_workers" "$@")
 sdk_dir=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME to the Android SDK directory}}
 apk="$mobile/android/app/build/outputs/apk/release/app-release.apk"
