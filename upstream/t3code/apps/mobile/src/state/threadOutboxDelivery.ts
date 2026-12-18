@@ -665,6 +665,8 @@ const preserveUploadedAttachmentsForEditor = Effect.fn(
 // here so a granted or revoked operate scope wakes delivery.
 
 const deliveryInputsAtom = Atom.make((get) => {
+  const queuedMessagesByThreadKey = get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  const hasMessages = Object.values(queuedMessagesByThreadKey).some(messages=>messages.length>0);
   const connectedEnvironments = get(workspaceConnections.environmentsAtom);
   const operableEnvironments = new Set<EnvironmentId>();
   for (const { environmentId } of connectedEnvironments) {
@@ -679,10 +681,10 @@ const deliveryInputsAtom = Atom.make((get) => {
   }
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
-    queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    queuedMessagesByThreadKey,
     shellStatuses: get(threadOutboxShellStatusesAtom),
-    threads: get(environmentThreadShells.threadShellsAtom),
-    projects: get(environmentProjects.projectsAtom),
+    threads: hasMessages ? get(environmentThreadShells.threadShellsAtom) : [],
+    projects: hasMessages ? get(environmentProjects.projectsAtom) : [],
     serverConfigs: get(environmentServerConfigsAtom),
     connectedEnvironments,
     operableEnvironments,
@@ -693,6 +695,7 @@ const deliveryInputsAtom = Atom.make((get) => {
 // outcome is recorded, and that entry must still be collected when it does.
 const settledCreationOutcomeKeysAtom = Atom.make((get): ReadonlyArray<string> => {
   const outcomes = get(pendingThreadCreationOutcomesAtom);
+  if (!Object.keys(outcomes).length) return [];
   const threads = get(environmentThreadShells.threadShellsAtom);
   return Object.entries(outcomes).flatMap(([threadKey, outcome]) =>
     outcome.kind === "delivered" &&
