@@ -13,6 +13,15 @@ if (Number.isInteger(metroWorkers) && metroWorkers > 0) {
 }
 // Defer evaluating unused screens and native adapters until their first use.
 // Keep the entry module eager so polyfills and app registration stay ordered.
+// Workspace exports are ESM-only. Converting these imports into requires loses
+// Metro's "import" export condition, for example for shared/themePalettes.
+const packages = path.resolve(__dirname, "../../packages");
+const esmOnly = fs.readdirSync(packages).flatMap((dir) => {
+  const file = path.join(packages, dir, "package.json");
+  if (!fs.existsSync(file)) return [];
+  const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+  return Object.keys(pkg.exports ?? {}).map((key) => pkg.name + key.slice(1));
+});
 const defaultOptions = config.transformer.getTransformOptions;
 config.transformer.getTransformOptions = async (entries, options, dependencies) => {
   const base = await defaultOptions(entries, options, dependencies);
@@ -21,6 +30,11 @@ config.transformer.getTransformOptions = async (entries, options, dependencies) 
     ...base,
     transform: {
       ...base.transform,
+      nonInlinedRequires: [
+        "React", "react", "react/jsx-dev-runtime", "react/jsx-runtime", "react-compiler-runtime",
+        "react-native", "react-native-reanimated", "react-native-gesture-handler", "expo",
+        ...esmOnly,
+      ],
       inlineRequires: { blockList: Object.fromEntries(entries.map((file) => [file, true])) },
     },
   };
