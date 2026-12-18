@@ -188,7 +188,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
           ),
           Effect.catch((error) =>
             Effect.sync(() => {
-              if (!(error instanceof MobileDatabase.MobileDatabaseError))
+              if (!Schema.is(MobileDatabase.MobileDatabaseError)(error))
                 MobileDatabase.cacheStats.failures++;
             }),
           ),
@@ -298,30 +298,25 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         }
       }
       // An over-budget write is not a deletion. Preserve the last resumable window and its pages.
-      yield* Option.match(payload, {
-        onNone: () => Effect.fail(persistenceError("save-thread", "Thread exceeds storage budget")),
-        onSome: (encoded) =>
-          database.saveCache(
-            environmentId,
-            "thread",
+      if (Option.isNone(payload)) {
+        MobileDatabase.cacheStats.failures++;
+        return yield* persistenceError("save-thread", "Thread exceeds storage budget");
+      }
+      yield* database
+        .saveCache(
+          environmentId,
+          "thread",
+          threadId,
+          COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+          payload.value,
+          {
             threadId,
-            COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-            encoded,
-            {
-              threadId,
-              projectId: snapshot.projection.thread.projectId,
-              messages: messageIndex(snapshot.projection.visibleTurnItems.map((row) => row.item)),
-            },
-          ),
-      }).pipe(
-        Effect.mapError((error) =>
-          error instanceof Persistence.ConnectionPersistenceError
-            ? error
-            : mapDatabaseError("save-thread")(error),
-        ),
-      );
-      if (Option.isSome(payload) && isLatest())
-        noteBackgroundSnapshotSaved(environmentId, snapshot);
+            projectId: snapshot.projection.thread.projectId,
+            messages: messageIndex(snapshot.projection.visibleTurnItems.map((row) => row.item)),
+          },
+        )
+        .pipe(Effect.mapError(mapDatabaseError("save-thread")));
+      if (isLatest()) noteBackgroundSnapshotSaved(environmentId, snapshot);
     }),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);

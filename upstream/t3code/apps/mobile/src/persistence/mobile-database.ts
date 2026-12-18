@@ -18,6 +18,8 @@ type MessageIndex = {
   projectId?: string;
   messages: readonly { id: string; role: string; text: string }[];
 };
+const scopeJson = (projects?: readonly string[] | null) =>
+  projects ? JSON.stringify(projects) : null;
 const indexJson = (index?: MessageIndex) => JSON.stringify(index?.messages ?? []);
 
 const historyPrefix = (id: string) => JSON.stringify([id]).slice(0, -1) + ",";
@@ -392,8 +394,8 @@ const makeAvailable = Effect.gen(function* () {
         `,
             query,
             environmentId,
-            projects ? JSON.stringify(projects) : null,
-            projects ? JSON.stringify(projects) : null,
+            scopeJson(projects),
+            scopeJson(projects),
             query,
           );
         },
