@@ -150,6 +150,17 @@ describe("offline pull request cache", () => {
     }),
   );
 
+  it.effect("keeps a searchable root ahead of a newer oversized history page",()=>Effect.gen(function*(){
+    const sqlite=yield* Effect.promise(sqliteDatabase);
+    const db=yield* MobileDatabase.make;
+    yield* db.saveCache(environmentId,"thread","t",6,"root",{threadId:"t",projectId:"p",messages:[]});
+    yield* db.saveCache(environmentId,"history","page",1,"body",{threadId:"t",messages:[]});
+    sqlite.exec("UPDATE client_cache SET bytes=150000000; UPDATE client_cache SET updated_at=updated_at+1 WHERE kind='history'");
+    yield* db.policy!({days:180,limitMiB:256,preload:true});
+    expect(yield* db.loadCache(environmentId,"thread","t")).toEqual(Option.some("root"));
+    expect(yield* db.loadCache(environmentId,"history","page")).toEqual(Option.none());
+  }));
+
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
       yield* Effect.promise(sqliteDatabase);

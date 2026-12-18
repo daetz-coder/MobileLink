@@ -258,14 +258,24 @@ const makeAvailable = Effect.gen(function* () {
       `DELETE FROM client_cache WHERE (environment_id,kind,cache_key) IN (
       SELECT environment_id,kind,cache_key FROM (
         SELECT environment_id,kind,cache_key,updated_at,
-          SUM(bytes) OVER (ORDER BY updated_at DESC,environment_id,kind,cache_key) AS total
+          SUM(CASE WHEN updated_at >= ? THEN bytes ELSE 0 END)
+            OVER (ORDER BY (kind='thread') DESC,updated_at DESC,environment_id,kind,cache_key) AS total
         FROM client_cache WHERE kind IN ('history','thread','reading')
       ) WHERE total > ? OR updated_at < ?
     )`,
+      now - policy.days * 86400000,
       policy.limitMiB * 1048576,
       now - policy.days * 86400000,
     );
-    if (removed.changes) invalidate();
+    if (removed.changes) {
+      invalidate();
+      // A history page without its root cannot be reached through the catalog.
+      await database.runAsync(`DELETE FROM client_cache AS c
+        WHERE kind IN ('history','reading') AND NOT EXISTS (
+          SELECT 1 FROM client_cache t WHERE t.environment_id=c.environment_id
+          AND t.kind='thread' AND t.cache_key=CASE WHEN c.kind='reading' THEN c.cache_key ELSE c.thread_id END
+        )`);
+    }
     nextTrim = now + 60000;
   };
   const invalidate = (key?: string) => {
