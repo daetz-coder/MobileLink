@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
 
+import { createSearchIndex } from "./search-index";
 import { createThreadPreload } from "./thread-preload";
 const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 3;
@@ -328,6 +329,7 @@ const makeAvailable = Effect.gen(function* () {
   };
 
   // Migrate on first search, never on the path to displaying the cached catalog.
+  const indexedPhrase = createSearchIndex(database);
   const indexing = new Map<string, Promise<void>>();
   const indexLegacy = async (id: string) => {
     let changed;
@@ -389,6 +391,15 @@ const makeAvailable = Effect.gen(function* () {
             indexing.set(environmentId, job);
           }
           await job;
+          const phrase = await indexedPhrase(environmentId, query);
+          const filter =
+            phrase === null
+              ? ""
+              : `AND (c.kind,c.cache_key) IN (
+              SELECT s.kind,s.cache_key FROM message_terms
+              JOIN message_sources s ON s.id=message_terms.rowid
+              WHERE message_terms MATCH ? AND s.environment_id=?
+          )`;
           return database.getAllAsync<EnvironmentThreadSearchMatch>(
             `
         WITH hits AS (
@@ -400,6 +411,7 @@ const makeAvailable = Effect.gen(function* () {
           AND t.kind='thread' AND t.cache_key=c.thread_id,json_each(c.messages) j
           WHERE c.environment_id=? AND t.project_id IS NOT NULL AND c.kind IN ('thread','history')
           AND (? IS NULL OR t.project_id IN (SELECT value FROM json_each(?)))
+          ${filter}
           AND instr(lower(j.value->>'text'),lower(?))>0
         ) SELECT environmentId,threadId,projectId,source,messageId,NULL AS messageCreatedAt,
           substr(body,max(1,pos-48),220) AS snippet FROM hits WHERE n=1 ORDER BY stamp DESC LIMIT 50
@@ -408,6 +420,7 @@ const makeAvailable = Effect.gen(function* () {
             environmentId,
             scopeJson(projects),
             scopeJson(projects),
+            ...(phrase === null ? [] : [phrase, environmentId]),
             query,
           );
         },

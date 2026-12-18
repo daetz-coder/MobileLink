@@ -213,6 +213,34 @@ describe("offline pull request cache", () => {
     }),
   );
 
+  it.effect("indexes CJK phrases, invalidates edits and clears all indexed content", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const db = yield* MobileDatabase.make;
+      const put = (text: string) =>
+        db.saveCache(environmentId, "thread", "a", 6, "sample", {
+          threadId: "a",
+          projectId: "p",
+          messages: [{ id: "m", role: "assistant", text }],
+        });
+      yield* put("同步检查 100%");
+      expect(yield* db.searchMessages!(environmentId, "同步检")).toHaveLength(1);
+      expect(sqlite.prepare("SELECT count(*) n FROM message_sources").get()).toMatchObject({
+        n: 1,
+      });
+      yield* put("修复完成");
+      expect(yield* db.searchMessages!(environmentId, "同步检")).toHaveLength(0);
+      expect(yield* db.searchMessages!(environmentId, "复完成")).toHaveLength(1);
+      expect(yield* db.searchMessages!(environmentId, "完成")).toHaveLength(1);
+      yield* db.clearAllCaches;
+      expect(
+        sqlite
+          .prepare("SELECT count(*) n FROM message_terms WHERE message_terms MATCH '修复完'")
+          .get(),
+      ).toMatchObject({ n: 0 });
+    }),
+  );
+
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
       yield* Effect.promise(sqliteDatabase);
