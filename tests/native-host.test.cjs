@@ -234,7 +234,9 @@ test("pairing applies the request limit independently to each socket peer", asyn
   assert.equal((await pair("192.0.2.2")).status, 403);
 });
 
-test("server config subscriptions obey the stream cap", async () => {
+test("server config streams share a slow probe without blocking first config and obey the cap", async () => {
+  const probe = Promise.withResolvers();
+  let calls=0;
   const { createRpcSocket } = await import("../bridge/native-host/rpc.mjs");
   const rpc = createRpcSocket({
     takeTicket: () => true,
@@ -245,6 +247,7 @@ test("server config subscriptions obey the stream cap", async () => {
     openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
     models: async () => [],
     privateEndpoints: () => [],
+    gemini: {probe:()=>{calls++;return probe.promise;},providerInfo:()=>({instanceId:"gemini"})},
     withUsageLimits: (providers) => providers,
     environment: { environmentId: "env-test", label: "Test", platform: { os: "test", arch: "test" } },
     auth: { sessionCookieName: "mc_owner" },
@@ -268,6 +271,9 @@ test("server config subscriptions obey the stream cap", async () => {
     assert.equal(messages.filter((message) =>
       message._tag === "Chunk" && message.values?.some((value) => value.type === "snapshot")
     ).length, 32);
+    assert.equal(calls,1);
+    probe.resolve();
+    await waitFor(()=>messages.some(m=>m.values?.some(v=>v.type==="providerStatuses")));
   } finally {
     ws.close();
     await new Promise((resolve) => server.close(resolve));

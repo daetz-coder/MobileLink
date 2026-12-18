@@ -18,6 +18,12 @@ export function createRpcSocket(host) {
     detailVersions, detailHash, detailFingerprint, rememberDetail,
     compactSnapshot, shell, detail, environment, auth, takeTicket,
   } = host;
+  let probeInFlight;
+  function probeGemini() {
+    if (!gemini) return;
+    return probeInFlight ??= Promise.resolve().then(() => gemini.probe())
+      .catch(() => {}).finally(() => { probeInFlight = undefined; });
+  }
   const sockets = new WebSocketServer({
     noServer: true,
     perMessageDeflate: { threshold: 16384 },
@@ -335,6 +341,8 @@ export function createRpcSocket(host) {
               ownedConfigStream = configStream;
             }
             if (refreshing && payload?.refreshModels) invalidateModels();
+            // Accessibility may take seconds. The subscription refreshes statuses after the initial config.
+            const probe = probeGemini();
             const [codexModels, antigravityProvider, directEndpoints] = await Promise.all([
               models(client).catch((error) => {
                 if (!claude && !antigravity && !gemini) throw error;
@@ -342,7 +350,7 @@ export function createRpcSocket(host) {
               }),
               antigravity?.providerInfo(refreshing && payload?.refreshModels === true),
               refreshing ? undefined : privateEndpoints(),
-              gemini?.probe(),
+              refreshing ? probe : undefined,
             ]);
             const provider = {
               instanceId: "codex",
@@ -427,6 +435,9 @@ export function createRpcSocket(host) {
               });
             };
             configWatchers.add(notify);
+            if (probe) void probe.then(() => {
+              if (streams.get(id) === configStream && configWatchers.has(notify)) notify();
+            });
             return;
           }
           case "vcs.refreshStatus": {
