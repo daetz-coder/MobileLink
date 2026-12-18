@@ -637,7 +637,7 @@
     <!-- Hero -->
     <section class="container hero">
       <img class="hero-icon" src="showcase/icon.png" width="64" height="64" alt="MobileLink">
-      <p class="hero-kicker">MobileLink 2.5.0</p>
+      <p class="hero-kicker">MobileLink 2.6.0</p>
       <h1 data-i18n="hero_title">Mac 上的开发 Agent，现在随身同行。</h1>
       <p class="hero-sub" data-i18n="hero_sub">
         将 Mac 上运行的 Codex、Claude Code、Antigravity 与 Gemini Desktop 会话、审批与待办队列无缝带到手机上。
@@ -871,7 +871,22 @@
         <div class="changelog-list">
           <article class="release-card">
             <div class="release-meta">
-              <span class="release-badge latest" data-i18n="cl_250_badge">2.5.0 · 最新</span>
+              <span class="release-badge latest" data-i18n="cl_260_badge">2.6.0 · 最新</span>
+              <span class="release-date">2026-12-18</span>
+            </div>
+            <div class="release-body">
+              <h3 data-i18n="cl_260_t">离线历史、消息搜索与连接恢复</h3>
+              <ul class="release-points">
+                <li data-i18n="cl_260_p1">离线查看已加载的会话历史、恢复阅读位置，并在项目内搜索缓存消息、跳转到匹配位置。</li>
+                <li data-i18n="cl_260_p2">Android 优先显示本地会话目录，首屏可滚动访问所有项目，切换 Wi‑Fi 后主动检查连接。</li>
+                <li data-i18n="cl_260_p3">断线后继续同步会话并保留待确认的发送记录；Bridge 关停前保存会话指纹和 Gemini 工作区记录。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="release-card">
+            <div class="release-meta">
+              <span class="release-badge" data-i18n="cl_250_badge">2.5.0</span>
               <span class="release-date">2026-12-14</span>
             </div>
             <div class="release-body">
@@ -1043,7 +1058,7 @@
 
   <footer style="background: var(--bg);">
     <div class="container footer-inner">
-      <div>MobileLink · v2.5.0 · MIT License</div>
+      <div>MobileLink · v2.6.0 · MIT License</div>
       <div class="footer-links">
         <a href="https://github.com/daetz-coder/MobileLink">GitHub</a>
         <a href="https://github.com/daetz-coder/MobileLink/releases/latest">Releases</a>
@@ -1111,7 +1126,12 @@
           qs_3_d: "在手机「设置 → 管理环境」点 ＋，填入地址与 Mac 上的配对码即可开始使用。",
           cl_title: "更新记录",
           cl_sub: "近期版本的核心功能演进、性能提升与分发结构优化。",
-          cl_250_badge: "2.5.0 · 最新",
+          cl_260_badge: "2.6.0 · 最新",
+          cl_260_t: "离线历史、消息搜索与连接恢复",
+          cl_260_p1: "离线查看已加载的会话历史、恢复阅读位置，并在项目内搜索缓存消息、跳转到匹配位置。",
+          cl_260_p2: "Android 优先显示本地会话目录，首屏可滚动访问所有项目，切换 Wi‑Fi 后主动检查连接。",
+          cl_260_p3: "断线后继续同步会话并保留待确认的发送记录；Bridge 关停前保存会话指纹和 Gemini 工作区记录。",
+          cl_250_badge: "2.5.0",
           cl_250_t: "首个正式开源版本",
           cl_250_p1: "首个正式开源版本：支持在手机端接续 Codex、Claude Code、Antigravity 与 Gemini Desktop 会话、审批与队列。",
           cl_250_p2: "全新中英文 README 与脱敏界面截图，四引擎（Codex、Claude Code、Antigravity、Gemini Desktop）图标统一为单色。",
@@ -1217,7 +1237,12 @@
           qs_3_d: "Open Settings → Environments → + on your phone and enter the address and pairing key.",
           cl_title: "Release notes",
           cl_sub: "Recent updates across engines, streaming performance, and distribution.",
-          cl_250_badge: "2.5.0 · Latest",
+          cl_260_badge: "2.6.0 · Latest",
+          cl_260_t: "Offline history, message search, and reconnection",
+          cl_260_p1: "Read cached history offline, resume where you left off, and search a project’s cached messages to jump to a match.",
+          cl_260_p2: "Android shows cached conversations first, keeps all project folders reachable on initial layout, and checks connections after Wi-Fi switches.",
+          cl_260_p3: "Reconnection resumes conversation sync and keeps pending send receipts. The bridge saves conversation fingerprints and Gemini workspace records on shutdown.",
+          cl_250_badge: "2.5.0",
           cl_250_t: "First open-source release",
           cl_250_p1: "First stable open-source release: continue Codex, Claude Code, Antigravity, and Gemini Desktop sessions, approvals, and queues from your phone.",
           cl_250_p2: "New bilingual README and sanitized screenshots; all four agent icons (Codex, Claude Code, Antigravity, Gemini Desktop) are now monochrome.",
