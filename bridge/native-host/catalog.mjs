@@ -65,6 +65,18 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
   let claudeCatalog, claudeCatalogRead, claudeRevision, refreshClaudeAfter = 0;
   let antigravityCatalog, antigravityCatalogRead, antigravityRevision, refreshAntigravityAfter = 0;
   let scanDesktopAfter;
+  let lastGeminiCatalog;
+  const sourceReads = new Map();
+  function loadSource(provider, fallback) {
+    if (!provider) return undefined;
+    let job = sourceReads.get(provider);
+    if (!job) {
+      job = provider.catalog().catch(() => fallback)
+        .finally(() => sourceReads.delete(provider));
+      sourceReads.set(provider, job);
+    }
+    return job;
+  }
 
   const catalog = createShellSync(async () => {
     const client = openDesktop();
@@ -74,7 +86,13 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
       // Periodically give the desktop a chance to repair its index from session files.
       if (scanDesktopAfter === undefined) scanDesktopAfter = now + 20_000;
       else if (!indexed) scanDesktopAfter = now + 60_000;
-      const snapshot = await readCatalogShell(client, false, { indexed });
+      const [snapshot, geminiCatalog] = await Promise.all([
+        readCatalogShell(client, false, { indexed }),
+        loadSource(gemini, lastGeminiCatalog),
+        claudeCatalogRead,
+        antigravityCatalogRead,
+      ]);
+      lastGeminiCatalog = geminiCatalog;
       const pending = new Map();
       for (const source of requestSources.keys()) {
         for (const { threadId, request } of source.summaries()) {
@@ -96,7 +114,7 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         { ...snapshot, threads },
         claudeCatalog,
         antigravityCatalog,
-        await gemini?.catalog().catch(() => undefined),
+        geminiCatalog,
       );
       if (!visits) return merged;
       return { ...merged, threads: merged.threads.map((thread) => visits.apply(thread)) };
@@ -106,46 +124,48 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
   }, nextSequence);
 
   function readCatalog() {
-    const pendingRevisions = [];
+
     const claudeStale = Boolean(claude && claudeRevision !== claude.revision());
     if (claude && !claudeCatalogRead &&
         (Date.now() >= refreshClaudeAfter || claudeStale)) {
+      if (claudeStale) catalog.invalidate();
       const revision = claude.revision();
       claudeCatalogRead = claude.catalog().then((snapshot) => {
         claudeRevision = revision;
         if (!claudeCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, claudeCatalog)) return;
         claudeCatalog = snapshot;
-        catalog.invalidate?.();
+        if (!claudeStale) catalog.invalidate();
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         refreshClaudeAfter = Date.now() + refreshDelay(1_800, 30_000);
         claudeCatalogRead = undefined;
       });
     }
-    if (claudeStale && claudeCatalogRead) pendingRevisions.push(claudeCatalogRead);
+
     const antigravityStale = Boolean(antigravity && antigravityRevision !== antigravity.revision());
     if (antigravity && !antigravityCatalogRead &&
         (Date.now() >= refreshAntigravityAfter || antigravityStale)) {
+      if (antigravityStale) catalog.invalidate();
       const revision = antigravity.revision();
       antigravityCatalogRead = antigravity.catalog().then((snapshot) => {
         antigravityRevision = revision;
         if (!antigravityCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, antigravityCatalog)) return;
         antigravityCatalog = snapshot;
-        catalog.invalidate?.();
+        if (!antigravityStale) catalog.invalidate();
         for (const schedule of catalogWatchers) schedule();
       }).catch(() => {}).finally(() => {
         refreshAntigravityAfter = Date.now() + refreshDelay(1_800, 30_000);
         antigravityCatalogRead = undefined;
       });
     }
-    if (antigravityStale && antigravityCatalogRead) pendingRevisions.push(antigravityCatalogRead);
+
     const readFresh = () => catalog.read().then((snapshot) => {
       lastCatalogSnapshot = snapshot;
       return snapshot;
     });
-    return pendingRevisions.length ? Promise.all(pendingRevisions).then(readFresh) : readFresh();
+    return readFresh();
   }
 
   let lastCatalogSnapshot;

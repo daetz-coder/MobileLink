@@ -96,3 +96,21 @@ test("a late invalidated read cannot replace a newer catalog or publish reverse 
   assert.deepEqual(await read, latest);
   assert.deepEqual(catalog.since(latest.snapshotSequence),[]);
 });
+
+test("cold catalog starts all providers together and coalesces concurrent reads",async t=>{
+  const {createCatalogSync}=await import("../bridge/native-host/catalog.mjs");
+  const gate=Promise.withResolvers();
+  const started=[];
+  const source=id=>({revision:()=>1,onCatalogChange(){},async catalog(){
+    started.push(id);await gate.promise;
+    return {threads:[{id,updatedAt:"2026-12-01"}],projects:[]};
+  }});
+  const sync=createCatalogSync({openDesktop:()=>({close(){}}),requestSources:new Map(),
+    readCatalogShell:source("codex").catalog,claude:source("claude"),antigravity:source("ag"),gemini:source("gemini")});
+  t.after(()=>sync.close());
+  const first=sync.readCatalog(),second=sync.readCatalog();
+  assert.deepEqual(started.sort(),["ag","claude","codex","gemini"]);
+  gate.resolve();
+  assert.equal((await first).threads.length,4);
+  assert.equal(await second,await first);
+});
