@@ -3,6 +3,7 @@ package expo.modules.t3nativecontrols
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -41,6 +42,12 @@ class T3NativeControlsModule : Module() {
       val controller = WindowCompat.getInsetsController(window, window.decorView)
       controller.isAppearanceLightNavigationBars = light
     }.runOnQueue(Queues.MAIN)
+
+    // A hotspot handoff can keep the same transport type and IP address.
+    Function("activeNetworkHandle") {
+      val manager = appContext.reactContext?.getSystemService(ConnectivityManager::class.java)
+      manager?.activeNetwork?.networkHandle?.toString()
+    }
 
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")

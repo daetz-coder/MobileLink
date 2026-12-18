@@ -11,7 +11,9 @@ import * as Stream from "effect/Stream";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
-import {flushListeners} from "./background-sync-cache";
+import { requireOptionalNativeModule } from "expo";
+import { trackNetworkPath } from "./network-path";
+import { flushListeners } from "./background-sync-cache";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
@@ -77,26 +79,38 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       let active = true;
-      let previous: Network.NetworkStateType | undefined;
+      const native = requireOptionalNativeModule<{ activeNetworkHandle?: () => string | null }>(
+        "T3NativeControls",
+      );
+      const changed = trackNetworkPath();
+      let observed = false;
       const record = (state: Network.NetworkState) => {
-        const type = state.isConnected === true ? state.type : undefined;
-        if (previous !== undefined && type !== undefined && type !== previous) {
-          Queue.offerUnsafe(queue, "network-changed");
+        if (!active || state.isConnected !== true) return;
+        observed = true;
+        let handle: string | null = null;
+        try {
+          handle = native?.activeNetworkHandle?.() ?? null;
+        } catch {
+          /* Fall back to type. */
         }
-        previous = type ?? previous;
+        if (changed(state.type, handle)) Queue.offerUnsafe(queue, "network-changed");
       };
-      // Seed the current type: the listener reports only changes and would miss the first move.
       void Network.getNetworkStateAsync()
         .then((state) => {
-          if (active && previous === undefined && state.isConnected === true) {
-            previous = state.type;
-          }
+          if (!observed) record(state);
         })
-        .catch(() => undefined);
+        .catch(() => {});
+      const foreground = AppState.addEventListener("change", (state) => {
+        if (state === "active")
+          void Network.getNetworkStateAsync()
+            .then(record)
+            .catch(() => {});
+      });
       const subscription = Network.addNetworkStateListener(record);
       return {
         remove: () => {
           active = false;
+          foreground.remove();
           subscription.remove();
         },
       };
