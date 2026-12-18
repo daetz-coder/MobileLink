@@ -293,8 +293,12 @@ const makeAvailable = Effect.gen(function* () {
     if (key === undefined) warm.clear();
     else warm.delete(key);
   };
-  yield* Effect.tryPromise({ try: trim, catch: databaseError("clear-cache-kind") }).pipe(
+  // Do not scan every cached conversation before loading preferences or the first catalog.
+  nextTrim = timestamp() + 5000;
+  yield* Effect.sleep("5 seconds").pipe(
+    Effect.andThen(Effect.tryPromise({ try: trim, catch: databaseError("clear-cache-kind") })),
     Effect.ignore,
+    Effect.forkScoped,
   );
   const preload = (environmentId: EnvironmentId) => {
     if (!policy.preload || started.has(environmentId)) return;
