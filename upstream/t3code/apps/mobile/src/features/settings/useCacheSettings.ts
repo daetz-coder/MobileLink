@@ -19,6 +19,27 @@ function next(values: number[], current: number) {
   return values[(values.indexOf(current) + 1) % values.length]!;
 }
 
+async function accessCache(action?: "images" | "pages" | "all" | CachePolicy) {
+  if (action === "images" || action === "all")
+    await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
+  return runtime.runPromise(
+    Effect.gen(function* () {
+      const db = yield* MobileDatabase;
+      if (action === "all") yield* db.clearAllCaches;
+      if (action === "pages") {
+        for (const row of yield* db.inspectCaches) {
+          if (row.kind === "history" || row.kind === "reading")
+            yield* db.clearCacheKind(row.environmentId, row.kind);
+        }
+      }
+      const config = db.policy
+        ? yield* db.policy(typeof action === "object" ? action : undefined)
+        : defaultCachePolicy;
+      return [yield* db.inspectCaches, config] as const;
+    }),
+  );
+}
+
 export function useCacheSettings() {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
@@ -30,32 +51,14 @@ export function useCacheSettings() {
     if (busy) return;
     setBusy(true);
     try {
-      if (action === "images" || action === "all")
-        await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
-      const [summary, config] = await runtime.runPromise(
-        Effect.gen(function* () {
-          const db = yield* MobileDatabase;
-          if (action === "all") yield* db.clearAllCaches;
-          if (action === "pages") {
-            for (const row of yield* db.inspectCaches) {
-              if (row.kind === "history" || row.kind === "reading")
-                yield* db.clearCacheKind(row.environmentId, row.kind);
-            }
-          }
-          const config = db.policy
-            ? yield* db.policy(typeof action === "object" ? action : undefined)
-            : defaultCachePolicy;
-          return [yield* db.inspectCaches, config] as const;
-        }),
-      );
+      const [summary, config] = await accessCache(action);
       setEntries(summary);
       setPolicy(config);
       setLoaded(true);
     } catch {
       Alert.alert(gt("Could not access the local cache"));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   const stat = (kind?: ClientCacheKind) =>
     entries.filter((row) => !kind || row.kind === kind).reduce((n, row) => n + row.payloadBytes, 0);
