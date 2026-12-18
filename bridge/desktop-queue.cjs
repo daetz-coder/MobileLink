@@ -153,6 +153,7 @@ function createDesktopQueue({
 } = {}) {
   const mutations = new Map();
   const countCache = new Map();
+  let backgroundCounts, closed = false;
   const idleCountTtlMs = 20_000;
   let legacyCache, settingsDatabase, settingsStatement, sqliteCache;
 
@@ -323,16 +324,20 @@ function createDesktopQueue({
     },
     invalidate,
     list: (threadId) => list(threadId),
-    async counts(threadIds, { activeIds } = {}) {
+    async counts(threadIds, { activeIds, onDeferredCounts } = {}) {
       const legacy = await legacyQueue();
       const counts = new Map();
       const now = Date.now();
-      const toQuery = [];
+      const toQuery = [], deferred = [];
       if (activeIds instanceof Set) {
         for (const threadId of threadIds) {
           const cached = countCache.get(threadId);
           if (activeIds.has(threadId) || !cached || cached.count > 0 || now - cached.at >= idleCountTtlMs) {
-            toQuery.push(threadId);
+            if (onDeferredCounts && toQuery.length >= 12 && !activeIds.has(threadId) && !cached?.count) {
+              deferred.push(threadId);
+              const legacyCount = legacyItems(legacy, threadId).length;
+              if (legacyCount) counts.set(threadId, legacyCount);
+            } else toQuery.push(threadId);
           } else {
             const legacyCount = legacyItems(legacy, threadId).length;
             if (legacyCount) counts.set(threadId, legacyCount);
@@ -354,6 +359,25 @@ function createDesktopQueue({
             countCache.set(threadId, { count: 0, at: Date.now() });
           }
         }));
+      }
+      // Fill cold, older badges off the critical path. Never mutate a returned count map.
+      if (deferred.length && !backgroundCounts && !closed) {
+        backgroundCounts = (async () => {
+          let changed = false;
+          for (let i = 0; i < deferred.length && !closed; i += 6) {
+            await Promise.all(deferred.slice(i, i + 6).map(async id => {
+              const prior = countCache.get(id);
+              try {
+                const count = (await list(id, legacy)).length;
+                if (countCache.get(id) !== prior || closed) return;
+                countCache.set(id, { count, at: Date.now() });
+                if (countCache.size > 1024) countCache.delete(countCache.keys().next().value);
+                if (count !== (counts.get(id) ?? 0)) changed = true;
+              } catch { /* A later catalog poll retries unavailable threads. */ }
+            }));
+          }
+          if (changed && !closed) onDeferredCounts();
+        })().finally(() => { backgroundCounts = undefined; });
       }
       return counts;
     },
@@ -394,6 +418,7 @@ function createDesktopQueue({
       }
     },
     close() {
+      closed = true;
       if (settingsDatabase) {
         try { settingsDatabase.close(); } catch {}
         settingsDatabase = undefined;

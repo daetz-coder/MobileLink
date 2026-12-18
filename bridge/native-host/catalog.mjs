@@ -87,7 +87,10 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
       if (scanDesktopAfter === undefined) scanDesktopAfter = now + 20_000;
       else if (!indexed) scanDesktopAfter = now + 60_000;
       const [snapshot, geminiCatalog] = await Promise.all([
-        readCatalogShell(client, false, { indexed }),
+        readCatalogShell(client, false, { indexed, onDeferredCounts() {
+          catalog.invalidate();
+          refreshCatalogWatchers();
+        } }),
         loadSource(gemini, lastGeminiCatalog),
         claudeCatalogRead,
         antigravityCatalogRead,

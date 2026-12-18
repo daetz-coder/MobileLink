@@ -455,3 +455,23 @@ test("a null legacy queue state is treated as empty", async (t) => {
   });
   assert.deepEqual(await queue.list("thread-1"), []);
 });
+
+test("cold catalog does not await older idle queue badges and refreshes when they arrive",async t=>{
+  const root=await mkdtemp(join(tmpdir(),"ml-counts-"));
+  const gate=Promise.withResolvers(), notified=Promise.withResolvers();
+  const ids=Array.from({length:16},(_,i)=>String(i));
+  const queue=createDesktopQueue({statePath:join(root,"state"),submissionsPath:join(root,"q"),
+    client:{async request(_, {threadId}){
+      if(threadId==="13") await gate.promise;
+      return {data:["13","15"].includes(threadId)?[{id:threadId,input:[{type:"text",text:"ok"}]}]:[]};
+    }}});
+  t.after(async()=>{queue.close();await rm(root,{recursive:true,force:true});});
+  const options={activeIds:new Set(["15"]),onDeferredCounts:notified.resolve};
+  const first=await queue.counts(ids,options);
+  assert.equal(first.get("15"),1);
+  assert.equal(first.has("13"),false);
+  gate.resolve();
+  await notified.promise;
+  assert.equal((await queue.counts(ids,options)).get("13"),1);
+  assert.equal(first.has("13"),false);
+});

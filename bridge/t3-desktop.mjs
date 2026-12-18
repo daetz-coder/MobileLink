@@ -271,7 +271,7 @@ async function applyActiveSubagentCounts(client, threads) {
   }
 }
 
-export async function shellSnapshot(client, archived = false, defaultModel, queue, { indexed = false } = {}) {
+export async function shellSnapshot(client, archived = false, defaultModel, queue, { indexed = false, onDeferredCounts } = {}) {
   const threads = [],
     projects = new Map();
   let cursor;
@@ -362,7 +362,7 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
   }
   await Promise.all([
     !archived && threads.length > 0 && applyActiveSubagentCounts(client, threads).catch(() => {}),
-    queue?.counts(threads.map(thread => thread.id), { activeIds: activeQueueIds }).then(counts => {
+    queue?.counts(threads.map(thread => thread.id), { activeIds: activeQueueIds, onDeferredCounts }).then(counts => {
       for (const thread of threads) {
         const count = counts.get(thread.id);
         if (count !== undefined) thread.queuedMessageCount = count;
