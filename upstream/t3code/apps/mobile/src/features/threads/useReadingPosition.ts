@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { runtime } from "../../lib/runtime";
 import { MobileDatabase, cacheStats } from "../../persistence/mobile-database";
-import type { ThreadFeedHistoryControls } from "./ThreadFeed";
+
 
 type Position = { id: string; offset: number; tail?: string; distance?: number };
 export function useReadingPosition(input: {
@@ -13,7 +13,12 @@ export function useReadingPosition(input: {
   ready: boolean;
   rendered: boolean;
   explicitJump: boolean;
-  history: ThreadFeedHistoryControls | undefined;
+  history: {
+    readonly cursor?: string | null;
+    readonly loading: boolean;
+    readonly error: string | null;
+    readonly onLoadEarlier: () => void;
+  } | undefined;
   rows: readonly { id: string }[];
   scroll: (index: number, position: Position) => void;
 }) {
