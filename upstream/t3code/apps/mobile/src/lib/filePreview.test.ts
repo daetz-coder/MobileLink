@@ -65,6 +65,10 @@ const audio = vi.hoisted(() => ({
   navigate: vi.fn(),
   query: vi.fn(),
 }));
+vi.mock("../features/threads/useReadingPosition", () => ({
+  useReadingPosition: () => ({ cancel: vi.fn(), save: vi.fn() }),
+}));
+
 vi.mock("expo-audio", () => ({
   AudioModule: { setAudioSessionOwner: audio.setSessionOwner },
   useAudioPlayer: () => audio.player,
