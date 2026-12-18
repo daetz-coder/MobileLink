@@ -105,14 +105,18 @@ let shuttingDown = false
 function shutdown(){
   if(shuttingDown) return
   shuttingDown = true
-  const fingerprints = upgradeNative.close?.()
+  upgradeNative.close?.()
   uploads.close?.()
   claude?.close?.()
   antigravity?.close?.()
   const workspaceWrites = gemini?.close?.()
   queueConnection?.close?.()
   desktopQueue.close?.()
-  server.close(()=>{void Promise.allSettled([fingerprints, workspaceWrites]).then(()=>process.exit(0))})
+  server.close(() => {
+    // An HTTP detail request can record a fingerprint while the server drains.
+    void Promise.allSettled([upgradeNative.flushFingerprints(), workspaceWrites])
+      .then(() => process.exit(0))
+  })
   setTimeout(()=>process.exit(0),3000).unref()
 }
 process.once('SIGTERM',shutdown)

@@ -160,6 +160,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   const upgrade = rpc.upgrade;
   upgrade.refreshUsageAccounts = usage.refreshUsageAccounts;
   upgrade.warmCatalog = catalogs.readCatalog;
+  upgrade.flushFingerprints = host.flushFingerprints;
   upgrade.close = () => {
     rpc.close();
     const flushed = host.flushFingerprints();

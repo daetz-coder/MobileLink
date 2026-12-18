@@ -92,3 +92,43 @@ test("history page hints are scoped to the thread and never store item bodies",a
   assert.equal(views.pageForItem("one","one:item:1"),"older");
   assert.equal(views.pageForItem("two","one:item:1"),undefined);
 });
+
+test("the shutdown flush saves a fingerprint from an in-flight detail request", { timeout: 3000 }, async (t) => {
+  const { mkdtemp, readFile, rm } = require("node:fs/promises");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const { Hono } = require("hono");
+  const { installNativeHost } = await import("../bridge/t3-connection.mjs");
+  const state = await mkdtemp(join(tmpdir(), "ml-shutdown-"));
+  t.after(() => rm(state, { recursive: true, force: true }));
+
+  const threadId = "claude:fixture";
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const app = new Hono();
+  const upgrade = installNativeHost(app, {
+    key: "test",
+    state,
+    openDesktop: () => ({ close() {} }),
+    claude: {
+      providerInfo: () => ({ instanceId: "claudeAgent" }),
+      onCatalogChange: () => () => {},
+      async detail() {
+        started.resolve();
+        return finish.promise;
+      },
+    },
+  });
+
+  const response = app.request("/api/orchestration/threads/" + threadId + "/bounded");
+  await started.promise;
+  await upgrade.close();
+  finish.resolve(snapshot(threadId, "completed"));
+  assert.equal((await response).status, 200);
+  await upgrade.flushFingerprints();
+
+  const records = JSON.parse(await readFile(join(state, "detail-fingerprints-v1.json"), "utf8"));
+  assert.equal(records.length, 1);
+  assert.equal(records[0][0], 1);
+  assert.match(records[0][1], /^[a-f0-9]{64}$/);
+});
