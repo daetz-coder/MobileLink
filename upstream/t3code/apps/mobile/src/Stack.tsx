@@ -1,4 +1,3 @@
-import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { createWorkspaceStackNavigator } from "./features/layout/createWorkspaceStackNavigator";
 import {
   createPathConfigForStaticNavigation,
@@ -9,7 +8,7 @@ import {
 } from "@react-navigation/native";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
+import { createElement, type ComponentType, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -29,33 +28,13 @@ import {
   RenderFailureView,
   type RenderFailureProps,
 } from "./components/RenderErrorBoundary";
-import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
-import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
+
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
 import {
   HardwareKeyboardCommandOverlay,
   HardwareKeyboardCommandProvider,
 } from "./features/keyboard/HardwareKeyboardCommandProvider";
-import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
-import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
-import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
-import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
-import { ThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
-import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
-import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
-import { ExistingThreadSettingsRouteScreen } from "./features/threads/ThreadSettingsSheet";
-import { NewTaskProjectRouteScreen } from "./features/threads/NewTaskRouteScreen";
-import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
-import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
-import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
-import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
-import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
-import {
-  SettingsOpenSourceLicenseRouteScreen,
-  SettingsOpenSourceLicensesRouteScreen,
-} from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
-import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
-import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
@@ -69,6 +48,140 @@ import { deriveLayout } from "./lib/layout";
 import { useNativeLayoutMetrics } from "./native/native-layout-metrics";
 import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
+
+// Static navigation inspects route types during startup. Only evaluate the screen on first use.
+function deferredRoute<Props extends object>(load: () => ComponentType<Props>) {
+  return function DeferredRoute(props: Props) {
+    return createElement(load(), props);
+  };
+}
+
+const McpAppFullscreenScreen = deferredRoute(
+  () =>
+    (
+      require("./features/threads/McpAppFullscreenScreen") as typeof import("./features/threads/McpAppFullscreenScreen")
+    ).McpAppFullscreenScreen,
+);
+const ArchivedThreadsRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/archive/ArchivedThreadsRouteScreen") as typeof import("./features/archive/ArchivedThreadsRouteScreen")
+    ).ArchivedThreadsRouteScreen,
+);
+const AttachmentFileScreen = deferredRoute(
+  () =>
+    (
+      require("./features/files/AttachmentFileScreen") as typeof import("./features/files/AttachmentFileScreen")
+    ).AttachmentFileScreen,
+);
+const ThreadAgentsSheet = deferredRoute(
+  () =>
+    (
+      require("./features/threads/ThreadAgentsSheet") as typeof import("./features/threads/ThreadAgentsSheet")
+    ).ThreadAgentsSheet,
+);
+const LinkedThreadSheet = deferredRoute(
+  () =>
+    (
+      require("./features/threads/LinkedThreadSheet") as typeof import("./features/threads/LinkedThreadSheet")
+    ).LinkedThreadSheet,
+);
+const ThreadBackgroundWorkSheet = deferredRoute(
+  () =>
+    (
+      require("./features/threads/ThreadBackgroundWorkSheet") as typeof import("./features/threads/ThreadBackgroundWorkSheet")
+    ).ThreadBackgroundWorkSheet,
+);
+const ThreadQueueSheet = deferredRoute(
+  () =>
+    (
+      require("./features/threads/ThreadQueueControl") as typeof import("./features/threads/ThreadQueueControl")
+    ).ThreadQueueSheet,
+);
+const ThreadRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/threads/ThreadRouteScreen") as typeof import("./features/threads/ThreadRouteScreen")
+    ).ThreadRouteScreen,
+);
+const ConnectionsRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/connection/ConnectionsRouteScreen") as typeof import("./features/connection/ConnectionsRouteScreen")
+    ).ConnectionsRouteScreen,
+);
+const ConnectionsNewRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/connection/ConnectionsNewRouteScreen") as typeof import("./features/connection/ConnectionsNewRouteScreen")
+    ).ConnectionsNewRouteScreen,
+);
+const ExistingThreadSettingsRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/threads/ThreadSettingsSheet") as typeof import("./features/threads/ThreadSettingsSheet")
+    ).ExistingThreadSettingsRouteScreen,
+);
+const NewTaskProjectRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/threads/NewTaskRouteScreen") as typeof import("./features/threads/NewTaskRouteScreen")
+    ).NewTaskProjectRouteScreen,
+);
+const SettingsAppearanceRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/settings/SettingsAppearanceRouteScreen") as typeof import("./features/settings/SettingsAppearanceRouteScreen")
+    ).SettingsAppearanceRouteScreen,
+);
+const SettingsEnvironmentsRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/settings/SettingsEnvironmentsRouteScreen") as typeof import("./features/settings/SettingsEnvironmentsRouteScreen")
+    ).SettingsEnvironmentsRouteScreen,
+);
+const SettingsFollowUpRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/settings/SettingsFollowUpRouteScreen") as typeof import("./features/settings/SettingsFollowUpRouteScreen")
+    ).SettingsFollowUpRouteScreen,
+);
+const SettingsLanguageRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/settings/SettingsLanguageRouteScreen") as typeof import("./features/settings/SettingsLanguageRouteScreen")
+    ).SettingsLanguageRouteScreen,
+);
+const SettingsKeyboardRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/settings/SettingsKeyboardRouteScreen") as typeof import("./features/settings/SettingsKeyboardRouteScreen")
+    ).SettingsKeyboardRouteScreen,
+);
+const SettingsOpenSourceLicenseRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/settings/SettingsOpenSourceLicensesRouteScreen") as typeof import("./features/settings/SettingsOpenSourceLicensesRouteScreen")
+    ).SettingsOpenSourceLicenseRouteScreen,
+);
+const SettingsOpenSourceLicensesRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/settings/SettingsOpenSourceLicensesRouteScreen") as typeof import("./features/settings/SettingsOpenSourceLicensesRouteScreen")
+    ).SettingsOpenSourceLicensesRouteScreen,
+);
+const SettingsProjectGroupingRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/settings/SettingsProjectGroupingRouteScreen") as typeof import("./features/settings/SettingsProjectGroupingRouteScreen")
+    ).SettingsProjectGroupingRouteScreen,
+);
+const UsageRouteScreen = deferredRoute(
+  () =>
+    (
+      require("./features/usage/UsageRouteScreen") as typeof import("./features/usage/UsageRouteScreen")
+    ).UsageRouteScreen,
+);
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
 
