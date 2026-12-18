@@ -11,6 +11,20 @@ const metroWorkers = Number.parseInt(process.env.MOBILELINK_METRO_WORKERS ?? "2"
 if (Number.isInteger(metroWorkers) && metroWorkers > 0) {
   config.maxWorkers = metroWorkers;
 }
+// Defer evaluating unused screens and native adapters until their first use.
+// Keep the entry module eager so polyfills and app registration stay ordered.
+const defaultOptions = config.transformer.getTransformOptions;
+config.transformer.getTransformOptions = async (entries, options, dependencies) => {
+  const base = await defaultOptions(entries, options, dependencies);
+  if (options.dev || options.platform !== "android") return base;
+  return {
+    ...base,
+    transform: {
+      ...base.transform,
+      inlineRequires: { blockList: Object.fromEntries(entries.map((file) => [file, true])) },
+    },
+  };
+};
 const workspaceRoot = path.resolve(__dirname, "../..");
 const generatedLicenseModuleRoot = path.join(__dirname, ".generated", "third-party-licenses");
 const licenseGeneratorSource = path.join(
