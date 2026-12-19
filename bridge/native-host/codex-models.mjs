@@ -46,8 +46,11 @@ export function createCodexModels() {
         (requested !== undefined && !options?.some((option) => option.id === requested))) {
       throw Error("The selected Codex model or reasoning effort is unavailable.");
     }
-    // Null or omitted effort leaves the native setting in place, so request the advertised default explicitly.
-    const effort = requested ?? options?.find((option) => option.isDefault)?.id;
+    // A settings change resets to the model's default effort; a message dispatch
+    // with no chosen effort keeps the user's native Codex reasoning setting.
+    const effort = command.type === "thread.model-selection.set"
+      ? requested ?? options?.find((option) => option.isDefault)?.id
+      : requested;
     return { ...command, modelSelection: {
       ...selection, model: model.slug,
       options: effort === undefined ? [] : [{ id: "reasoningEffort", value: effort }],

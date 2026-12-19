@@ -90,3 +90,63 @@ test("abandoned uploads expire while sent attachments are retained", async (t) =
   assert.equal(textRes.status, 204);
   uploads.close();
 });
+
+function makePng(width, height) {
+  const zlib = require("node:zlib");
+  const stride = width * 3 + 1;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const offset = y * stride + 1 + x * 3;
+      raw[offset] = x & 0xff;
+      raw[offset + 1] = y & 0xff;
+      raw[offset + 2] = (x + y) & 0xff;
+    }
+  }
+  const chunk = (type, data) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", zlib.deflateSync(raw, { level: 1 })),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+test("oversized images are downscaled before Codex reads them", { skip: process.platform !== "darwin" }, async (t) => {
+  const { readFile } = require("node:fs/promises");
+  const { installThreadUploads } = await import("../bridge/thread-uploads.mjs");
+  const state = await mkdtemp(join(tmpdir(), "mobilelink-image-"));
+  t.after(() => rm(state, { force: true, recursive: true }));
+  const app = new Hono();
+  const uploads = installThreadUploads(app, state, "test");
+  const body = makePng(1800, 900);
+  const input = { type: "image", name: "screenshot.png", mimeType: "image/png", sizeBytes: body.length };
+  const created = uploads.create(input);
+  const response = await app.request(created.relativeUrl, {
+    method: "POST", body, headers: { "content-type": "image/png" },
+  });
+  assert.equal(response.status, 204);
+
+  const prepared = await uploads.inputs([{ ...input, id: created.attachmentId }]);
+  const original = await uploads.resolve(created.attachmentId);
+  const path = prepared.images[0].path;
+  assert.notEqual(path, original.target);
+  const downscaled = await readFile(path);
+  assert.equal(downscaled.readUInt32BE(16), 1536);
+  assert.equal(downscaled.readUInt32BE(20), 768);
+  const cached = await uploads.inputs([{ ...input, id: created.attachmentId }]);
+  assert.equal(cached.images[0].path, path);
+  uploads.close();
+});

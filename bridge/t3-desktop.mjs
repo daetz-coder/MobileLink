@@ -792,7 +792,13 @@ export async function dispatch(client, queue, c, attachments) {
     ];
     if (!input.length) throw Error("Message is empty.");
     const mode = c.dispatchMode?.type;
-    const latestTurn = async () => (await client.call("thread/turns/list", { threadId, limit: 1 })).data[0];
+    const latestTurn = async () => (await client.call("thread/turns/list", { threadId, limit: 1 }))?.data?.[0];
+    // A retry can follow a lost response for a turn the daemon already started.
+    const messageInTurn = (turn) => typeof c.messageId === "string" && c.messageId.length > 0 &&
+      Array.isArray(turn?.items) && turn.items.some(
+        (item) => item?.type === "userMessage" &&
+          (item.clientId === c.messageId || item.id === c.messageId),
+      );
     const effort = c.modelSelection?.options?.find((option) => option.id === "reasoningEffort")?.value;
     const startMessage = async () => {
       await client.call("turn/start", {
@@ -818,16 +824,19 @@ export async function dispatch(client, queue, c, attachments) {
       if (!["steer_active", "restart_active", "start_immediately"].includes(mode))
         throw Error("Unsupported delivery mode: " + (mode ?? "missing"));
       await client.call("thread/resume", { threadId, excludeTurns: true });
-      if (c.dispatchMode?.type === "steer_active")
+      if (c.dispatchMode?.type === "steer_active") {
+        if (messageInTurn(await latestTurn())) return;
         await client.call("turn/steer", {
           threadId,
           expectedTurnId: c.dispatchMode.targetRunId,
           clientUserMessageId: c.messageId,
           input,
         });
+      }
       else if (c.dispatchMode?.type === "restart_active") {
         const target = c.dispatchMode.targetRunId;
         const current = await latestTurn();
+        if (messageInTurn(current)) return;
         if (current?.status !== "inProgress" || current.id !== target) throw Error("The running turn has changed.");
         await client.call("turn/interrupt", { threadId, turnId: target });
         const deadline = Date.now() + 15_000;
@@ -841,9 +850,9 @@ export async function dispatch(client, queue, c, attachments) {
         await startMessage();
       } else if (c.dispatchMode?.type === "start_immediately") {
         if (c.deliveryIntent === "steer") {
-          const active = (await client.call("thread/turns/list", { threadId, limit: 1 })).data.find(
-            (t) => t.status === "inProgress",
-          );
+          const latest = await latestTurn();
+          if (messageInTurn(latest)) return;
+          const active = latest?.status === "inProgress" ? latest : undefined;
           if (!active) throw Error("The turn has ended. Send a new message instead.");
           await client.call("turn/steer", {
             threadId, expectedTurnId: active.id, clientUserMessageId: c.messageId, input,
@@ -851,8 +860,9 @@ export async function dispatch(client, queue, c, attachments) {
         } else {
           if (c.deliveryIntent === "restart") {
             const latest = await latestTurn();
+            if (messageInTurn(latest)) return;
             if (latest?.status === "inProgress") throw Error("Stop the running turn before retrying.");
-          }
+          } else if (messageInTurn(await latestTurn())) return;
           await startMessage();
         }
       } else throw Error("Unsupported delivery mode: " + (c.dispatchMode?.type ?? "missing"));

@@ -1,13 +1,18 @@
+import { execFile } from "node:child_process";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
 
+const execFileAsync = promisify(execFile);
 const attachmentId = /^ml-upload-[a-f0-9-]{36}$/;
 const mimePattern = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const downscalableImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
+const imageMaxEdge = 1536;
 const imageLimit = 10 * 1024 * 1024;
 const fileLimit = 50 * 1024 * 1024;
 
@@ -20,6 +25,44 @@ export function installThreadUploads(app, state, key) {
     const extension = extname(name);
     return join(folder(id), "content" + (/^\.[a-z0-9]{1,12}$/i.test(extension) ? extension : ""));
   };
+
+  // Every request in a thread re-sends its images, so oversized originals are
+  // downscaled once per upload before Codex reads them.
+  async function downscaledImage(asset) {
+    if (!downscalableImageTypes.has(asset.mimeType)) return asset.target;
+    const extension = extname(asset.target);
+    const output = join(folder(asset.id), `downscaled-${imageMaxEdge}${extension}`);
+    try {
+      const { stdout } = await execFileAsync(
+        "sips", ["-g", "pixelWidth", "-g", "pixelHeight", asset.target], { timeout: 10_000 },
+      );
+      const width = Number(/pixelWidth:\s*(\d+)/.exec(stdout)?.[1]);
+      const height = Number(/pixelHeight:\s*(\d+)/.exec(stdout)?.[1]);
+      if (!Number.isFinite(width) || !Number.isFinite(height) || Math.max(width, height) <= imageMaxEdge)
+        return asset.target;
+      const [sourceInfo, cached] = await Promise.all([
+        stat(asset.target), stat(output).catch(() => null),
+      ]);
+      if (cached?.isFile() && cached.size > 0 && cached.mtimeMs >= sourceInfo.mtimeMs) return output;
+      const temporary = join(folder(asset.id), `downscale-${randomUUID()}${extension}`);
+      try {
+        await execFileAsync(
+          "sips", ["-Z", String(imageMaxEdge), "-s", "formatOptions", "82", asset.target, "--out", temporary],
+          { timeout: 20_000 },
+        );
+        const rendered = await stat(temporary);
+        if (!rendered.isFile() || rendered.size === 0) throw Error("Downscaled image is empty");
+        await rename(temporary, output);
+      } catch (error) {
+        await unlink(temporary).catch(() => {});
+        throw error;
+      }
+      return output;
+    } catch (error) {
+      console.warn("[thread-uploads] could not downscale image:", error.message);
+      return asset.target;
+    }
+  }
 
   function create(input) {
     const { name, mimeType, sizeBytes } = input ?? {};
@@ -163,7 +206,7 @@ export function installThreadUploads(app, state, key) {
             // Matches PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES in packages/contracts,
             // which is what the phone validates against before uploading.
             if (imageBytes > 80 * 1024 * 1024) throw Error("Images exceed the combined size limit.");
-            images.push({ name: asset.name, path: asset.target, mimeType: asset.mimeType });
+            images.push({ name: asset.name, path: await downscaledImage(asset), mimeType: asset.mimeType });
           }
         }
         for (const id of locked) {

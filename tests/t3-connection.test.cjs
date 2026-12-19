@@ -234,7 +234,8 @@ test("the mobile host saves the requested Codex effort and resets it to the sele
   assert.deepEqual(applied, [
     ["thread/settings/update", { threadId, model: "alternative", effort: "high" }],
     ["thread/settings/update", { threadId, model: "alternative", effort: "low" }],
-    ["turn/start", { threadId, model: "alternative", effort: "low", clientUserMessageId: messageId,
+    ["thread/turns/list", { threadId, limit: 1 }],
+    ["turn/start", { threadId, model: "alternative", clientUserMessageId: messageId,
       input: [{ type: "text", text: "ok" }] }],
   ]);
 });

@@ -19,6 +19,10 @@ export function createRpcSocket(host) {
     compactSnapshot, shell, detail, environment, auth, takeTicket,
   } = host;
   let probeInFlight;
+  // A response can be lost after the Mac accepted a dispatch command. Replay
+  // the accepted result for a repeated commandId instead of running it again.
+  const commandReceipts = new Map();
+  const maxCommandReceipts = 512;
   function probeGemini() {
     if (!gemini) return;
     return probeInFlight ??= Promise.resolve().then(() => gemini.probe())
@@ -605,72 +609,98 @@ export function createRpcSocket(host) {
             return result(id, { item: null });
           }
           case "orchestration.dispatchCommand": {
-            const command = payload.type === "message.dispatch" && payload.context?.records?.length
-              ? { ...payload, text: withMobileContext(payload.text, payload.context.records), context: undefined }
-              : payload;
-            if (command.type === "thread.visit") {
-              visits?.record(command.threadId, command.visitedAt);
-              catalog.invalidate?.();
-              refreshCatalogWatchers?.();
-              for (const notify of detailWatchers.get(command.threadId) ?? []) notify();
-              return result(id, { sequence: nextSequence() });
+            const commandId = payload.type === "message.dispatch" &&
+              typeof payload.commandId === "string" && payload.commandId ? payload.commandId : null;
+            const previousReceipt = commandId && commandReceipts.get(commandId);
+            if (previousReceipt) {
+              const outcome = await previousReceipt;
+              if (!outcome.ok) throw outcome.error;
+              return result(id, outcome.value);
             }
-            const attachments = command.type === "message.dispatch" && uploads
-              ? await uploads.inputs(payload.attachments)
-              : undefined;
-            if (isBridgeThread(payload.threadId)) {
-              const bridge = bridgeFor(payload.threadId);
-              if (!bridge) throw Error("Chat bridge is unavailable");
-              await bridge.dispatch(command, attachments);
-              for (const notify of catalogWatchers) notify();
-            } else if (payload.type === "runtime-request.respond") {
-              const source = requests.has(payload.threadId, payload.requestId)
-                ? requests
-                : [...requestSources.keys()].find((candidate) =>
-                    candidate.has(payload.threadId, payload.requestId),
-                  ) ?? requests;
-              const targetConnection = requestSources.get(source);
-              if (!targetConnection) throw Error("This request has already closed.");
-              source.respond(targetConnection, payload);
-              for (const candidate of requestSources.keys()) {
-                if (candidate.has(payload.threadId, payload.requestId)) {
-                  candidate.observe({ method: "serverRequest/resolved", params: { requestId: payload.requestId } });
+            const run = (async () => {
+              const command = payload.type === "message.dispatch" && payload.context?.records?.length
+                ? { ...payload, text: withMobileContext(payload.text, payload.context.records), context: undefined }
+                : payload;
+              if (command.type === "thread.visit") {
+                visits?.record(command.threadId, command.visitedAt);
+                catalog.invalidate?.();
+                refreshCatalogWatchers?.();
+                for (const notify of detailWatchers.get(command.threadId) ?? []) notify();
+                return { sequence: nextSequence() };
+              }
+              const attachments = command.type === "message.dispatch" && uploads
+                ? await uploads.inputs(payload.attachments)
+                : undefined;
+              if (isBridgeThread(payload.threadId)) {
+                const bridge = bridgeFor(payload.threadId);
+                if (!bridge) throw Error("Chat bridge is unavailable");
+                await bridge.dispatch(command, attachments);
+                for (const notify of catalogWatchers) notify();
+              } else if (payload.type === "runtime-request.respond") {
+                const source = requests.has(payload.threadId, payload.requestId)
+                  ? requests
+                  : [...requestSources.keys()].find((candidate) =>
+                      candidate.has(payload.threadId, payload.requestId),
+                    ) ?? requests;
+                const targetConnection = requestSources.get(source);
+                if (!targetConnection) throw Error("This request has already closed.");
+                source.respond(targetConnection, payload);
+                for (const candidate of requestSources.keys()) {
+                  if (candidate.has(payload.threadId, payload.requestId)) {
+                    candidate.observe({ method: "serverRequest/resolved", params: { requestId: payload.requestId } });
+                  }
+                }
+                refreshRequestWatchers(payload.threadId);
+              }
+              else if (pins && (command.type === "thread.pin" || command.type === "thread.unpin")) {
+                const { thread } = await client.call("thread/read", { threadId: command.threadId, includeTurns: false });
+                if (thread?.id !== command.threadId) throw Error("Conversation is unavailable.");
+                const order = typeof command.orderKey === "string" && command.orderKey.length <= 200 ? command.orderKey : undefined;
+                pins.change(command.threadId, command.type === "thread.pin"
+                  ? { pinnedAt: new Date().toISOString(), ...(order ? { pinOrderKey: order } : {}) }
+                  : null);
+                catalog.invalidate?.();
+                refreshCatalogWatchers?.();
+                for (const notify of detailWatchers.get(command.threadId) ?? []) notify();
+              } else {
+                await dispatch(client, queue, await withCodexModelSettings(client, command), attachments);
+                if (command.type === "thread.delete") {
+                  pins?.change(command.threadId, null);
+                  visits?.clear(command.threadId);
                 }
               }
-              refreshRequestWatchers(payload.threadId);
-            }
-            else if (pins && (command.type === "thread.pin" || command.type === "thread.unpin")) {
-              const { thread } = await client.call("thread/read", { threadId: command.threadId, includeTurns: false });
-              if (thread?.id !== command.threadId) throw Error("Conversation is unavailable.");
-              const order = typeof command.orderKey === "string" && command.orderKey.length <= 200 ? command.orderKey : undefined;
-              pins.change(command.threadId, command.type === "thread.pin"
-                ? { pinnedAt: new Date().toISOString(), ...(order ? { pinOrderKey: order } : {}) }
-                : null);
-              catalog.invalidate?.();
-              refreshCatalogWatchers?.();
-              for (const notify of detailWatchers.get(command.threadId) ?? []) notify();
-            } else {
-              await dispatch(client, queue, await withCodexModelSettings(client, command), attachments);
-              if (command.type === "thread.delete") {
-                pins?.change(command.threadId, null);
-                visits?.clear(command.threadId);
+              const commandThreadId = command.threadId;
+              const affectsWorkspace =
+                command.type === "message.dispatch" ||
+                command.type === "run.interrupt" ||
+                command.type === "thread.turn.start" ||
+                command.type === "thread.turn.interrupt" ||
+                command.type === "thread.stop";
+              for (const s of streams.values()) {
+                if (s.cwd !== undefined) {
+                  if (affectsWorkspace) s.schedule();
+                } else if (!commandThreadId || !s.threadId || s.threadId === commandThreadId) {
+                  s.schedule();
+                }
               }
+              return { sequence: nextSequence() };
+            })();
+            const receipt = run.then(
+              (value) => ({ ok: true, value }),
+              (error) => ({ ok: false, error }),
+            );
+            if (commandId) {
+              commandReceipts.set(commandId, receipt);
+              if (commandReceipts.size > maxCommandReceipts)
+                commandReceipts.delete(commandReceipts.keys().next().value);
+              receipt.then((outcome) => {
+                if (!outcome.ok && commandReceipts.get(commandId) === receipt)
+                  commandReceipts.delete(commandId);
+              });
             }
-            const commandThreadId = command.threadId;
-            const affectsWorkspace =
-              command.type === "message.dispatch" ||
-              command.type === "run.interrupt" ||
-              command.type === "thread.turn.start" ||
-              command.type === "thread.turn.interrupt" ||
-              command.type === "thread.stop";
-            for (const s of streams.values()) {
-              if (s.cwd !== undefined) {
-                if (affectsWorkspace) s.schedule();
-              } else if (!commandThreadId || !s.threadId || s.threadId === commandThreadId) {
-                s.schedule();
-              }
-            }
-            return result(id, { sequence: nextSequence() });
+            const outcome = await receipt;
+            if (!outcome.ok) throw outcome.error;
+            return result(id, outcome.value);
           }
           default:
             throw Error("Unsupported MobileLink RPC: " + tag);

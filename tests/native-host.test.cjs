@@ -479,3 +479,134 @@ try {
   }
 }finally{ws.close();rpc.close();await new Promise(r=>server.close(r))}
 });
+
+function startDispatchServer({ desktop, withCodexModelSettings = async (_client, command) => command, uploads } = {}) {
+  return import("../bridge/native-host/rpc.mjs").then(async ({ createRpcSocket }) => {
+    const rpc = createRpcSocket({
+      takeTicket: () => true, detailWatchers: new Map(), catalogWatchers: new Set(), requestSources: new Map(),
+      refreshRequestWatchers: () => {}, refreshCatalogWatchers: () => {}, bridgeFor: () => null,
+      isBridgeThread: () => false, openDesktop: () => desktop,
+      withCodexModelSettings, uploads,
+      catalog: { since: () => null, invalidate() {} },
+    });
+    const server = createServer();
+    server.on("upgrade", rpc.upgrade);
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws?wsTicket=ticket`);
+    const messages = [];
+    ws.on("message", (raw) => messages.push(JSON.parse(raw)));
+    await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+    return {
+      async exchange(payload, id) {
+        ws.send(JSON.stringify({ _tag: "Request", id, tag: "orchestration.dispatchCommand", payload }));
+        await waitFor(() => messages.some((m) => m._tag === "Exit" && m.requestId === id));
+        return messages.find((m) => m._tag === "Exit" && m.requestId === id).exit;
+      },
+      async close() {
+        ws.close();
+        rpc.close();
+        await new Promise((resolve) => server.close(resolve));
+      },
+    };
+  });
+}
+
+test("a repeated message dispatch commandId replays its accepted result", async () => {
+  const threadId = "44444444-4444-4444-8444-444444444444";
+  const messageId = "55555555-5555-4555-8555-555555555555";
+  const calls = [];
+  const desktop = {
+    async call(method, params) {
+      calls.push([method, params]);
+      if (method === "thread/turns/list") return { data: [] };
+      if (method === "thread/resume" || method === "turn/start") return {};
+      throw Error("unexpected desktop call: " + method);
+    },
+    close() {},
+  };
+  const harness = await startDispatchServer({ desktop });
+  try {
+    const command = {
+      type: "message.dispatch", commandId: "command-1", messageId, threadId, text: "hello",
+      dispatchMode: { type: "start_immediately" },
+    };
+    const first = await harness.exchange(command, "send-1");
+    const second = await harness.exchange(command, "send-2");
+    assert.equal(first._tag, "Success");
+    assert.equal(second._tag, "Success");
+    assert.deepEqual(first.value, second.value);
+    assert.equal(calls.filter(([method]) => method === "turn/start").length, 1);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a failed dispatch command can be retried with the same commandId", async () => {
+  const threadId = "46464646-4646-4646-8464-646464646464";
+  const messageId = "57575757-5757-4575-8575-575757575757";
+  let attempts = 0;
+  const desktop = {
+    async call(method) {
+      if (method === "thread/turns/list") return { data: [] };
+      if (method === "thread/resume") return {};
+      if (method === "turn/start") {
+        attempts += 1;
+        if (attempts === 1) throw Error("desktop unavailable");
+        return {};
+      }
+      throw Error("unexpected desktop call: " + method);
+    },
+    close() {},
+  };
+  const harness = await startDispatchServer({ desktop });
+  try {
+    const command = {
+      type: "message.dispatch", commandId: "command-retry", messageId, threadId, text: "hello",
+      dispatchMode: { type: "start_immediately" },
+    };
+    const failed = await harness.exchange(command, "send-1");
+    const retried = await harness.exchange(command, "send-2");
+    assert.equal(failed._tag, "Failure");
+    assert.equal(retried._tag, "Success");
+    assert.equal(attempts, 2);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a retry with a new commandId does not start a turn whose message already exists", async () => {
+  const threadId = "48484848-4848-4848-8484-848484848484";
+  const messageId = "59595959-5959-4959-8959-595959595959";
+  const turns = [];
+  const calls = [];
+  const desktop = {
+    async call(method, params) {
+      calls.push(method);
+      if (method === "thread/resume") return {};
+      if (method === "thread/turns/list") return { data: turns.slice(-1) };
+      if (method === "turn/start") {
+        turns.push({
+          id: "turn-1", status: "inProgress",
+          items: [{ type: "userMessage", id: "item-1", clientId: params.clientUserMessageId }],
+        });
+        return {};
+      }
+      throw Error("unexpected desktop call: " + method);
+    },
+    close() {},
+  };
+  const harness = await startDispatchServer({ desktop });
+  try {
+    const command = {
+      type: "message.dispatch", commandId: "command-a", messageId, threadId, text: "hello",
+      dispatchMode: { type: "start_immediately" },
+    };
+    const first = await harness.exchange(command, "send-1");
+    const second = await harness.exchange({ ...command, commandId: "command-b" }, "send-2");
+    assert.equal(first._tag, "Success");
+    assert.equal(second._tag, "Success");
+    assert.equal(calls.filter((method) => method === "turn/start").length, 1);
+  } finally {
+    await harness.close();
+  }
+});
