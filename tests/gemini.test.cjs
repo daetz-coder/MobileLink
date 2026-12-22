@@ -994,6 +994,135 @@ test('Gemini surfaces desktop-initiated inline approval via history and forwards
   assert.match(JSON.stringify(settled.projection), /全部通过/)
 })
 
+test('Gemini strips U+FFFC/U+FEFF attachment placeholders across stored sessions, syncHistory, and live send', async t => {
+  const { readFileSync, writeFileSync } = require('node:fs')
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-sanitize-'))
+  let closeEngine
+  t.after(async () => {
+    await closeEngine?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const uuid = randomUUID()
+  const threadId = 'gemini:' + uuid
+  const desktopId = 'sidebar.conversation.c_sanitize'
+  const sessionsDir = join(dir, 'gemini', 'sessions')
+  mkdirSync(sessionsDir, { recursive: true })
+  const sessionFile = join(sessionsDir, `${uuid}.json`)
+  const at = new Date().toISOString()
+  const sec = Date.parse(at) / 1000
+  writeFileSync(sessionFile, JSON.stringify({
+    cwd: dir,
+    createdAt: at,
+    updatedAt: at,
+    queue: [],
+    desktopId,
+    importId: desktopId,
+    title: 'OBJ 清理测试',
+    partialHistory: true,
+    turns: [{
+      id: `${threadId}:run:r1`,
+      startedAt: sec,
+      completedAt: sec,
+      status: 'completed',
+      items: [
+        { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: '旧问题\uFFFC' }] },
+        { type: 'reasoning', id: 'rs1', summary: [], content: ['正在\uFFFC思考'], status: 'completed', at },
+        { type: 'claudeTool', id: 'dt1', tool: '步骤\uFEFF一', arguments: {}, output: '', status: 'completed', at },
+        { type: 'agentMessage', id: 'a1', text: '旧回答\uFFFC\uFFFC末尾', streaming: false },
+      ],
+    }],
+  }))
+
+  let allowHistory = false
+  let snapshotText = ''
+  let releaseSnapshot
+  const snapshotSeen = new Promise(resolve => { releaseSnapshot = resolve })
+  const engine = await loadGeminiConversations(dir, {
+    async run(command, input, emit) {
+      if (command === 'history') {
+        if (!allowHistory) return { type: 'history', desktopId, skipped: true }
+        return {
+          type: 'history',
+          desktopId,
+          workspace: 'MobileCodex',
+          partial: true,
+          turns: [
+            { text: '旧问题\uFFFC', answer: '旧回答\uFFFC末尾' },
+            { text: '新问题\uFFFC', answer: '历史\uFFFC同步\uFEFF正文', summary: '总结\uFFFC', steps: ['工具\uFFFC调用'] },
+          ],
+        }
+      }
+      if (command === 'send') {
+        emit({ type: 'binding', desktopId })
+        emit({ type: 'submitted' })
+        emit({ type: 'status', summary: '思考\uFFFC中', steps: ['读取\uFFFC文件'] })
+        emit({ type: 'snapshot', text: '流式\uFFFC片段' })
+        await snapshotSeen
+        return { markdown: '最终\uFFFC\uFEFF回复' }
+      }
+      throw Error(`unexpected command: ${command}`)
+    },
+  })
+  closeEngine = () => engine.close()
+
+  // 1. Existing persisted session with U+FFFC / U+FEFF is auto-cleaned on startup and saved back.
+  const loaded = await engine.detail(threadId)
+  await tick()
+  const loadedJson = JSON.stringify(loaded.projection)
+  assert.doesNotMatch(loadedJson, /[\uFFFC\uFEFF]/)
+  assert.match(loadedJson, /旧回答末尾/)
+  assert.doesNotMatch(readFileSync(sessionFile, 'utf8'), /[\uFFFC\uFEFF]/)
+
+  // 2. syncHistory strips U+FFFC / U+FEFF from newly imported turns and deduplicates against cleaned history.
+  allowHistory = true
+  const synced = await engine.syncHistory(threadId)
+  assert.equal(synced.synced, 1)
+  assert.equal(synced.total, 2)
+  const afterSyncJson = JSON.stringify((await engine.detail(threadId)).projection)
+  assert.doesNotMatch(afterSyncJson, /[\uFFFC\uFEFF]/)
+  assert.match(afterSyncJson, /历史同步正文/)
+
+  // 3. Live send strips U+FFFC / U+FEFF from status, snapshot, and final markdown.
+  const sub = engine.follow(threadId, async () => {
+    const snap = JSON.stringify((await engine.detail(threadId)).projection)
+    if (snap.includes('流式片段')) {
+      snapshotText = snap
+      releaseSnapshot()
+    }
+  })
+  sub.connect()
+  t.after(() => sub.stop())
+
+  await engine.prompt(threadId, randomUUID(), 'live test')
+  await tick()
+  await tick()
+  const finalJson = JSON.stringify((await engine.detail(threadId)).projection)
+  assert.doesNotMatch(finalJson, /[\uFFFC\uFEFF]/)
+  assert.match(finalJson, /最终回复/)
+  assert.match(snapshotText, /流式片段/)
+  assert.doesNotMatch(snapshotText, /[\uFFFC\uFEFF]/)
+})
+
+test('Gemini Swift helper self-test covers AX cleaning, banner filtering, and hasCopy gating', t => {
+  const { execFileSync } = require('node:child_process')
+  const { existsSync } = require('node:fs')
+  const swiftc = '/usr/bin/swiftc'
+  if (!existsSync(swiftc)) { t.skip('swiftc unavailable'); return }
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-ax-selftest-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const source = join(__dirname, '..', 'bridge', 'gemini-mac-ax.swift')
+  const binary = join(dir, 'gemini-mac-ax')
+  execFileSync(swiftc, [source, '-o', binary], { timeout: 120000 })
+  const output = execFileSync(binary, ['self-test'], { encoding: 'utf8', timeout: 30000 })
+  const line = output.trim().split('\n').pop()
+  const result = JSON.parse(line)
+  assert.equal(result.type, 'self-test')
+  assert.equal(result.ok, true)
+  assert.ok(result.checks >= 15)
+})
+
+
 
 
 

@@ -257,6 +257,55 @@ if command == "probe" {
                    "windows": trusted ? windows().count : 0])
     exit(0)
 }
+if command == "self-test" {
+    var passed = 0
+    var failures = [String]()
+    func check(_ name: String, _ condition: Bool) {
+        if condition { passed += 1 } else { failures.append(name) }
+    }
+    check("cleanAXText strips placeholders", cleanAXText("\u{FFFC}回答\u{FEFF}") == "回答")
+    check("cleanAXText empty after strip", cleanAXText("\u{FFFC}\u{FEFF} \n") == "")
+    let banners = [
+        "Gemini 是一款 AI 工具，其回答未必正确无误。",
+        "Gemini 是一款 AI 工具，其回答未必正確無誤。",
+        "Gemini can make mistakes, so double-check it.",
+        "Gemini is AI and can make mistakes.",
+        "目前处于用量高峰期，Gemini 可能改用其他模型，且不占用你的用量限额。",
+        "目前處於用量高峰期，Gemini 可能改用其他模型，且不佔用你的用量限額。",
+        "Gemini is in high demand; this does not count toward your usage limit.",
+    ]
+    for (i, banner) in banners.enumerated() { check("filter banner \(i)", isChromeBanner(banner)) }
+    let bodies = [
+        "它是一个 AI 工具。",
+        "Please double-check the config.",
+        "Gemini 的配置如下：请检查。",
+        "Gemini " + String(repeating: "答案", count: 45) + " double-check",
+    ]
+    for (i, body) in bodies.enumerated() { check("keep body \(i)", !isChromeBanner(body)) }
+    var seg = TranscriptSegment(heading: "问题")
+    seg.appendText("流式\u{FFFC}片段")
+    seg.appendText("目前处于用量高峰期，且不占用你的用量限额。")
+    seg.appendText("Gemini 是一款 AI 工具，其回答未必正确无误。")
+    check("streaming keeps body only", seg.texts == ["流式片段"])
+    seg.setThinking(summary: "思考\u{FFFC}中", expanded: true, depth: 1)
+    seg.appendSteps("读取\u{FFFC}文件", depth: 3)
+    seg.appendSteps("Gemini 是一款 AI 工具，其回答未必正确无误。", depth: 3)
+    check("thinking summary cleaned", seg.thinking?.summary == "思考中")
+    check("steps cleaned and filtered", seg.steps == ["读取文件"])
+    seg.appendCode("let a = 1")
+    check("code appended", seg.texts == ["流式片段", "let a = 1"])
+    seg.markCopy()
+    seg.appendText("复制后的横幅")
+    seg.appendCode("late code")
+    seg.setThinking(summary: "不应更新", expanded: false, depth: 1)
+    check("post-copy text blocked", seg.texts == ["流式片段", "let a = 1"])
+    check("post-copy thinking blocked", seg.thinking?.summary == "思考中")
+    check("dialog text cleaned", cleanDialogText("\u{FFFC}允许\u{FEFF}") == "允许")
+    check("dialog banner dropped", cleanDialogText("Gemini 是一款 AI 工具，其回答未必正确无误。") == "")
+    if !failures.isEmpty { fail("self-test failed: " + failures.joined(separator: ", ")) }
+    emit("self-test", ["ok": true, "checks": passed])
+    exit(0)
+}
 guard trusted else { fail("请在 Mac 系统设置中授予辅助功能权限") }
 if command == "usage" {
     let input = readInitialJSON() ?? [:]
@@ -421,13 +470,13 @@ func extractDialog(_ container: AXUIElement) -> DialogInfo {
         count += 1
         switch el.string("AXRole") {
         case "AXHeading":
-            let text = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = cleanDialogText(el.label)
             if !text.isEmpty { if title.isEmpty { title = text } else { texts.append(text) } }
         case "AXStaticText", "AXTextArea":
-            let text = (el.value.isEmpty ? el.label : el.value).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = cleanDialogText(el.value.isEmpty ? el.label : el.value)
             if !text.isEmpty { texts.append(text) }
         case "AXButton":
-            let lbl = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lbl = cleanDialogText(el.label)
             if !lbl.isEmpty { buttons.append((lbl, el)) }
         default: break
         }
@@ -501,6 +550,60 @@ struct TranscriptSegment {
     var thinking: (summary: String, expanded: Bool, depth: Int)?
     var steps = [String]()
     var hasCopy = false
+
+    mutating func appendText(_ raw: String) {
+        guard !hasCopy else { return }
+        let val = cleanAXText(raw)
+        if !val.isEmpty, !isChromeBanner(val) { texts.append(val) }
+    }
+    mutating func appendCode(_ raw: String) {
+        guard !hasCopy else { return }
+        let codeText = cleanAXText(raw)
+        if !codeText.isEmpty { texts.append(codeText) }
+    }
+    mutating func setThinking(summary raw: String, expanded: Bool, depth: Int) {
+        guard !hasCopy else { return }
+        let summary = cleanAXText(raw)
+        guard !summary.isEmpty else { return }
+        thinking = (summary, expanded, depth)
+        steps.removeAll()
+    }
+    mutating func appendSteps(_ raw: String, depth: Int) {
+        guard !hasCopy, let current = thinking, current.expanded, depth > current.depth + 1,
+              steps.count < 20 else { return }
+        let text = cleanAXText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 200, !isChromeBanner(text), !steps.contains(text) else { return }
+        steps.append(text)
+    }
+    mutating func markCopy() {
+        hasCopy = true
+    }
+}
+func cleanAXText(_ raw: String) -> String {
+    let stripped = raw
+        .replacingOccurrences(of: "\u{FFFC}", with: "")
+        .replacingOccurrences(of: "\u{FEFF}", with: "")
+    return stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : stripped
+}
+// UI chrome injected into the transcript: footer disclaimers and usage-limit / fallback banners.
+// Keep the rules narrow and length-bounded so ordinary answer lines survive.
+func isChromeBanner(_ text: String) -> Bool {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed.count <= 80 else { return false }
+    let lower = trimmed.lowercased()
+    if lower.contains("gemini") {
+        let hints = ["未必正确", "未必正確", "可能会出错", "可能會出錯", "可能出错",
+                     "不正确", "不正確", "can make mistakes", "double-check", "double check"]
+        if hints.contains(where: { lower.contains($0) }) { return true }
+    }
+    let banners = ["目前处于用量高峰期", "目前處於用量高峰期", "不占用你的用量限额", "不佔用你的用量限額"]
+    if banners.contains(where: { trimmed.contains($0) }) { return true }
+    if (lower.contains("high demand") || lower.contains("peak")) && lower.contains("usage limit") { return true }
+    return false
+}
+func cleanDialogText(_ raw: String) -> String {
+    let text = cleanAXText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+    return isChromeBanner(text) ? "" : text
 }
 struct View {
     var cachedButtons = [CachedButton]()
@@ -573,11 +676,11 @@ struct View {
                 let elHelp = a["AXHelp"] as? String ?? ""
                 let elValue = a["AXValue"] as? String ?? ""
                 // Native code widgets expose fenced Markdown in AXDescription.
-                if elId.contains("code-widget-"), !segments.isEmpty, !elLabel.isEmpty {
-                    segments[segments.count - 1].texts.append(elLabel)
+                if elId.contains("code-widget-"), !segments.isEmpty {
+                    segments[segments.count - 1].appendCode(elLabel)
                 }
                 if elId == "copy-button", !segments.isEmpty {
-                    segments[segments.count - 1].hasCopy = true
+                    segments[segments.count - 1].markCopy()
                 }
                 if elId.hasPrefix("sidebar.conversation.") {
                     let isSelected = (a["AXSelected"] as? Bool) == true || (a["AXValue"] as? Bool) == true
@@ -588,9 +691,11 @@ struct View {
                 if scope != .chrome, !segments.isEmpty {
                     // Each reply opens with a collapsible row whose value toggles 已收起/已展开
                     // and whose description carries the live activity summary or the final headline.
-                    if ["已收起", "已展开", "Collapsed", "Expanded"].contains(elValue), !elLabel.isEmpty {
-                        segments[segments.count - 1].thinking = (elLabel, elValue == "已展开" || elValue == "Expanded", depth)
-                        segments[segments.count - 1].steps.removeAll()
+                    if ["已收起", "已展开", "Collapsed", "Expanded"].contains(elValue) {
+                        segments[segments.count - 1].setThinking(
+                            summary: elLabel,
+                            expanded: elValue == "已展开" || elValue == "Expanded",
+                            depth: depth)
                     } else if inTranscript, !elLabel.isEmpty,
                               elId != "copy-button", elId != "stop_button", elId != "send_button",
                               elId != "chat.scrollToBottomButton", elId != "tab_stop_model_selector",
@@ -603,25 +708,17 @@ struct View {
                     let a = el.attrs(labelKeys)
                     let t = a["AXTitle"] as? String ?? ""
                     let d = a["AXDescription"] as? String ?? ""
-                    segments.append(TranscriptSegment(heading: t.isEmpty ? d : t))
+                    segments.append(TranscriptSegment(heading: cleanAXText(t.isEmpty ? d : t)))
                 }
             case "AXStaticText":
-                if scope != .chrome, !segments.isEmpty {
-                    let val = el.value
-                    if !val.isEmpty { segments[segments.count - 1].texts.append(val) }
-                    if let current = segments[segments.count - 1].thinking, current.expanded, depth > current.depth + 1 {
-                        let text = val.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty, text.count <= 200,
-                           segments[segments.count - 1].steps.count < 20,
-                           !segments[segments.count - 1].steps.contains(text) {
-                            segments[segments.count - 1].steps.append(text)
-                        }
-                    }
+                // Ignore post-action-bar banners (quota/fallback notices, disclaimers) once copy-button is seen.
+                if scope != .chrome, !segments.isEmpty, !segments[segments.count - 1].hasCopy {
+                    segments[segments.count - 1].appendText(el.value)
+                    segments[segments.count - 1].appendSteps(el.value, depth: depth)
                 }
             case "AXTextArea":
-                if el.writable { inputs.append(el) } else if scope != .chrome, !segments.isEmpty {
-                    let val = el.value
-                    if !val.isEmpty { segments[segments.count - 1].texts.append(val) }
+                if el.writable { inputs.append(el) } else if scope != .chrome, !segments.isEmpty, !segments[segments.count - 1].hasCopy {
+                    segments[segments.count - 1].appendText(el.value)
                 }
             case "AXScrollBar":
                 if scope != .chrome, el.string("AXOrientation") == "AXVerticalOrientation", el.writable {

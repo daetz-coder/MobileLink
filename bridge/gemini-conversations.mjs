@@ -130,12 +130,17 @@ function turnAnswerText(turn) {
     .trim()
 }
 
+const sanitizeGeminiText = value => typeof value === 'string'
+  ? value.replace(/[\uFFFC\uFEFF]/g, '')
+  : ''
+
 // Desktop activity rows: a thinking headline plus Gemini's plan/activity steps.
 function applyProcessStatus(current, event) {
-  const summary = typeof event.summary === 'string' ? event.summary.trim().slice(0, 500) : ''
+  const summary = sanitizeGeminiText(event.summary).trim().slice(0, 500)
   const steps = (Array.isArray(event.steps) ? event.steps : [])
-    .filter(step => typeof step === 'string' && step.trim())
-    .map(step => step.trim().slice(0, 300)).slice(0, 20)
+    .map(step => sanitizeGeminiText(step).trim())
+    .filter(Boolean)
+    .map(step => step.slice(0, 300)).slice(0, 20)
   const key = summary + '\u0000' + steps.join('\u0001')
   if (key === current.statusKey) return false
   current.statusKey = key
@@ -186,12 +191,13 @@ function applyGeminiSummary(thread, row) {
 }
 
 function buildImportedTurn(id, entry, previous = null) {
-  const text = typeof entry?.text === 'string' ? entry.text.trim() : ''
-  const answer = typeof entry?.answer === 'string' ? entry.answer.trim() : ''
-  const summary = typeof entry?.summary === 'string' ? entry.summary.trim().slice(0, 500) : ''
+  const text = sanitizeGeminiText(entry?.text).trim()
+  const answer = sanitizeGeminiText(entry?.answer).trim()
+  const summary = sanitizeGeminiText(entry?.summary).trim().slice(0, 500)
   const steps = (Array.isArray(entry?.steps) ? entry.steps : [])
-    .filter(step => typeof step === 'string' && step.trim())
-    .map(step => step.trim().slice(0, 300)).slice(0, 20)
+    .map(step => sanitizeGeminiText(step).trim())
+    .filter(Boolean)
+    .map(step => step.slice(0, 300)).slice(0, 20)
   const inProgress = entry?.status === 'inProgress'
   const now = chatTimestamp()
   const base = previous
@@ -250,13 +256,67 @@ function answersOverlap(a, b) {
   return longer.includes(shorter)
 }
 
+function sanitizeTurn(turn) {
+  if (!turn || !Array.isArray(turn.items)) return { turn, changed: false }
+  let changed = false
+  const items = turn.items.map(item => {
+    if (!item || typeof item !== 'object') return item
+    if (item.type === 'agentMessage' && typeof item.text === 'string') {
+      const next = sanitizeGeminiText(item.text)
+      if (next !== item.text) { changed = true; return { ...item, text: next } }
+    } else if (item.type === 'reasoning') {
+      let rChanged = false
+      const nextItem = { ...item }
+      if (Array.isArray(item.content)) {
+        nextItem.content = item.content.map(part => {
+          if (typeof part !== 'string') return part
+          const next = sanitizeGeminiText(part)
+          if (next !== part) rChanged = true
+          return next
+        })
+      }
+      if (Array.isArray(item.summary)) {
+        nextItem.summary = item.summary.map(part => {
+          if (typeof part !== 'string') return part
+          const next = sanitizeGeminiText(part)
+          if (next !== part) rChanged = true
+          return next
+        })
+      }
+      if (typeof item.text === 'string') {
+        const next = sanitizeGeminiText(item.text)
+        if (next !== item.text) { rChanged = true; nextItem.text = next }
+      }
+      if (rChanged) { changed = true; return nextItem }
+    } else if (item.type === 'claudeTool' && typeof item.tool === 'string') {
+      const next = sanitizeGeminiText(item.tool)
+      if (next !== item.tool) { changed = true; return { ...item, tool: next } }
+    } else if (item.type === 'userMessage' && Array.isArray(item.content)) {
+      let uChanged = false
+      const content = item.content.map(part => {
+        if (part?.type !== 'text' || typeof part.text !== 'string') return part
+        const next = sanitizeGeminiText(part.text)
+        if (next !== part.text) { uChanged = true; return { ...part, text: next } }
+        return part
+      })
+      if (uChanged) { changed = true; return { ...item, content } }
+    }
+    return item
+  })
+  return changed ? { turn: { ...turn, items }, changed: true } : { turn, changed: false }
+}
+
 function compactTurns(turns) {
-  if (!Array.isArray(turns) || turns.length <= 1) {
-    return { turns: Array.isArray(turns) ? turns : [], removed: 0 }
+  if (!Array.isArray(turns) || turns.length === 0) {
+    return { turns: [], removed: 0, cleaned: 0 }
   }
   const result = []
   let removed = 0
-  for (const turn of turns) {
+  let cleaned = 0
+  for (const rawTurn of turns) {
+    const sanitized = sanitizeTurn(rawTurn)
+    const turn = sanitized.turn
+    if (sanitized.changed) cleaned++
     const normText = normalizeText(turnPromptText(turn))
     const normAns = normalizeText(turnAnswerText(turn))
     const hasActivity = (turn?.items ?? []).some(item => item.type === 'reasoning' || item.type === 'claudeTool')
@@ -298,7 +358,7 @@ function compactTurns(turns) {
     }
     result.push(turn)
   }
-  return { turns: result, removed }
+  return { turns: result, removed, cleaned }
 }
 
 function mergeImportedTurns(id, existingTurns, desktopTurns) {
@@ -309,9 +369,9 @@ function mergeImportedTurns(id, existingTurns, desktopTurns) {
   const known = new Set(existing.map(turn => `${normalizeText(turnPromptText(turn))}\u0000${normalizeText(turnAnswerText(turn))}`))
   let added = 0, updated = 0
   for (const entry of desktopTurns) {
-    const text = typeof entry?.text === 'string' ? entry.text.trim() : ''
-    const answer = typeof entry?.answer === 'string' ? entry.answer.trim() : ''
-    const summary = typeof entry?.summary === 'string' ? entry.summary.trim() : ''
+    const text = sanitizeGeminiText(entry?.text).trim()
+    const answer = sanitizeGeminiText(entry?.answer).trim()
+    const summary = sanitizeGeminiText(entry?.summary).trim()
     const hasSteps = Array.isArray(entry?.steps) && entry.steps.length > 0
     if (!text && !answer && !summary && !hasSteps) continue
     const normText = normalizeText(text)
@@ -590,7 +650,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
   }
   for (const [id, data] of overrides) {
     const compacted = compactTurns(data.turns)
-    const changes = compacted.removed > 0 ? { turns: compacted.turns } : null
+    const changes = compacted.removed > 0 || compacted.cleaned > 0 ? { turns: compacted.turns } : null
     if (data.last?.status === 'running') {
       const endedAt = chatTimestamp()
       if (data.last.delegated) {
@@ -649,12 +709,13 @@ export async function loadGeminiConversations(state, { run } = {}) {
         if (permissions.observe(event, control?.write)) notify(id, true)
         if (event.type === 'status' && applyProcessStatus(current, event)) notify(id, false)
         if (event.type === 'snapshot') {
-          current.partial = event.text
+          current.partial = sanitizeGeminiText(event.text)
           notify(id, false)
         }
       }, controller.signal)
-      if (!overrides.get(id).desktopId || !result.markdown) throw Error('Gemini 未确认会话或回复')
-      current.partial = result.markdown
+      const cleanedMarkdown = sanitizeGeminiText(result.markdown).trim()
+      if (!overrides.get(id).desktopId || !cleanedMarkdown) throw Error('Gemini 未确认会话或回复')
+      current.partial = cleanedMarkdown
     } catch (cause) {
       if (!current.stopping) error = cause.message || 'Gemini Desktop unavailable'
     } finally {
