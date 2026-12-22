@@ -2,7 +2,7 @@
 
 手机通过现有 native-host RPC 访问 `gemini:UUID`。项目仅用于归档。Node 保存消息、队列和桌面绑定，用 stdin 传输提示词，Swift 通过 NDJSON 返回状态和完整文本快照。仅在已登录、未锁屏、窗口可访问时运行。
 
-1. P0 验证 AX 控件、草稿保护、发送、停止和结果归属。禁止激活应用和全局键盘事件；缺少滚到底部按钮时改用垂直 `AXScrollBar`（`AXValue = 1.0`）兜底。
+1. P0 验证 AX 控件、草稿保护、发送、停止和结果归属。主动发送或审批时可唤醒缺失的主窗口，禁止全局键盘事件。缺少滚到底部按钮时改用垂直 `AXScrollBar`（`AXValue = 1.0`）兜底。
 2. P1 使用 `chat-bridge-core` 的会话存储、分页、队列与 `promote-to-steer` 插队中断。提交状态不明时暂停，禁止自动重发。
 3. P2 接入服务发现、目录、RPC 与手机文本/附件聊天。旧桥接不显示新入口。
 4. P3 所有会话共享单窗口，切换至完成期间互斥。中断只针对当前任务。
@@ -13,7 +13,7 @@
 
 ## 使用
 
-在 Mac 安装 Gemini.app、登录并展开侧栏。保持一个未最小化的主窗口，Mac 处于解锁状态。桥接服务首次使用时需要 Xcode Command Line Tools 的 `swiftc`（启用自动虚拟显示器时还会使用 `/usr/bin/clang`）。在「系统设置 → 隐私与安全性 → 辅助功能」中允许实际运行的桥接进程；终端、Codex 和 LaunchAgent 的授权可能不同，可在对应运行环境执行以下命令检查权限：
+在 Mac 安装 Gemini.app、登录并展开侧栏。Mac 须处于解锁状态。主动发送或审批时，如果主窗口不可用，桥接会尝试启动 Gemini、取消隐藏或恢复最小化窗口。只有确认一个可用主窗口后才继续。后台探测和历史同步不会唤醒 Gemini。桥接服务首次使用时需要 Xcode Command Line Tools 的 `swiftc`（启用自动虚拟显示器时还会使用 `/usr/bin/clang`）。在「系统设置 → 隐私与安全性 → 辅助功能」中允许实际运行的桥接进程；终端、Codex 和 LaunchAgent 的授权可能不同，可在对应运行环境执行以下命令检查权限：
 
 ```sh
 ~/.mobilelink/gemini/gemini-mac-ax probe

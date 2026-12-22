@@ -1,7 +1,7 @@
 import Cocoa
 import ApplicationServices
 
-// One process owns one turn. Never activate a window or synthesize global input.
+// One process owns one turn. Only explicit user requests may wake the app.
 func emit(_ type: String, _ fields: [String: Any] = [:]) {
     var payload = fields
     payload["type"] = type
@@ -50,9 +50,9 @@ extension AXUIElement {
 }
 let command = CommandLine.arguments.dropFirst().first ?? "probe"
 let bundle = "com.google.GeminiMacOS"
-let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+var running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
 let trusted = AXIsProcessTrusted()
-let root = running.map { AXUIElementCreateApplication($0.processIdentifier) }
+var root = running.map { AXUIElementCreateApplication($0.processIdentifier) }
 let displayName = ProcessInfo.processInfo.environment["MOBILELINK_GEMINI_DISPLAY"] ?? ""
 func isolatedScreen() -> CGRect? {
     let matches = NSScreen.screens.dropFirst().filter { $0.localizedName == displayName }
@@ -246,10 +246,13 @@ func moveToIsolatedScreenIfConfigured(_ window: AXUIElement) {
         _ = AXUIElementSetAttributeValue(window, "AXPosition" as CFString, value)
     }
 }
-func windows() -> [AXUIElement] {
+func mainWindows() -> [AXUIElement] {
     (root?.attr("AXWindows") as? [AXUIElement] ?? []).filter {
-        !usageWindow($0) && $0.string("AXSubrole") == "AXStandardWindow" && ($0.attr("AXMinimized") as? Bool) == false
+        !usageWindow($0) && $0.string("AXSubrole") == "AXStandardWindow"
     }
+}
+func windows() -> [AXUIElement] {
+    mainWindows().filter { ($0.attr("AXMinimized") as? Bool) == false }
 }
 if command == "probe" {
     emit("probe", ["trusted": trusted, "running": running != nil, "hidden": running?.isHidden ?? false,
@@ -356,6 +359,86 @@ if command == "usage" {
     emit("usage", ["usage": data])
     exit(0)
 }
+var cancelled = false
+signal(SIGUSR1) { _ in cancelled = true }
+signal(SIGTERM) { _ in cancelled = true }
+
+// Keep the lock through window restoration and the entire operation.
+let needsWindowLock = ["send", "approve", "history", "scan"].contains(command)
+let lockFD = needsWindowLock ? open(NSHomeDirectory() + "/Library/Caches/mobilelink-gemini.lock",
+                                    O_CREAT | O_RDWR | O_NOFOLLOW, 0o600) : -1
+let mayWake = command == "send" || command == "approve"
+if needsWindowLock {
+    let attempts = command == "send" ? 50 : command == "approve" ? 30 : 1
+    var locked = false
+    if lockFD >= 0 {
+        for attempt in 0..<attempts {
+            if cancelled { emit("interrupted"); exit(0) }
+            if flock(lockFD, LOCK_EX | LOCK_NB) == 0 { locked = true; break }
+            if attempt + 1 < attempts { usleep(100_000) }
+        }
+    }
+    if !locked { fail("Gemini 正由另一个桥接任务使用") }
+}
+
+func openGeminiWindowFromMenu() -> Bool {
+    guard let menuBar = root?.attr("AXMenuBar"), CFGetTypeID(menuBar) == AXUIElementGetTypeID() else { return false }
+    let bar = menuBar as! AXUIElement
+    let titles: Set<String> = ["New Window", "新窗口", "新視窗", "開啟新視窗"]
+    let items = (bar.attr("AXChildren") as? [AXUIElement] ?? []).flatMap { top in
+        (top.attr("AXChildren") as? [AXUIElement] ?? []).flatMap { $0.attr("AXChildren") as? [AXUIElement] ?? [] }
+    }
+    let matches = items.filter { titles.contains($0.string("AXTitle")) && ($0.attr("AXEnabled") as? Bool) == true }
+    guard matches.count == 1, let item = matches.first else { return false }
+    _ = AXUIElementPerformAction(item, "AXPress" as CFString)
+    return true
+}
+
+func wakeGemini() {
+    if (CGSessionCopyCurrentDictionary() as NSDictionary?)?["CGSSessionScreenIsLocked"] as? Bool == true {
+        fail("Mac 已锁屏，解锁后才能唤醒 Gemini")
+    }
+    if !displayName.isEmpty && isolatedScreen() == nil { fail("请连接指定的 Gemini 隔离显示器") }
+    let candidates = mainWindows()
+    if candidates.count > 1 { fail("请在 Mac 上只保留一个 Gemini 主窗口") }
+    if let app = running, let candidate = candidates.first {
+        if app.isHidden { _ = app.unhide() }
+        if (candidate.attr("AXMinimized") as? Bool) == true {
+            _ = AXUIElementSetAttributeValue(candidate, "AXMinimized" as CFString, kCFBooleanFalse)
+        }
+    } else {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
+            fail("在 Mac 上找不到已安装的 Gemini 应用")
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    let started = ProcessInfo.processInfo.systemUptime
+    var openedFromMenu = false
+    while ProcessInfo.processInfo.systemUptime < started + 8 {
+        if cancelled { emit("interrupted"); exit(0) }
+        let current = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+        if current?.processIdentifier != running?.processIdentifier {
+            running = current
+            root = current.map { AXUIElementCreateApplication($0.processIdentifier) }
+        }
+        if current?.isHidden == false && windows().count == 1 { return }
+        // Some app versions do not recreate a closed main window on application reopen.
+        if !openedFromMenu, ProcessInfo.processInfo.systemUptime >= started + 2,
+           current?.isHidden == false, mainWindows().isEmpty {
+            openedFromMenu = openGeminiWindowFromMenu()
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+    }
+    fail("无法唤醒 Gemini 主窗口，请在 Mac 上打开 Gemini 并确认已登录")
+}
+
+if mayWake && (running == nil || running?.isHidden == true || windows().isEmpty) {
+    wakeGemini()
+}
+if cancelled { emit("interrupted"); exit(0) }
 guard let app = running, !app.isHidden, windows().count == 1, let window = windows().first else {
     fail("请打开一个未隐藏、未最小化的 Gemini 主窗口")
 }
@@ -511,10 +594,6 @@ final class ApprovalInbox: @unchecked Sendable {
         return responses.removeValue(forKey: requestId)
     }
 }
-var cancelled = false
-signal(SIGUSR1) { _ in cancelled = true }
-signal(SIGTERM) { _ in cancelled = true }
-
 enum ScanScope {
     case chrome   // sidebar + composer + toolbar + dialogs (skips chat transcript scrollback)
     case poll     // chrome + tail of chat transcript for fast reply polling
@@ -937,23 +1016,6 @@ struct View {
     }
 }
 
-// The file descriptor remains open until exit, including when the Node host restarts.
-let lockPath = NSHomeDirectory() + "/Library/Caches/mobilelink-gemini.lock"
-let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-if command == "send" || command == "approve" {
-    var locked = false
-    let maxAttempts = command == "send" ? 50 : 30
-    if lockFD >= 0 {
-        for _ in 0..<maxAttempts {
-            if cancelled { emit("interrupted"); exit(0) }
-            if flock(lockFD, LOCK_EX | LOCK_NB) == 0 { locked = true; break }
-            usleep(100000)
-        }
-    }
-    if !locked { fail("Gemini 正由另一个桥接任务使用") }
-} else if ["history", "scan"].contains(command) && (lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0) {
-    fail("Gemini 正由另一个桥接任务使用")
-}
 if !displayName.isEmpty && ["send", "history", "scan", "approve"].contains(command) {
     guard let bounds = isolatedScreen(), let rect = frame(window),
           rect.width <= bounds.width, rect.height <= bounds.height else { fail("请连接指定的隔离显示器并调整窗口大小") }
