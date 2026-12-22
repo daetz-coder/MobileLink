@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { mkdtempSync, rmSync } = require('node:fs')
+const { mkdirSync, mkdtempSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
@@ -64,6 +64,32 @@ test('Gemini serializes distinct windows, ignores foreign stops and cancels the 
   assert.deepEqual(calls, ['A', 'B'])
   assert.equal((await engine.detail(id)).projection.thread.status, 'interrupted')
   assert.equal((await engine.detail(other)).projection.thread.status, 'completed')
+})
+
+test('a Gemini state write failure holds only the affected queue', async t => {
+  const calls = []
+  let finish
+  const { engine, dir, id } = await setup(t, async (command, input, emit) => {
+    if (command !== 'send') return {}
+    calls.push(input.text)
+    emit({ type: 'binding', desktopId: input.text })
+    if (input.text === 'first') await new Promise(resolve => { finish = resolve })
+    return { markdown: 'ok' }
+  })
+  const other = await engine.create(dir, randomUUID())
+  await engine.prompt(id, randomUUID(), 'first')
+  await engine.prompt(id, randomUUID(), 'held')
+  await engine.prompt(other, randomUUID(), 'other')
+  const blockedWrite = join(dir, 'gemini', 'sessions', id.slice('gemini:'.length) + '.json.tmp')
+  mkdirSync(blockedWrite)
+  finish()
+  await tick()
+  assert.deepEqual(calls, ['first', 'other'])
+  assert.equal((await engine.detail(id)).projection.thread.queuedMessageCount, 1)
+  rmSync(blockedWrite, { recursive: true })
+  await engine.dispatch({ type: 'queue.resume', threadId: id })
+  await tick()
+  assert.deepEqual(calls, ['first', 'other', 'held'])
 })
 
 test('unconfirmed submission never auto-replays or starts a replacement chat', async t => {

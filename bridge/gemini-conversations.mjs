@@ -689,6 +689,21 @@ export async function loadGeminiConversations(state, { run } = {}) {
       !(data.desktopId && desktopRunning.has(data.desktopId))
     ).sort((a, b) => a[1].queue[0].requestedAt.localeCompare(b[1].queue[0].requestedAt))[0]
   }
+  function suspendThread(id, error) {
+    console.error('Gemini queue suspended:', id, error.message)
+    const row = session(id)
+    if (row) {
+      try {
+        update(id, row, { held: true })
+      } catch {
+        // A write failure must still stop automatic retries in this process.
+        const data = overrides.get(id)
+        if (data) data.held = true
+        revision++
+      }
+    }
+    kick()
+  }
   function kick() {
     if (closed || active) return
     const next = nextQueuedThread()
@@ -698,10 +713,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       abortBackground()
       return
     }
-    void start(next[0]).catch(error => {
-      closed = true
-      console.error('Gemini queue suspended:', error.message)
-    })
+    void start(next[0]).catch(error => suspendThread(next[0], error))
   }
   async function startNow(id, row, next, accepted) {
     if (closed || active || desktopApprovals.has(id)) return false
@@ -715,10 +727,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const fresh = session(id)
     if (!fresh || fresh.data.held || fresh.data.queue.length > 0) return false
     if (fresh.data.desktopId && desktopRunning.has(fresh.data.desktopId)) return false
-    void start(id, { row: fresh, next, accepted }).catch(error => {
-      closed = true
-      console.error('Gemini queue suspended:', error.message)
-    })
+    void start(id, { row: fresh, next, accepted }).catch(error => suspendThread(id, error))
     return active?.id === id
   }
   function prompt(id, requestId, text, images = []) {
