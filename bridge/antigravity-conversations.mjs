@@ -17,6 +17,10 @@ import {
   messageBlocks as blocks, paginateDetail, parseLine as parse, queuePrompt,
   saveBridgeRow, selectBridgeModel, terminateChild, textOfBlocks as textOf,
 } from './chat-bridge-core.mjs'
+import {
+  buildTurnsFromHubSteps, createAntigravityHub, extractStepError, extractStepUserText,
+  isGeneratingStepStatus, isTerminalCascadeStatus,
+} from './antigravity-hub.mjs'
 
 const prefix = 'antigravity:'
 const driver = 'antigravity'
@@ -939,6 +943,12 @@ export async function loadAntigravityConversations(state, {
   launch = spawn,
   acpHandshakeTimeoutMs = 30_000,
   acpPromptIdleTimeoutMs = 10 * 60_000,
+  hubDaemonDirs = [join(home, 'daemon')],
+  hubRequestImpl,
+  hubPidAlive,
+  hubPollIntervalMs = 150,
+  hubDeliveryTimeoutMs = 4_000,
+  hubTurnIdleTimeoutMs = 10 * 60_000,
 } = {}) {
   const paths = [
     join(homedir(), '.gemini/antigravity/bin'),
@@ -1049,6 +1059,11 @@ export async function loadAntigravityConversations(state, {
   const overrides = store.overrides
 
   const { notify, follow, onCatalogChange } = createBridgeSubscriptions()
+  const hub = createAntigravityHub({
+    daemonDirs: hubDaemonDirs,
+    ...(hubRequestImpl ? { requestImpl: hubRequestImpl } : {}),
+    ...(hubPidAlive ? { pidAlive: hubPidAlive } : {}),
+  })
   const active = new Map()
   const acpHistories = new Map()
   const replayRetryTimers = new Map()
@@ -1428,8 +1443,249 @@ export async function loadAntigravityConversations(state, {
         revision++
         return true
       }
-      const useCliPrint = runtimeMode === 'full-access' && (!remoteConversationId || row.appDataDir === 'antigravity-cli')
-      if (useCliPrint) {
+      let handledByHub = false
+      if (remoteConversationId && row.appDataDir === 'antigravity') {
+        const connectedHub = await hub.ensureConnected().catch(() => null)
+        let baselineSteps = null
+        if (connectedHub) {
+          try {
+            const initial = await hub.getTrajectorySteps(remoteConversationId)
+            baselineSteps = initial.steps
+          } catch {
+            baselineSteps = null
+          }
+        }
+        if (connectedHub && Array.isArray(baselineSteps)) {
+          handledByHub = true
+          const baselineCount = baselineSteps.length
+          const requestedModelSlug = row.data?.model && row.data.model !== 'default' ? row.data.model : null
+          const requestedEffort = row.data?.effort || (requestedModelSlug ? row.reasoningEffort : null)
+          let modelEnum = null
+          if (requestedModelSlug) {
+            const mapped = await hub.resolveModelEnum(requestedModelSlug, requestedEffort).catch(() => null)
+            if (!mapped?.enumModel) {
+              failed = true
+              result = {
+                is_error: true,
+                result: `Antigravity Hub does not recognize the selected model (${requestedModelSlug}${requestedEffort ? `-${requestedEffort}` : ''}).`,
+              }
+              done = Promise.resolve(1)
+            } else {
+              modelEnum = mapped.enumModel
+            }
+          } else if (knownModel && row.model && row.model !== 'default') {
+            const mapped = await hub.resolveModelEnum(row.model, row.reasoningEffort).catch(() => null)
+            modelEnum = mapped?.enumModel ?? null
+          }
+
+          if (!failed) {
+            let hubCancelRequested = false
+            let wakePoll = null
+            const sleepPoll = ms => new Promise((resolve) => {
+              const timer = setTimeout(() => { wakePoll = null; resolve() }, ms)
+              timer.unref?.()
+              wakePoll = () => { clearTimeout(timer); wakePoll = null; resolve() }
+            })
+            running.terminate = () => {
+              hubCancelRequested = true
+              wakePoll?.()
+              void hub.cancelCascade(remoteConversationId).catch(() => {})
+            }
+            const baseUserItems = turn.items.slice(0, 1)
+            const syncHubSteps = (stepSlice, finalize = false) => {
+              const builtTurns = buildTurnsFromHubSteps(id, stepSlice, seconds(job.at))
+              const builtItems = builtTurns.flatMap(entry => entry.items)
+              if (finalize) {
+                turn.items = [...baseUserItems, ...builtItems.map(item => (item.type === 'agentMessage' ? { ...item, streaming: false } : item))]
+                running.thought = ''
+                running.partial = ''
+                return
+              }
+              const nextItems = [...baseUserItems]
+              let nextThought = ''
+              let nextPartial = ''
+              for (let idx = 0; idx < builtItems.length; idx++) {
+                const item = builtItems[idx]
+                const isLast = idx === builtItems.length - 1
+                if (isLast && item.type === 'agentMessage' && item.streaming) {
+                  nextPartial = item.text
+                  continue
+                }
+                nextItems.push(item)
+              }
+              const lastRaw = stepSlice.at(-1)
+              if (lastRaw && String(lastRaw.type || '').toUpperCase().includes('PLANNER_RESPONSE') && isGeneratingStepStatus(lastRaw.status)) {
+                const planner = lastRaw.plannerResponse ?? {}
+                if (!nextPartial && typeof planner.thinking === 'string' && planner.thinking.trim()) {
+                  const lastItem = nextItems.at(-1)
+                  if (lastItem?.type === 'reasoning' && lastItem.content?.[0] === planner.thinking) {
+                    nextItems.pop()
+                  }
+                  nextThought = planner.thinking
+                }
+              }
+              turn.items = nextItems
+              running.thought = nextThought
+              running.partial = nextPartial
+            }
+
+            let dispatched = false
+            try {
+              await hub.sendUserMessage({
+                cascadeId: remoteConversationId,
+                text: promptText,
+                modelEnum,
+                clientMessageId: job.id,
+              })
+              dispatched = true
+            } catch (error) {
+              failed = true
+              result = { is_error: true, result: error?.message || 'Antigravity Hub failed to accept the message.' }
+              done = Promise.resolve(1)
+            }
+
+            if (dispatched) {
+              const sentAt = Date.now()
+              let lastProgressAt = sentAt
+              let userStepIndex = -1
+              let lastSignature = ''
+              let consecutivePollErrors = 0
+              let lastTrajectoryCheck = 0
+              let trajStatus = ''
+              const expectedTrimmed = promptText.trim()
+              const rawTextTrimmed = (job.text ?? '').trim()
+
+              while (!closed) {
+                if (hubCancelRequested || running.stopping) {
+                  cancelled = true
+                  result = { is_error: false }
+                  done = Promise.resolve(0)
+                  break
+                }
+                let steps
+                try {
+                  ({ steps } = await hub.getTrajectorySteps(remoteConversationId, { stepOffset: baselineCount }))
+                  consecutivePollErrors = 0
+                } catch (error) {
+                  consecutivePollErrors++
+                  if (error?.code === 'HUB_STEPS_OVERSIZED' || consecutivePollErrors >= 5) {
+                    failed = true
+                    result = { is_error: true, result: error?.message || 'Antigravity Hub failed while streaming steps.' }
+                    done = Promise.resolve(1)
+                    break
+                  }
+                  await sleepPoll(hubPollIntervalMs)
+                  continue
+                }
+
+                if (userStepIndex === -1) {
+                  let earlyError = ''
+                  for (let i = 0; i < steps.length; i++) {
+                    const step = steps[i]
+                    const stepType = String(step?.type || '').toUpperCase()
+                    if (stepType.includes('USER_INPUT')) {
+                      const text = extractStepUserText(step).trim()
+                      if (text && (text === expectedTrimmed || text === rawTextTrimmed)) {
+                        userStepIndex = i
+                        lastProgressAt = Date.now()
+                        break
+                      }
+                    } else if (stepType.includes('ERROR_MESSAGE')) {
+                      earlyError = extractStepError(step) || 'Antigravity returned an error.'
+                    }
+                  }
+                  if (userStepIndex === -1) {
+                    if (earlyError) {
+                      failed = true
+                      result = { is_error: true, result: earlyError }
+                      done = Promise.resolve(1)
+                      break
+                    }
+                    if (Date.now() - sentAt >= hubDeliveryTimeoutMs) {
+                      failed = true
+                      result = { is_error: true, result: 'Antigravity Hub did not confirm delivery of the message.' }
+                      done = Promise.resolve(1)
+                      break
+                    }
+                    await sleepPoll(hubPollIntervalMs)
+                    continue
+                  }
+                }
+
+                const turnSteps = steps.slice(userStepIndex + 1)
+                syncHubSteps(turnSteps, false)
+                const shellChanged = syncSubagentCount()
+                const signature = JSON.stringify([
+                  turnSteps.length,
+                  turn.items.length,
+                  running.thought.length,
+                  running.partial.length,
+                  turnSteps.at(-1)?.status ?? '',
+                  turnSteps.at(-1)?.plannerResponse?.response?.length ?? 0,
+                ])
+                if (signature !== lastSignature) {
+                  lastSignature = signature
+                  lastProgressAt = Date.now()
+                  notify(id, shellChanged)
+                }
+
+                const errorStep = turnSteps.find(step => String(step?.type || '').toUpperCase().includes('ERROR_MESSAGE'))
+                if (errorStep) {
+                  syncHubSteps(turnSteps, true)
+                  failed = true
+                  result = { is_error: true, result: extractStepError(errorStep) || 'Antigravity returned an error.' }
+                  done = Promise.resolve(1)
+                  notify(id, syncSubagentCount())
+                  break
+                }
+
+                const anyGenerating = turnSteps.some(step => isGeneratingStepStatus(step?.status))
+                const deliveryTimedOut = Date.now() - sentAt >= hubDeliveryTimeoutMs
+                if (!anyGenerating && (turnSteps.length > 0 || deliveryTimedOut) &&
+                    (Date.now() - lastTrajectoryCheck >= 350 || !trajStatus)) {
+                  lastTrajectoryCheck = Date.now()
+                  try {
+                    const traj = await hub.getTrajectory(remoteConversationId)
+                    if (traj?.status) trajStatus = traj.status
+                  } catch {}
+                }
+
+                const statusUpper = trajStatus.toUpperCase()
+                const explicitAbort = statusUpper.includes('CANCEL') || statusUpper.includes('ERROR') || statusUpper.includes('FAILED')
+                if (isTerminalCascadeStatus(trajStatus) && !anyGenerating && (turnSteps.length > 0 || explicitAbort || deliveryTimedOut)) {
+                  syncHubSteps(turnSteps, true)
+                  if (statusUpper.includes('CANCEL')) {
+                    cancelled = true
+                    result = { is_error: false }
+                    done = Promise.resolve(0)
+                  } else if (statusUpper.includes('ERROR') || statusUpper.includes('FAILED')) {
+                    failed = true
+                    result = { is_error: true, result: 'Antigravity Hub run ended with an error.' }
+                    done = Promise.resolve(1)
+                  } else {
+                    result = { is_error: false }
+                    done = Promise.resolve(0)
+                  }
+                  notify(id, syncSubagentCount())
+                  break
+                }
+
+                if (Date.now() - lastProgressAt >= hubTurnIdleTimeoutMs) {
+                  failed = true
+                  result = { is_error: true, result: 'Antigravity Hub timed out waiting for a response.' }
+                  done = Promise.resolve(1)
+                  break
+                }
+                await sleepPoll(hubPollIntervalMs)
+              }
+            }
+          }
+        }
+      }
+      const useCliPrint = !handledByHub && runtimeMode === 'full-access' && (!remoteConversationId || row.appDataDir === 'antigravity-cli')
+      if (handledByHub) {
+        // Handled synchronously via Antigravity Desktop Hub above; never fall back to ACP after Hub dispatch.
+      } else if (useCliPrint) {
         const args = [
           '--output-format', 'stream-json',
           '--dangerously-skip-permissions',
@@ -1918,6 +2174,7 @@ export async function loadAntigravityConversations(state, {
 
   function close() {
     closed = true
+    hub.close()
     for (const entry of dbWatchers.values()) entry.close()
     for (const entry of [...followers.values()]) entry.stop()
     for (const timer of replayRetryTimers.values()) clearTimeout(timer)
@@ -1959,7 +2216,21 @@ export async function loadAntigravityConversations(state, {
     async detail(id, { bounded, cursor, allowStale } = {}) {
       let current = await lookup(id)
       let turns = Array.isArray(current.data?.turns) ? current.data.turns : []
-      if (current.conversationId && launch === spawn) {
+      let loadedFromHub = false
+      if (current.conversationId && current.appDataDir === 'antigravity') {
+        const connectedHub = await hub.ensureConnected().catch(() => null)
+        if (connectedHub) {
+          try {
+            const { steps } = await hub.getTrajectorySteps(current.conversationId)
+            const hubTurns = buildTurnsFromHubSteps(id, steps, current.updatedAt)
+            if (hubTurns.length > 0) {
+              turns = hubTurns
+              loadedFromHub = true
+            }
+          } catch {}
+        }
+      }
+      if (!loadedFromHub && current.conversationId && launch === spawn) {
         const convDir = join(dirname(home), current.appDataDir || 'antigravity', 'conversations')
         const [dbInfo, walInfo, pbInfo] = await Promise.all([
           stat(join(convDir, `${current.conversationId}.db`)).catch(() => null),
@@ -2110,8 +2381,8 @@ export async function loadAntigravityConversations(state, {
         const end = job.endedAt ? seconds(job.endedAt) : Infinity
         const promptText = promptWithImages(job)
         const match = turns.findLastIndex(turn => turn.id === fallback.id || (
-          turn.id.includes(':acp:') &&
-          turn.startedAt >= Math.floor(fallback.startedAt) && turn.startedAt <= end &&
+          (turn.id.includes(':acp:') || turn.id.includes(':ls:')) &&
+          turn.startedAt >= Math.floor(fallback.startedAt) - 5 && turn.startedAt <= end + 5 &&
           turn.items?.some(item => item.type === 'userMessage' &&
             item.content?.some(part => part.type === 'text' && (part.text === job.text || part.text === promptText)))
         ))

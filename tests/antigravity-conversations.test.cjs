@@ -1352,3 +1352,479 @@ echo '{"type":"assistant","uuid":"answer","message":{"content":[{"type":"text","
   assert.equal(done.runs[1].userMessageId, messageId)
   assert.ok(done.turnItems.some(item => item.text === 'Finished'))
 })
+
+function createMockHubRequest(handler) {
+  const requests = []
+  const requestImpl = (options, onResponse) => {
+    const req = new EventEmitter()
+    req.destroyed = false
+    req.destroy = () => { req.destroyed = true }
+    req.end = (bodyBuf) => {
+      const rawBody = bodyBuf ? Buffer.from(bodyBuf).toString('utf8') : ''
+      const parsed = rawBody ? JSON.parse(rawBody) : {}
+      const method = String(options.path || '').split('/').pop()
+      const call = { port: options.port, method, headers: options.headers, body: parsed }
+      requests.push(call)
+      queueMicrotask(() => {
+        if (req.destroyed) return
+        let out
+        try {
+          out = handler(call)
+        } catch (err) {
+          req.emit('error', err)
+          return
+        }
+        if (out?.networkError) {
+          req.emit('error', new Error(out.networkError))
+          return
+        }
+        const res = new EventEmitter()
+        res.statusCode = out?.status ?? 200
+        res.headers = out?.headers ?? {}
+        res.destroy = () => { res.destroyed = true }
+        onResponse(res)
+        if (!res.destroyed) {
+          const text = typeof out?.rawText === 'string' ? out.rawText : JSON.stringify(out?.body ?? {})
+          res.emit('data', Buffer.from(text, 'utf8'))
+          if (!res.destroyed) res.emit('end')
+        }
+      })
+    }
+    return req
+  }
+  return { requestImpl, requests }
+}
+
+function setupDesktopConversation(root, convId, { status = 'CASCADE_RUN_STATUS_IDLE' } = {}) {
+  const { DatabaseSync } = require('node:sqlite')
+  const home = join(root, '.gemini', 'antigravity')
+  const convDir = join(home, 'conversations')
+  const daemonDir = join(home, 'daemon')
+  const workspace = join(root, 'repo')
+  const stateDir = join(root, 'state')
+  mkdirSync(convDir, { recursive: true })
+  mkdirSync(daemonDir, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  mkdirSync(stateDir, { recursive: true })
+  writeFileSync(join(convDir, `${convId}.db`), 'stub')
+  const at = '2026-12-20T10:00:00.000Z'
+  const db = new DatabaseSync(join(home, 'conversation_summaries.db'))
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, status TEXT,
+    last_modified_time TEXT, last_user_input_time TEXT, app_data_dir TEXT,
+    parent_conversation_id TEXT, killed INTEGER
+  )`)
+  db.prepare(`INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0)`).run(
+    convId, 'Desktop Hub Chat', 'hello', JSON.stringify([`file://${workspace}`]), status,
+    at, at, 'antigravity',
+  )
+  db.close()
+  const binary = join(root, 'agy')
+  writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+  return { home, daemonDir, workspace, stateDir, binary }
+}
+
+test('antigravity hub skips stale PIDs, routes desktop chat via Hub with model override, streams, and deduplicates detail()', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-hub-live-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const convId = 'd0000001-0000-4000-8000-000000000001'
+  const threadId = `antigravity:${convId}`
+  const { home, daemonDir, stateDir, binary } = setupDesktopConversation(root, convId)
+
+  // Stale hub file (dead PID) + live hub file
+  writeFileSync(join(daemonDir, 'hub_63217.json'), JSON.stringify({
+    pid: 999999, httpPort: 63217, csrfToken: 'stale-token', subclientType: 'hub',
+  }))
+  writeFileSync(join(daemonDir, 'hub_55706.json'), JSON.stringify({
+    pid: process.pid, httpPort: 55706, csrfToken: 'live-token', subclientType: 'hub',
+  }))
+
+  let pollStage = 0
+  const baseSteps = [
+    {
+      type: 'CORTEX_STEP_TYPE_USER_INPUT',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: { createdAt: '2026-12-20T10:00:00.000Z' },
+      userInput: { items: [{ text: 'Earlier prompt' }] },
+    },
+    {
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: { createdAt: '2026-12-20T10:00:02.000Z', completedAt: '2026-12-20T10:00:05.000Z' },
+      plannerResponse: { response: 'Earlier answer' },
+    },
+  ]
+  const steps = [...baseSteps]
+  let trajStatus = 'CASCADE_RUN_STATUS_IDLE'
+  const sendPayloads = []
+
+  const { requestImpl, requests } = createMockHubRequest((call) => {
+    if (call.port !== 55706) return { networkError: 'ECONNREFUSED' }
+    if (call.headers['x-codeium-csrf-token'] !== 'live-token') return { status: 401, body: { code: 'unauthenticated' } }
+    if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+    if (call.method === 'GetAvailableModels') {
+      return {
+        body: {
+          response: {
+            models: {
+              'claude-sonnet-5-5-low': { model: 'MODEL_PLACEHOLDER_M403', label: 'Claude Sonnet 5.5 (Low)' },
+            },
+          },
+        },
+      }
+    }
+    if (call.method === 'SendUserCascadeMessage') {
+      sendPayloads.push(call.body)
+      trajStatus = 'CASCADE_RUN_STATUS_RUNNING'
+      pollStage = 1
+      return { body: {} }
+    }
+    if (call.method === 'GetCascadeTrajectorySteps') {
+      if (pollStage === 1) {
+        pollStage = 2
+        steps.push({
+          type: 'CORTEX_STEP_TYPE_USER_INPUT',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: new Date().toISOString() },
+          userInput: { items: [{ text: 'Ping via hub' }] },
+        })
+        steps.push({
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          status: 'CORTEX_STEP_STATUS_GENERATING',
+          metadata: { createdAt: new Date().toISOString() },
+          plannerResponse: { thinking: 'Checking hub...', response: 'Part 1' },
+        })
+      } else if (pollStage === 2) {
+        pollStage = 3
+        steps[steps.length - 1] = {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: new Date().toISOString(), completedAt: new Date().toISOString() },
+          plannerResponse: { thinking: 'Checking hub...', response: 'Part 1 + Part 2' },
+        }
+        trajStatus = 'CASCADE_RUN_STATUS_IDLE'
+      }
+      const offset = Number.isInteger(call.body?.stepOffset) ? call.body.stepOffset : 0
+      return { body: { steps: steps.slice(offset) } }
+    }
+    if (call.method === 'GetCascadeTrajectory') {
+      return { body: { trajectory: { status: trajStatus } } }
+    }
+    return { status: 404, body: { code: 'not_found' } }
+  })
+
+  // Seed override with explicit model selection so cascadeConfig.planModel is exercised
+  mkdirSync(join(stateDir, 'antigravity'), { recursive: true })
+  writeFileSync(join(stateDir, 'antigravity', `${convId}.json`), JSON.stringify({
+    cwd: join(root, 'repo'),
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: new Date().toISOString(),
+    model: 'claude-sonnet-5-5',
+    effort: 'low',
+    modelSelectedAt: new Date().toISOString(),
+    queue: [],
+  }))
+
+  let acpSpawned = 0
+  const bridge = await loadAntigravityConversations(stateDir, {
+    home,
+    configuredBinary: binary,
+    launch: () => { acpSpawned++; throw Error('ACP should not be spawned when Hub is live') },
+    hubDaemonDirs: [daemonDir],
+    hubRequestImpl: requestImpl,
+    hubPidAlive: pid => pid === process.pid,
+    hubPollIntervalMs: 15,
+    hubDeliveryTimeoutMs: 1_000,
+  })
+  t.after(() => bridge.close())
+
+  const msgId = 'd1111111-1111-4111-8111-111111111111'
+  await bridge.prompt(threadId, msgId, 'Ping via hub')
+
+  let detail
+  for (let i = 0; i < 80; i++) {
+    detail = await bridge.detail(threadId)
+    if (detail.projection.thread.status !== 'running' && detail.projection.runs.length >= 2) break
+    await new Promise(r => setTimeout(r, 15))
+  }
+
+  assert.equal(acpSpawned, 0)
+  assert.equal(requests.some(r => r.port === 63217), false)
+  assert.equal(sendPayloads.length, 1)
+  assert.deepEqual(sendPayloads[0], {
+    cascadeId: convId,
+    items: [{ text: 'Ping via hub' }],
+    cascadeConfig: { plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M403' } },
+    clientMessageId: msgId,
+  })
+  const pollOffsets = requests
+    .filter(r => r.method === 'GetCascadeTrajectorySteps' && r.body?.stepOffset != null)
+    .map(r => r.body.stepOffset)
+  assert.ok(pollOffsets.length > 0)
+  assert.ok(pollOffsets.every(offset => offset === 2))
+  assert.equal(detail.projection.thread.status, 'completed')
+  // Exactly 2 runs (Earlier prompt + Ping via hub), no duplicate optimistic bubble
+  assert.equal(detail.projection.runs.length, 2)
+  assert.ok(detail.projection.turnItems.some(item => item.type === 'assistant_message' && item.text === 'Part 1 + Part 2'))
+  assert.ok(detail.projection.turnItems.some(item => item.type === 'reasoning' && item.text === 'Checking hub...'))
+})
+
+test('antigravity hub fails cleanly on unmappable explicit model without falling back to ACP', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-hub-badmodel-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const convId = 'd0000002-0000-4000-8000-000000000002'
+  const threadId = `antigravity:${convId}`
+  const { home, daemonDir, stateDir, binary } = setupDesktopConversation(root, convId)
+
+  writeFileSync(join(daemonDir, 'hub_55706.json'), JSON.stringify({
+    pid: process.pid, httpPort: 55706, csrfToken: 'live-token',
+  }))
+  mkdirSync(join(stateDir, 'antigravity'), { recursive: true })
+  writeFileSync(join(stateDir, 'antigravity', `${convId}.json`), JSON.stringify({
+    cwd: join(root, 'repo'),
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: new Date().toISOString(),
+    model: 'unknown-model-xyz',
+    effort: 'high',
+    modelSelectedAt: new Date().toISOString(),
+    queue: [],
+  }))
+
+  let sentCount = 0
+  let acpSpawned = 0
+  const { requestImpl } = createMockHubRequest((call) => {
+    if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+    if (call.method === 'GetCascadeTrajectorySteps') return { body: { steps: [] } }
+    if (call.method === 'GetAvailableModels') return { body: { response: { models: {} } } }
+    if (call.method === 'SendUserCascadeMessage') { sentCount++; return { body: {} } }
+    return { body: {} }
+  })
+
+  const bridge = await loadAntigravityConversations(stateDir, {
+    home,
+    configuredBinary: binary,
+    launch: () => { acpSpawned++; throw Error('ACP should not be spawned') },
+    hubDaemonDirs: [daemonDir],
+    hubRequestImpl: requestImpl,
+    hubPidAlive: () => true,
+    hubPollIntervalMs: 15,
+  })
+  t.after(() => bridge.close())
+
+  await bridge.prompt(threadId, 'd2222222-2222-4222-8222-222222222222', 'Hello')
+  let detail
+  for (let i = 0; i < 60; i++) {
+    detail = await bridge.detail(threadId)
+    if (detail.projection.thread.status === 'failed') break
+    await new Promise(r => setTimeout(r, 15))
+  }
+  assert.equal(detail.projection.thread.status, 'failed')
+  assert.equal(sentCount, 0)
+  assert.equal(acpSpawned, 0)
+})
+
+test('antigravity hub fails cleanly on missing USER_INPUT delivery or 429 error without ACP fallback', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  for (const mode of ['missing-user-input', 'quota-429']) {
+    await t.test(mode, async t => {
+      const root = mkdtempSync(join(tmpdir(), `mc-agy-hub-${mode}-`))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      const convId = 'd0000003-0000-4000-8000-000000000003'
+      const threadId = `antigravity:${convId}`
+      const { home, daemonDir, stateDir, binary } = setupDesktopConversation(root, convId)
+      writeFileSync(join(daemonDir, 'hub_55706.json'), JSON.stringify({
+        pid: process.pid, httpPort: 55706, csrfToken: 'live-token',
+      }))
+
+      let sent = false
+      let acpSpawned = 0
+      const { requestImpl } = createMockHubRequest((call) => {
+        if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+        if (call.method === 'SendUserCascadeMessage') { sent = true; return { body: {} } }
+        if (call.method === 'GetCascadeTrajectorySteps') {
+          if (sent && mode === 'quota-429') {
+            return {
+              body: {
+                steps: [{
+                  type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+                  status: 'CORTEX_STEP_STATUS_ERROR',
+                  metadata: { createdAt: new Date().toISOString() },
+                  errorMessage: { error: { userErrorMessage: 'Quota exhausted (429)' } },
+                }],
+              },
+            }
+          }
+          return { body: { steps: [] } }
+        }
+        return { body: { trajectory: { status: 'CASCADE_RUN_STATUS_IDLE' } } }
+      })
+
+      const bridge = await loadAntigravityConversations(stateDir, {
+        home,
+        configuredBinary: binary,
+        launch: () => { acpSpawned++; throw Error('ACP must never run after Hub send') },
+        hubDaemonDirs: [daemonDir],
+        hubRequestImpl: requestImpl,
+        hubPidAlive: () => true,
+        hubPollIntervalMs: 10,
+        hubDeliveryTimeoutMs: 60,
+      })
+      t.after(() => bridge.close())
+
+      await bridge.prompt(threadId, 'd3333333-3333-4333-8333-333333333333', 'Check guardrail')
+      let detail
+      for (let i = 0; i < 80; i++) {
+        detail = await bridge.detail(threadId)
+        if (detail.projection.thread.status === 'failed') break
+        await new Promise(r => setTimeout(r, 15))
+      }
+      assert.equal(detail.projection.thread.status, 'failed')
+      assert.equal(acpSpawned, 0)
+      if (mode === 'quota-429') {
+        assert.ok(JSON.stringify(detail.projection).includes('Quota exhausted (429)'))
+      } else {
+        assert.ok(JSON.stringify(detail.projection).includes('did not confirm delivery'))
+      }
+    })
+  }
+})
+
+test('antigravity hub cancellation invokes CancelCascadeInvocation and marks turn interrupted', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-hub-cancel-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const convId = 'd0000004-0000-4000-8000-000000000004'
+  const threadId = `antigravity:${convId}`
+  const { home, daemonDir, stateDir, binary } = setupDesktopConversation(root, convId)
+  writeFileSync(join(daemonDir, 'hub_55706.json'), JSON.stringify({
+    pid: process.pid, httpPort: 55706, csrfToken: 'live-token',
+  }))
+
+  let sent = false
+  let cancelledCascadeId = null
+  const { requestImpl } = createMockHubRequest((call) => {
+    if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+    if (call.method === 'SendUserCascadeMessage') { sent = true; return { body: {} } }
+    if (call.method === 'CancelCascadeInvocation') {
+      cancelledCascadeId = call.body?.cascadeId
+      return { body: {} }
+    }
+    if (call.method === 'GetCascadeTrajectorySteps') {
+      if (!sent) return { body: { steps: [] } }
+      return {
+        body: {
+          steps: [
+            {
+              type: 'CORTEX_STEP_TYPE_USER_INPUT',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              metadata: { createdAt: new Date().toISOString() },
+              userInput: { items: [{ text: 'Long task' }] },
+            },
+            {
+              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+              status: 'CORTEX_STEP_STATUS_GENERATING',
+              metadata: { createdAt: new Date().toISOString() },
+              plannerResponse: { response: 'Still working...' },
+            },
+          ],
+        },
+      }
+    }
+    if (call.method === 'GetCascadeTrajectory') {
+      return { body: { trajectory: { status: 'CASCADE_RUN_STATUS_RUNNING' } } }
+    }
+    return { body: {} }
+  })
+
+  const bridge = await loadAntigravityConversations(stateDir, {
+    home,
+    configuredBinary: binary,
+    launch: () => { throw Error('ACP should not be spawned') },
+    hubDaemonDirs: [daemonDir],
+    hubRequestImpl: requestImpl,
+    hubPidAlive: () => true,
+    hubPollIntervalMs: 15,
+  })
+  t.after(() => bridge.close())
+
+  await bridge.prompt(threadId, 'd4444444-4444-4444-8444-444444444444', 'Long task')
+  for (let i = 0; i < 40; i++) {
+    const snap = await bridge.detail(threadId)
+    if (snap.projection.turnItems.some(item => item.text === 'Still working...')) break
+    await new Promise(r => setTimeout(r, 15))
+  }
+
+  await bridge.dispatch({ type: 'thread.stop', threadId })
+  let detail
+  for (let i = 0; i < 60; i++) {
+    detail = await bridge.detail(threadId)
+    if (detail.projection.thread.status === 'interrupted') break
+    await new Promise(r => setTimeout(r, 15))
+  }
+  assert.equal(cancelledCascadeId, convId)
+  assert.equal(detail.projection.thread.status, 'interrupted')
+})
+
+test('antigravity falls back to ACP pre-flight when Hub is offline, returns not_found, or steps are oversized', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  for (const mode of ['offline', 'not-found', 'oversized']) {
+    await t.test(mode, async t => {
+      const root = mkdtempSync(join(tmpdir(), `mc-agy-hub-fallback-${mode}-`))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      const convId = 'd0000005-0000-4000-8000-000000000005'
+      const threadId = `antigravity:${convId}`
+      const { home, daemonDir, stateDir, binary } = setupDesktopConversation(root, convId)
+
+      if (mode !== 'offline') {
+        writeFileSync(join(daemonDir, 'hub_55706.json'), JSON.stringify({
+          pid: process.pid, httpPort: 55706, csrfToken: 'live-token',
+        }))
+      }
+
+      const { requestImpl } = createMockHubRequest((call) => {
+        if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+        if (call.method === 'GetCascadeTrajectorySteps') {
+          if (mode === 'not-found') return { status: 404, body: { code: 'not_found', message: 'not found' } }
+          if (mode === 'oversized') return { status: 500, body: { code: 'resource_exhausted', message: 'response exceeds 4MB max size' } }
+        }
+        return { body: {} }
+      })
+
+      const { launch, calls } = fakeAcpLaunch((child, msg) => {
+        if (msg.id === 1) child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }) + '\n')
+        else if (msg.id === 2) child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sessionId: convId } }) + '\n')
+        else if (msg.id === 4) {
+          child.stdout.write(JSON.stringify({
+            jsonrpc: '2.0', method: 'session/update',
+            params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `ACP fallback (${mode})` } } },
+          }) + '\n')
+          child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 4, result: { stopReason: 'end_turn' } }) + '\n')
+        }
+      })
+
+      const bridge = await loadAntigravityConversations(stateDir, {
+        home,
+        configuredBinary: binary,
+        launch,
+        hubDaemonDirs: [daemonDir],
+        hubRequestImpl: requestImpl,
+        hubPidAlive: () => true,
+      })
+      t.after(() => bridge.close())
+
+      await bridge.prompt(threadId, 'd5555555-5555-4555-8555-555555555555', 'Fallback check')
+      let detail
+      for (let i = 0; i < 60; i++) {
+        detail = await bridge.detail(threadId)
+        if (detail.projection.thread.status === 'completed') break
+        await new Promise(r => setTimeout(r, 15))
+      }
+      assert.equal(calls.length, 1)
+      assert.ok(calls[0].args.includes('acp'))
+      assert.equal(detail.projection.thread.status, 'completed')
+      assert.ok(detail.projection.turnItems.some(item => item.text === `ACP fallback (${mode})`))
+    })
+  }
+})
