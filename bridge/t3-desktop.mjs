@@ -731,8 +731,11 @@ export async function detailSnapshot(
     readPage(cursor),
   ]);
   const turns = [...firstPage.data];
+  const seen = new Set([cursor]);
   cursor = firstPage.nextCursor;
   while (!bounded && cursor) {
+    if (seen.has(cursor)) throw Error("Codex repeated a thread history cursor");
+    seen.add(cursor);
     const page = await readPage(cursor);
     turns.push(...page.data);
     cursor = page.nextCursor;

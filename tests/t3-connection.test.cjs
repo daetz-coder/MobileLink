@@ -573,3 +573,20 @@ test("projectTurns merges pending spawnAgent subagents once receiverThreadId arr
   assert.equal(projection.turnItems[0].childThreadId, childId);
   assert.equal(projection.turnItems[0].status, "running");
 });
+
+test("unbounded thread detail stops on a cycle of history cursors", async () => {
+  const { detailSnapshot } = await import("../bridge/t3-desktop.mjs");
+  const cursors = [];
+  const nextCursor = new Map([[null, "a"], ["a", "b"], ["b", "a"]]);
+  const client = {
+    async call(method, { cursor }) {
+      if (method === "thread/read") return { thread: { id: "thread" } };
+      assert.equal(method, "thread/turns/list");
+      assert.ok(cursors.length < 3, "each cursor should be requested once");
+      cursors.push(cursor);
+      return { data: [], nextCursor: nextCursor.get(cursor) };
+    },
+  };
+  await assert.rejects(detailSnapshot(client, { list: async () => [] }, "thread"), /repeated a thread history cursor/);
+  assert.deepEqual(cursors, [null, "a", "b"]);
+});
