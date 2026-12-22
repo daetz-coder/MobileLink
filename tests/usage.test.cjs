@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { mkdtemp, mkdir, rm, writeFile } = require('node:fs/promises')
+const { appendFile, mkdtemp, mkdir, rm, writeFile } = require('node:fs/promises')
 const { hostname, tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { test } = require('node:test')
@@ -270,6 +270,12 @@ test('antigravity usage history reads native brain transcript.jsonl files and de
     { session: 'conv-not-in-native-history', timestamp: '2026-12-07T03:00:00Z', model: 'neon',
       usage: { input_tokens: 400, output_tokens: 40 } },
   ].map(row => JSON.stringify(row)).join('\n') + '\n')
+  // The IDE can persist a step after the bridge writes its turn summary.
+  // Deduplication uses the recorded event time even when the file was written later.
+  await appendFile(transcriptPath, JSON.stringify({
+    step_index: 2, type: 'PLANNER_RESPONSE', created_at: '2026-12-07T02:05:05Z', model: 'gemini-4-hydrogen-medium',
+    input_tokens: 1200, cache_read_tokens: 2000, output_tokens: 200,
+  }) + '\n')
   const merged = await usageSummaryReader({ ...homes, antigravityState: state })({
     sinceDay: '2026-12-07', untilDay: '2026-12-07', timeZone: 'Asia/Shanghai',
   })

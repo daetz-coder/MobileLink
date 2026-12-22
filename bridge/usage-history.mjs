@@ -49,7 +49,7 @@ function codexTokens(usage) {
 
 export function usageRecords(provider, rows, file = '', priceClaude = true) {
   const records = new Map()
-  let model = 'unknown', priorCount = null, session = basename(file), seeded = false, lastAttempt = null
+  let model = 'unknown', priorCount = null, session = basename(file)
   for (const row of rows) {
     const data = row.payload
     let record, key
@@ -178,17 +178,16 @@ async function readRecords(provider, path, priceClaude) {
       if (
         provider === 'claude' ? !line.includes('"assistant"') :
         provider === 'codex' ? !line.includes('"token_count"') && !line.includes('"session_meta"') && !line.includes('"turn_context"') :
-        provider === 'antigravity' ? !(line.includes('"usage"') && line.includes('"timestamp"')) &&
+        !(line.includes('"usage"') && line.includes('"timestamp"')) &&
           !(line.includes('"created_at"') && (line.includes('"input_tokens"') || line.includes('"output_tokens"') ||
-            line.includes('"cache_read_tokens"') || line.includes('"thinking_tokens"'))) :
-        !line.includes('"session') && !line.includes('"request/') && !line.includes('"subagent/') && !line.includes('"assistant/') && !line.includes('"llm/retry-started"')
+            line.includes('"cache_read_tokens"') || line.includes('"thinking_tokens"')))
       ) continue
       try {
         const row = JSON.parse(line)
         const relevant = provider === 'claude' ? row.type === 'assistant' :
           provider === 'codex' ? row.type === 'session_meta' || row.type === 'turn_context' || row.payload?.type === 'token_count' :
-          provider === 'antigravity' ? Boolean((row.usage && row.timestamp) || (row.created_at && (row.input_tokens !== undefined || row.output_tokens !== undefined || row.cache_read_tokens !== undefined || row.thinking_tokens !== undefined))) :
-          /^(session(?:\/end-seed)?|request\/header|subagent\/descriptor|assistant\/(?:message|attempt)|llm\/retry-started)$/.test(row.type)
+          Boolean((row.usage && row.timestamp) || (row.created_at && (row.input_tokens !== undefined ||
+            row.output_tokens !== undefined || row.cache_read_tokens !== undefined || row.thinking_tokens !== undefined)))
         if (!relevant) continue
         // Keep only usage metadata while reading transcripts, even for very large tool outputs.
         if (provider === 'claude') {
@@ -197,7 +196,7 @@ async function readRecords(provider, path, priceClaude) {
         } else if (provider === 'codex') {
           const { type, info, id, model } = row.payload ?? {}
           rows.push({ type: row.type, timestamp: row.timestamp, payload: { type, info, id, model } })
-        } else if (provider === 'antigravity') {
+        } else {
           // Keep only usage metadata: brain transcripts also carry full prompts and
           // tool output, which must not stay resident for every scanned file.
           if (row.usage) rows.push({
