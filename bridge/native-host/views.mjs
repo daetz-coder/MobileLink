@@ -1,4 +1,4 @@
-import { deferWork } from "./deferred-work.mjs";
+import { deferWork, InvalidWorkCursorError } from "./deferred-work.mjs";
 import { mergeShellCatalogs } from "../chat-bridge-core.mjs";
 import { detailSnapshot, nextSequence, shellSnapshot } from "../t3-desktop.mjs";
 
@@ -24,7 +24,7 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
     try {
       return c.json(await fn(client));
     } catch (e) {
-      return c.json({ error: e.message }, 503);
+      return c.json({ error: e.message }, e instanceof InvalidWorkCursorError ? 400 : 503);
     } finally {
       client.close();
     }

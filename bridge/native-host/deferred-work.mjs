@@ -58,12 +58,26 @@ export function deferWork(snapshot, cursor) {
   return { ...snapshot, projection: { ...p, visibleTurnItems: visible, turnItems: visible.map((row) => row.item) } };
 }
 
+export class InvalidWorkCursorError extends Error {
+  constructor() { super("Invalid work cursor"); }
+}
+
 export async function workPage(detail, client, id, token, anchor) {
-  if (!anchor || !token.startsWith(workCursorPrefix) || token.length > 8192) throw Error("Invalid work cursor");
-  const [cursor, ordinal, count, hash, offset] = JSON.parse(Buffer.from(token.slice(workCursorPrefix.length), "base64url"));
+  if (!anchor || !token.startsWith(workCursorPrefix) || token.length > 8192) throw new InvalidWorkCursorError();
+  const encoded = token.slice(workCursorPrefix.length);
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded)) throw new InvalidWorkCursorError();
+  let fields;
+  try {
+    fields = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  } catch {
+    throw new InvalidWorkCursorError();
+  }
+  if (!Array.isArray(fields) || fields.length !== 5) throw new InvalidWorkCursorError();
+  const [cursor, ordinal, count, hash, offset] = fields;
   if (!(cursor === null || typeof cursor === "string") ||
+      typeof hash !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(hash) ||
       ![ordinal, count, offset].every(Number.isSafeInteger) || ordinal < 0 || offset < 0 || offset >= count)
-    throw Error("Invalid work range");
+    throw new InvalidWorkCursorError();
   const snapshot = await detail(client, id, { bounded: true, cursor, deferMedia: true });
   const rows = snapshot.projection.visibleTurnItems;
   const start = rows.findIndex((row) => row.sourceItemId === anchor);

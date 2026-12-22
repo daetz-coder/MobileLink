@@ -83,3 +83,30 @@ test("work pages respect the UTF-8 byte budget before the row limit", async () =
   assert.ok(Buffer.byteLength(JSON.stringify(batch.items)) <= 96 * 1024);
   assert.ok(batch.nextCursor);
 });
+
+test("malformed work cursors return 400 without requesting desktop history", async () => {
+  const { Hono } = require("hono");
+  const { createThreadViews } = await import("../bridge/native-host/views.mjs");
+  const { installThreadRoutes } = await import("../bridge/native-host/thread-routes.mjs");
+  const app = new Hono();
+  const { withDesktop } = createThreadViews({ openDesktop: () => ({ close() {} }) });
+  let reads = 0;
+  installThreadRoutes(app, {
+    withDesktop,
+    detail: () => { reads++; throw Error("Desktop unavailable"); },
+  });
+  const request = (encoded) => app.request(
+    "/api/orchestration/threads/thread/history?" + new URLSearchParams({
+      view: "work", cursor: "mlw1." + encoded, throughEntryId: "anchor",
+    }),
+  );
+  for (const input of ["a", "{}", '[null,0,1,"invalid",0]']) {
+    const response = await request(Buffer.from(input).toString("base64url"));
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, "Invalid work cursor");
+  }
+  assert.equal(reads, 0);
+  const valid = Buffer.from(JSON.stringify([null, 0, 1, "a".repeat(43), 0])).toString("base64url");
+  assert.equal((await request(valid)).status, 503);
+  assert.equal(reads, 1);
+});
