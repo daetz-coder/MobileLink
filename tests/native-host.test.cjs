@@ -237,6 +237,7 @@ test("pairing applies the request limit independently to each socket peer", asyn
 test("server config streams share a slow probe without blocking first config and obey the cap", async () => {
   const probe = Promise.withResolvers();
   let calls=0;
+  let codexModels = [];
   const { createRpcSocket } = await import("../bridge/native-host/rpc.mjs");
   const rpc = createRpcSocket({
     takeTicket: () => true,
@@ -245,7 +246,8 @@ test("server config streams share a slow probe without blocking first config and
     configWatchers: new Set(),
     requestSources: new Map(),
     openDesktop: () => ({ call: async () => ({ data: [] }), close() {} }),
-    models: async () => [],
+    models: async () => codexModels,
+    invalidateModels: () => {},
     privateEndpoints: () => [],
     gemini: {probe:()=>{calls++;return probe.promise;},providerInfo:()=>({instanceId:"gemini"})},
     withUsageLimits: (providers) => providers,
@@ -274,6 +276,14 @@ test("server config streams share a slow probe without blocking first config and
     assert.equal(calls,1);
     probe.resolve();
     await waitFor(()=>messages.some(m=>m.values?.some(v=>v.type==="providerStatuses")));
+    codexModels = [{ slug: "recovered" }];
+    ws.send(JSON.stringify({
+      _tag: "Request", id: "refresh", tag: "server.refreshProviders", payload: { refreshModels: true },
+    }));
+    await waitFor(() => messages.some((message) =>
+      message.requestId === "cfg-0" && message.values?.some((value) =>
+        value.type === "providerStatuses" && value.payload.providers.some((provider) =>
+          provider.instanceId === "codex" && provider.models[0]?.slug === "recovered"))));
   } finally {
     ws.close();
     await new Promise((resolve) => server.close(resolve));

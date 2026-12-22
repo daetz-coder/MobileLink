@@ -28,6 +28,23 @@ export function createRpcSocket(host) {
     return probeInFlight ??= Promise.resolve().then(() => gemini.probe())
       .catch(() => {}).finally(() => { probeInFlight = undefined; });
   }
+  async function codexProvider(client) {
+    const codexModels = await models(client).catch((error) => {
+      if (!claude && !antigravity && !gemini) throw error;
+      return [];
+    });
+    return {
+      instanceId: "codex",
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: codexModels.length ? "ready" : "warning",
+      auth: { status: "unknown" },
+      checkedAt: new Date().toISOString(),
+      models: codexModels,
+    };
+  }
   const sockets = new WebSocketServer({
     noServer: true,
     perMessageDeflate: { threshold: 16384 },
@@ -351,26 +368,12 @@ export function createRpcSocket(host) {
             if (refreshing && payload?.refreshModels) invalidateModels();
             // Accessibility may take seconds. The subscription refreshes statuses after the initial config.
             const probe = probeGemini();
-            const [codexModels, antigravityProvider, directEndpoints] = await Promise.all([
-              models(client).catch((error) => {
-                if (!claude && !antigravity && !gemini) throw error;
-                return [];
-              }),
+            const [provider, antigravityProvider, directEndpoints] = await Promise.all([
+              codexProvider(client),
               antigravity?.providerInfo(refreshing && payload?.refreshModels === true),
               refreshing ? undefined : privateEndpoints(),
               refreshing ? probe : undefined,
             ]);
-            const provider = {
-              instanceId: "codex",
-              driver: "codex",
-              enabled: true,
-              installed: true,
-              version: null,
-              status: codexModels.length ? "ready" : "warning",
-              auth: { status: "unknown" },
-              checkedAt: new Date().toISOString(),
-              models: codexModels,
-            };
             const providers = withUsageLimits([
               provider,
               ...(claudeProvider ? [claudeProvider] : []),
@@ -378,6 +381,9 @@ export function createRpcSocket(host) {
               ...(antigravityProvider ? [antigravityProvider] : []),
             ]);
             if (refreshing) {
+              if (payload?.refreshModels) {
+                for (const watcher of configWatchers) watcher({ antigravity: antigravityProvider });
+              }
               const workspaceSnapshots = payload?.cwd
                 ? [
                     {
@@ -428,19 +434,24 @@ export function createRpcSocket(host) {
             if (streams.get(id) !== configStream) return;
             chunk(id, { version: 1, type: "snapshot", config });
             let currentAntigravity = antigravityProvider;
+            let notification = 0;
             notify = (update) => {
               if (update?.antigravity) currentAntigravity = update.antigravity;
               else if (update?.instanceId === "antigravity") currentAntigravity = update;
-              chunk(id, {
-                version: 1,
-                type: "providerStatuses",
-                payload: { providers: withUsageLimits([
-                  provider,
-                  ...(claudeProvider ? [claudeProvider] : []),
-                  ...(gemini ? [gemini.providerInfo()] : []),
-                  ...(currentAntigravity ? [currentAntigravity] : []),
-                ]) },
-              });
+              const version = ++notification;
+              void codexProvider(client).then((latestCodex) => {
+                if (notification !== version || streams.get(id) !== configStream) return;
+                chunk(id, {
+                  version: 1,
+                  type: "providerStatuses",
+                  payload: { providers: withUsageLimits([
+                    latestCodex,
+                    ...(claudeProvider ? [claudeProvider] : []),
+                    ...(gemini ? [gemini.providerInfo()] : []),
+                    ...(currentAntigravity ? [currentAntigravity] : []),
+                  ]) },
+                });
+              }).catch(() => {});
             };
             configWatchers.add(notify);
             if (probe) void probe.then(() => {
