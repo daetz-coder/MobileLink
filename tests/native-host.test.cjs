@@ -610,3 +610,39 @@ test("a retry with a new commandId does not start a turn whose message already e
     await harness.close();
   }
 });
+
+test("thread creation retries an unavailable model with the original request ID", async () => {
+  const { Hono } = require("hono");
+  const { installThreadRoutes } = await import("../bridge/native-host/thread-routes.mjs");
+  const app = new Hono();
+  const projectId = "a".repeat(64);
+  let available = false;
+  let desktopLeases = 0;
+  let creations = 0;
+  installThreadRoutes(app, {
+    openDesktop() { desktopLeases++; return { close() {} }; },
+    readCatalog: async () => ({ projects: [{ id: projectId, workspaceRoot: "/workspace" }] }),
+    catalogWatchers: new Set(),
+    claude: {
+      providerInfo: async () => ({ models: available ? [{ slug: "test" }] : [] }),
+      create: async () => { creations++; return "claude:thread"; },
+      prompt: async () => {},
+    },
+  });
+  const submit = (model = "test") => app.request("/api/mobilecodex/threads", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      projectId, requestId: "11111111-1111-4111-8111-111111111111",
+      engine: "claude", model, text: "hello",
+    }),
+  });
+
+  assert.equal((await submit()).status, 400);
+  available = true;
+  assert.equal((await submit()).status, 200);
+  assert.equal((await submit()).status, 200);
+  assert.equal((await submit("different")).status, 409);
+  assert.equal(creations, 1);
+  assert.equal(desktopLeases, 0);
+});

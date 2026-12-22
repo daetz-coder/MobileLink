@@ -90,10 +90,11 @@ export function installThreadRoutes(app, host) {
       return c.json({ error: "Request changed" }, 409);
     if (!previous) {
       const operation = (async () => {
-        const client = openDesktop();
+        let client;
+        const desktop = () => client ??= openDesktop();
         try {
           if (model !== undefined) {
-            const available = engine === "codex" ? await models(client) : (await bridge.providerInfo()).models;
+            const available = engine === "codex" ? await models(desktop()) : (await bridge.providerInfo()).models;
             const chosen = available.find((entry) => entry.slug === model);
             const reasoning = chosen?.capabilities?.optionDescriptors?.find((option) => option.role === "reasoning");
             if (!chosen || (effort !== undefined && !reasoning?.options.some((option) => option.id === effort)))
@@ -101,7 +102,7 @@ export function installThreadRoutes(app, host) {
           }
           const findProject = (snapshot) => snapshot.projects.find((p) => p.id === projectId);
           const current = await readCatalog();
-          const project = findProject(current) ?? findProject(await shell(client, false));
+          const project = findProject(current) ?? findProject(await shell(desktop(), false));
           if (!project) throw Error("Project is unavailable");
           let cwd = project.workspaceRoot;
           if (reviewSource !== undefined) {
@@ -122,11 +123,11 @@ export function installThreadRoutes(app, host) {
             }
             return { threadId };
           }
-          const { thread } = await client.call("thread/start", {
+          const { thread } = await desktop().call("thread/start", {
             cwd, ...(model === undefined ? {} : { model }),
           });
           try {
-            await client.call("turn/start", {
+            await desktop().call("turn/start", {
               threadId: thread.id,
               clientUserMessageId: requestId,
               input: [{ type: "text", text }],
@@ -139,13 +140,21 @@ export function installThreadRoutes(app, host) {
           }
           return { threadId: thread.id };
         } finally {
-          client.close();
+          client?.close();
         }
       })();
       setBounded(creations, requestId, { signature, operation });
       operation.then(
-        () => setTimeout(() => creations.delete(requestId), 30 * 60_000).unref(),
-        () => creations.delete(requestId),
+        (result) => {
+          if (creations.get(requestId)?.operation !== operation) return;
+          if (result.invalidSelection) creations.delete(requestId);
+          else setTimeout(() => {
+            if (creations.get(requestId)?.operation === operation) creations.delete(requestId);
+          }, 30 * 60_000).unref();
+        },
+        () => {
+          if (creations.get(requestId)?.operation === operation) creations.delete(requestId);
+        },
       );
     }
     try {
