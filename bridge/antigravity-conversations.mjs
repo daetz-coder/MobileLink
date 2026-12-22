@@ -1384,7 +1384,7 @@ export async function loadAntigravityConversations(state, {
     try { update(id, row, { queue, ...(direct ? { accepted: direct.accepted } : {}), last: job }) }
     catch (error) { active.delete(id); throw error }
 
-    let result, done = Promise.resolve(1), code, failed = false, turnUsage = null, stderrTail = ''
+    let result, done = Promise.resolve(1), code, failed = false, cancelled = false, turnUsage = null, stderrTail = ''
     let remoteConversationId = row.conversationId ?? row.data?.conversationId ?? null
 
     try {
@@ -1670,9 +1670,10 @@ export async function loadAntigravityConversations(state, {
               }
             }
             const stop = message.result?.stopReason
+            cancelled = !message.error && stop === 'cancelled'
             result = message.error
               ? { is_error: true, result: message.error.message }
-              : stop === 'end_turn' || stop === 'max_tokens' || stop === 'cancelled'
+              : stop === 'end_turn' || stop === 'max_tokens' || cancelled
                 ? { is_error: false }
                 : { is_error: true, result: `Antigravity stopped: ${stop ?? 'unknown'}` }
             flush()
@@ -1691,7 +1692,7 @@ export async function loadAntigravityConversations(state, {
     }
 
     const succeeded = !failed && (result ? !result.is_error : code === 0)
-    const status = running.stopping ? 'interrupted' : succeeded ? 'completed' : 'failed'
+    const status = running.stopping || cancelled ? 'interrupted' : succeeded ? 'completed' : 'failed'
     const error = status === 'failed'
       ? (typeof result?.result === 'string' && result.result.slice(0, 500)) ||
         stderrTail.trim().slice(0, 500) ||
