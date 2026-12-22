@@ -373,7 +373,7 @@ struct DialogInfo {
         let lower = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return false }
         if candidates.contains(lower) { return true }
-        return candidates.contains(where: { lower.contains($0) })
+        return candidates.contains { $0.count >= 3 && lower.contains($0) }
     }
     static func isDenyLabel(_ label: String) -> Bool {
         matchesAny(label, in: denyLabels)
@@ -592,7 +592,7 @@ struct View {
                 if scope != .chrome, !segments.isEmpty {
                     let val = el.value
                     if !val.isEmpty { segments[segments.count - 1].texts.append(val) }
-                    if let current = segments[segments.count - 1].thinking, depth > current.depth + 1 {
+                    if let current = segments[segments.count - 1].thinking, current.expanded, depth > current.depth + 1 {
                         let text = val.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !text.isEmpty, text.count <= 200,
                            segments[segments.count - 1].steps.count < 20,
@@ -646,7 +646,15 @@ struct View {
         }
         // Classify transcript segments: separate inline approval cards from real user/assistant turns.
         func filterApprovalButtons(_ candidates: [(label: String, element: AXUIElement)]) -> [(label: String, element: AXUIElement)] {
-            candidates.filter { DialogInfo.isAllowLabel($0.label) || DialogInfo.isDenyLabel($0.label) }
+            let feedbackLabels: Set<String> = [
+                "答得好", "答得不好", "复制回答", "复制表格", "更多操作",
+                "good response", "bad response", "copy response", "more options",
+            ]
+            return candidates.filter {
+                let lbl = $0.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !feedbackLabels.contains(lbl.lowercased()) else { return false }
+                return DialogInfo.isAllowLabel(lbl) || DialogInfo.isDenyLabel(lbl)
+            }
         }
         func hasAllowAndDeny(_ btns: [(label: String, element: AXUIElement)]) -> Bool {
             btns.contains(where: { DialogInfo.isAllowLabel($0.label) }) &&
@@ -676,7 +684,8 @@ struct View {
         }
         var normalSegments = [TranscriptSegment]()
         var inlineDialog: DialogInfo?
-        for seg in segments {
+        for (segIdx, seg) in segments.enumerated() {
+            let isLatestSegment = segIdx == segments.count - 1
             let trimmedHeading = seg.heading.trimmingCharacters(in: .whitespacesAndNewlines)
             let lowerHeading = trimmedHeading.lowercased()
             let isKnownApprovalHeading = DialogInfo.approvalHeadings.contains(lowerHeading)
@@ -690,21 +699,25 @@ struct View {
             }
             let segApprovalBtns = filterApprovalButtons(seg.buttons)
             let hasSegApprovalPair = hasAllowAndDeny(segApprovalBtns)
-            let isPendingApproval = hasWaitingText ||
+            let isPendingApproval = isLatestSegment && !seg.hasCopy && (
+                hasWaitingText ||
                 (isKnownApprovalHeading && hasSegApprovalPair) ||
                 (hasSensitiveDisclaimer && hasSegApprovalPair)
+            )
             let isStandaloneApprovalCard = (isKnownApprovalHeading && (hasWaitingText || hasSensitiveDisclaimer || hasSegApprovalPair)) ||
                 (hasWaitingText && hasSensitiveDisclaimer && trimmedHeading.count <= 40)
 
             if isPendingApproval {
                 let cardButtons = !segApprovalBtns.isEmpty ? segApprovalBtns : fallbackWindowApprovalButtons()
-                let title = isStandaloneApprovalCard && !trimmedHeading.isEmpty ? trimmedHeading : "Gemini Desktop 确认请求"
-                let detailTexts = isStandaloneApprovalCard ? seg.texts : Array(seg.texts.suffix(8))
-                inlineDialog = DialogInfo(
-                    title: title,
-                    detail: detailTexts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n"),
-                    buttons: cardButtons
-                )
+                if !cardButtons.isEmpty {
+                    let title = isStandaloneApprovalCard && !trimmedHeading.isEmpty ? trimmedHeading : "Gemini Desktop 确认请求"
+                    let detailTexts = isStandaloneApprovalCard ? seg.texts : Array(seg.texts.suffix(8))
+                    inlineDialog = DialogInfo(
+                        title: title,
+                        detail: detailTexts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n"),
+                        buttons: cardButtons
+                    )
+                }
             }
             if isStandaloneApprovalCard || (isKnownApprovalHeading && hasSensitiveDisclaimer && !seg.hasCopy) {
                 continue
@@ -1072,6 +1085,7 @@ var lastStatus = ""
 var pendingApproval: (id: String, fingerprint: String)?
 var resolvedApproval: (fingerprint: String, ticksRemaining: Int)?
 var autoApproved = ""
+var selectionMismatch = 0
 let deadline = ProcessInfo.processInfo.systemUptime + 600
 while ProcessInfo.processInfo.systemUptime < deadline {
     usleep(400000)
@@ -1152,7 +1166,12 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         if cancelled || deadline - ProcessInfo.processInfo.systemUptime < 570 { fail("未能绑定新会话，请在 Mac 确认发送状态") }
         continue
     }
-    guard view.selected == id else { fail("Gemini 会话已切换，已暂停") }
+    if let currentSelection = view.selected, currentSelection != id {
+        selectionMismatch += 1
+        guard selectionMismatch < 3 else { fail("Gemini 会话已切换，已暂停") }
+        continue
+    }
+    selectionMismatch = 0
     let turnAppeared = promptMatches(view.prompts.last, text) && (
         view.prompts.count > previous ||
         view.copies.count > baseline ||
@@ -1192,7 +1211,7 @@ while ProcessInfo.processInfo.systemUptime < deadline {
     let hasNewCopy = view.copies.count > baseline || (view.copies.last != nil && view.copies.last != baselineLastCopy)
     if view.stops.isEmpty, hasNewCopy {
         stable += 1
-        if stable >= 2 && view.selected == id {
+        if stable >= 2 && (view.selected == id || view.selected == nil) {
             emit("result", ["markdown": answer])
             exit(0)
         }
