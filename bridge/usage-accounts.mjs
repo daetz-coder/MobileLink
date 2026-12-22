@@ -1,16 +1,14 @@
 import { execFile } from 'node:child_process'
-import { open, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { parseEnv, promisify } from 'node:util'
-import { parse } from 'yaml'
+import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 const fiveHours = 300
 const week = 10080
 const checkedAt = () => new Date().toISOString()
 const goUsageLink = { label: 'OpenCode Go', url: 'https://opencode.ai/console' }
-const goReference = 'OPENCODE_GO_API_KEY'
 
 function window(id, kind, label, used, reset, minutes) {
   if (!Number.isFinite(used)) return null
@@ -158,31 +156,6 @@ export async function claudeGoCredential(home, ccSwitchHome = join(homedir(), '.
   }
 }
 
-async function readGoCredential(dshHome, configuredKey) {
-  if (configuredKey?.trim()) return configuredKey.trim()
-  const store = await open(join(dshHome, '.credentials.yaml'), 'r').catch(error => {
-    if (error.code !== 'ENOENT') throw error
-  })
-  if (store) {
-    try {
-      const info = await store.stat()
-      if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077) || info.size > 1024 * 1024) {
-        throw Error('Could not read the private DSH credentials store')
-      }
-      const document = parse(await store.readFile('utf8'), { maxAliasCount: 0, prettyErrors: false })
-      const saved = document?.version === 1 && document.refs?.[goReference]
-      if (typeof saved === 'string' && saved.trim()) return saved.trim()
-    } finally {
-      await store.close()
-    }
-  }
-  if (process.env[goReference]?.trim()) return process.env[goReference].trim()
-  const env = await readFile(join(dshHome, '.env'), 'utf8').catch(error => {
-    if (error.code !== 'ENOENT') throw error
-  })
-  return env ? parseEnv(env)[goReference]?.trim() : undefined
-}
-
 async function openCodeGoLimits(key, providerIds) {
   const unavailable = reason => ({ windows: [], unavailable: { reason }, externalUsage: goUsageLink })
   try {
@@ -205,38 +178,31 @@ async function openCodeGoLimits(key, providerIds) {
   }
 }
 
-async function deepSeekBalance(key) {
-  const response = await fetch('https://api.deepseek.com/user/balance', {
-    headers: { Authorization: 'Bearer ' + key },
-    signal: AbortSignal.timeout(8000),
-  })
-  if (!response.ok) throw Error('Could not read DeepSeek balance')
-  const balances = (await response.json()).balance_infos
-  if (!Array.isArray(balances)) throw Error('Invalid DeepSeek balance')
-  return balances.flatMap(row => {
-    if (!/^[A-Z]{3}$/.test(row.currency) || row.total_balance === '' || row.total_balance == null) return []
-    const amount = Number(row.total_balance)
-    return Number.isFinite(amount) ? [{ currency: row.currency, amount }] : []
-  })
-}
-
 export function usageAccountReader({
   openDesktop, claude, antigravity, gemini,
 }) {
   let current = {}, updated = 0, pending
+  const listeners = new Set()
   const unavailable = reason => ({ checkedAt: checkedAt(), windows: [], unavailable: { reason } })
   return {
     cached: () => current,
     refresh({ force = false, onUpdate } = {}) {
-      if (pending) return pending
+      if (pending) {
+        if (onUpdate) listeners.add(onUpdate)
+        return pending
+      }
       const ttl = current.codex?.unavailable?.reason === 'probeFailed' ? 5_000 : 60_000
       if (!force && Date.now() - updated < ttl) return Promise.resolve(current)
+      if (onUpdate) listeners.add(onUpdate)
       async function read(instance, probe) {
         let limits
         try { limits = { ...await probe(), checkedAt: checkedAt() } }
         catch { limits = unavailable('probeFailed') }
         current = { ...current, [instance]: limits }
-        onUpdate?.()
+        for (const notify of listeners) {
+          try { notify() }
+          catch (error) { console.error('Usage update notification failed:', error.message) }
+        }
       }
       const goProbes = new Map()
       // One key answers for both providers; probe once and tag each caller's windows.
@@ -289,7 +255,10 @@ export function usageAccountReader({
       ]).then(() => {
         updated = Date.now()
         return current
-      }).finally(() => { pending = null })
+      }).finally(() => {
+        listeners.clear()
+        pending = null
+      })
       return pending
     },
   }

@@ -288,3 +288,21 @@ test('usage fingerprints carry a machine id so same-named Macs stay separate sou
   assert.equal(result.sources.every(source => source.fingerprint.volumeId === 'mac-two'), true)
   assert.equal(result.sources.every(source => source.fingerprint.hostId === hostname()), true)
 })
+
+test('concurrent usage refresh callers share probes and receive updates', async () => {
+  const { usageAccountReader } = await import('../bridge/usage-accounts.mjs')
+  const answer = Promise.withResolvers()
+  let reads = 0
+  const reader = usageAccountReader({
+    openDesktop: () => ({ call: () => { reads++; return answer.promise }, close() {} }),
+  })
+  const notifications = []
+  const firstListener = () => notifications.push('first')
+  const first = reader.refresh({ onUpdate: firstListener })
+  assert.equal(reader.refresh({ onUpdate: firstListener }), first)
+  assert.equal(reader.refresh({ onUpdate: () => notifications.push('second') }), first)
+  answer.resolve({})
+  await first
+  assert.equal(reads, 1)
+  assert.deepEqual(notifications, ['first', 'second'])
+})
