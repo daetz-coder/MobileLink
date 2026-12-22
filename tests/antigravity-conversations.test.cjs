@@ -1828,3 +1828,54 @@ test('antigravity falls back to ACP pre-flight when Hub is offline, returns not_
     })
   }
 })
+
+test('antigravity hub resolves a base model to its default effort and compacts embedded media', async t => {
+  const { createAntigravityHub, buildTurnsFromHubSteps } = await import('../bridge/antigravity-hub.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-hub-resolve-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const daemonDir = join(root, 'daemon')
+  mkdirSync(daemonDir, { recursive: true })
+  writeFileSync(join(daemonDir, 'hub_55706.json'), JSON.stringify({
+    pid: process.pid, httpPort: 55706, csrfToken: 'live-token',
+  }))
+  const { requestImpl } = createMockHubRequest((call) => {
+    if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+    if (call.method === 'GetAvailableModels') {
+      return {
+        body: {
+          response: {
+            models: {
+              'claude-sonnet-5-5-low': { model: 'MODEL_PLACEHOLDER_M403', label: 'Claude Sonnet 5.5 (Low)' },
+              'claude-sonnet-5-5-medium': { model: 'MODEL_PLACEHOLDER_M404', label: 'Claude Sonnet 5.5 (Medium)' },
+              'claude-sonnet-5-5-high': { model: 'MODEL_PLACEHOLDER_M405', label: 'Claude Sonnet 5.5 (High)' },
+            },
+          },
+        },
+      }
+    }
+    return { body: {} }
+  })
+  const hub = createAntigravityHub({
+    daemonDirs: [daemonDir],
+    requestImpl,
+    pidAlive: pid => pid === process.pid,
+  })
+  t.after(() => hub.close())
+  const resolved = await hub.resolveModelEnum('claude-sonnet-5-5', undefined)
+  assert.equal(resolved?.enumModel, 'MODEL_PLACEHOLDER_M404')
+
+  const turns = buildTurnsFromHubSteps('antigravity:test', [{
+    type: 'CORTEX_STEP_TYPE_VIEW_FILE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: { createdAt: '2026-12-20T10:00:00.000Z' },
+    viewFile: {
+      absolutePathUri: 'file:///tmp/image.png',
+      mediaData: { mimeType: 'image/png', inlineData: 'A'.repeat(5000) },
+    },
+  }])
+  const item = turns[0].items[0]
+  assert.equal(item.type, 'claudeTool')
+  assert.equal(item.arguments.mediaData.mimeType, 'image/png')
+  assert.equal(item.arguments.mediaData.inlineData, '[truncated]')
+  assert.ok(JSON.stringify(item.arguments).length < 500)
+})

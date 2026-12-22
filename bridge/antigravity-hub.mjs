@@ -132,6 +132,22 @@ function compactText(text, limit = 1600, isError = false) {
   return text.length > limit ? text.slice(0, limit) + '…' : text
 }
 
+function compactToolArguments(value, depth = 0) {
+  if (typeof value === 'string') return value.length > 1600 ? value.slice(0, 1600) + '…' : value
+  if (value == null || typeof value !== 'object') return value
+  if (depth >= 5) return '[truncated]'
+  if (Array.isArray(value)) return value.slice(0, 60).map(item => compactToolArguments(item, depth + 1))
+  const out = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (/^(inlineData|base64|dataUri)$/i.test(key) && typeof item === 'string' && item.length > 256) {
+      out[key] = '[truncated]'
+      continue
+    }
+    out[key] = compactToolArguments(item, depth + 1)
+  }
+  return out
+}
+
 function normalizeModelCatalog(raw) {
   const root = raw?.response && typeof raw.response === 'object' && !Array.isArray(raw.response)
     ? raw.response : raw
@@ -326,7 +342,7 @@ export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() 
         type: subagent ? 'providerSubagent' : 'claudeTool',
         id: `${threadId}:ls-tool:${idx}`,
         tool: toolName,
-        arguments: payload && typeof payload === 'object' ? payload : {},
+        arguments: payload && typeof payload === 'object' ? compactToolArguments(payload) : {},
         output: compactText(rawOutput, subagent ? 8000 : 1600, failed),
         aggregatedOutput: '',
         status: toolStatus,
@@ -621,6 +637,11 @@ export function createAntigravityHub({
     const candidates = effort
       ? [`${trimmed}-${effort}`, `${trimmed}-${effort}`.toLowerCase(), trimmed, trimmed.toLowerCase()]
       : [trimmed, trimmed.toLowerCase()]
+    if (!effort) {
+      for (const fallback of ['medium', 'low', 'high', 'xhigh', 'max']) {
+        candidates.push(`${trimmed}-${fallback}`, `${trimmed}-${fallback}`.toLowerCase())
+      }
+    }
     for (const key of candidates) {
       const hit = map.get(key)
       if (hit) return hit

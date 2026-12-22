@@ -1100,7 +1100,7 @@ export async function loadAntigravityConversations(state, {
   function defaultEffortFor(slug) {
     const entry = models.find(item => item.slug === slug)
     const opts = entry?.capabilities?.optionDescriptors?.[0]?.options ?? []
-    return opts.find(opt => opt.isDefault)?.id
+    return opts.find(opt => opt.isDefault)?.id ?? opts.find(opt => opt.id === 'medium')?.id ?? opts[0]?.id
   }
   async function readHistoryCache(conversationId, version) {
     try {
