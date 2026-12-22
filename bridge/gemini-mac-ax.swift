@@ -373,7 +373,10 @@ struct DialogInfo {
         let lower = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return false }
         if candidates.contains(lower) { return true }
-        return candidates.contains { $0.count >= 3 && lower.contains($0) }
+        return candidates.contains { candidate in
+            let isCJK = candidate.unicodeScalars.allSatisfy { $0.value >= 0x2E80 }
+            return candidate.count >= (isCJK ? 2 : 5) && lower.contains(candidate)
+        }
     }
     static func isDenyLabel(_ label: String) -> Bool {
         matchesAny(label, in: denyLabels)
