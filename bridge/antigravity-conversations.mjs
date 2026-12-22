@@ -1720,6 +1720,7 @@ export async function loadAntigravityConversations(state, {
       try {
         appendFileSync(usageLogPath, JSON.stringify({
           timestamp: timestamp(),
+          startedAt: job.at,
           session: remoteConversationId ?? sessionId(id),
           model: row.model,
           usage: turnUsage,

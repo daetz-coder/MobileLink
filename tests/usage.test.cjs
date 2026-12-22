@@ -33,7 +33,7 @@ test('usage groups three engines in local time and counts retries, cache traffic
     { type: 'event_msg', timestamp: '2026-12-01T18:01:00Z', payload: codex },
   ]
   await transcript('codex/sessions/rollout-one.jsonl', codexRecords)
-  await transcript('codex/archived_sessions/rollout-fork.jsonl', codexRecords)
+  await transcript('codex/archived_sessions/rollout-fork.jsonl.zstd', codexRecords)
   await transcript('claude/projects/project/main.jsonl', [1, 3].map(output => ({
     type: 'assistant', timestamp, sessionId: 'session', message: { id: 'msg_one', model: 'claude-sonnet-4-6',
       usage: { input_tokens: 8, cache_read_input_tokens: 3, cache_creation_input_tokens: 2, output_tokens: output } },
@@ -46,6 +46,7 @@ test('usage groups three engines in local time and counts retries, cache traffic
   const reports = Object.fromEntries(result.buckets.map(row => [row.provider, row]))
   assert.deepEqual(reports.codex.totals, { uncachedInputTokens: 7, cachedInputTokens: 5, cacheCreationTokens: 0, outputTokens: 7, reasoningTokens: 4 })
   assert.equal(reports.codex.records, 1)
+  assert.equal(result.sources.find(source => source.fingerprint.provider === 'codex').scannedFiles, 2)
   assert.equal(reports.codex.unpricedTokens, 19)
   assert.equal(reports.claude.records, 1)
   assert.equal(reports.claude.totals.outputTokens, 3)
@@ -87,6 +88,26 @@ test('account quota preserves real resets, clamps percentages, and treats absent
   assert.equal(first.codex.unavailable.reason, 'probeFailed')
   assert.equal(first.claudeAgent.externalUsage.url, 'https://claude.ai/settings/usage')
   assert.equal(probes, 1)
+})
+
+test('Codex combines partial quota responses and retries a failed probe on manual refresh', async () => {
+  const { usageAccountReader } = await import('../bridge/usage-accounts.mjs')
+  let calls = 0
+  const reader = usageAccountReader({ openDesktop: () => ({
+    async call() {
+      if (++calls === 1) throw Error('temporary failure')
+      return {
+        rateLimits: { secondary: { usedPercent: 7, windowDurationMins: 10080 } },
+        rateLimitsByLimitId: { codex: { primary: { usedPercent: 55, windowDurationMins: 300 } } },
+      }
+    },
+    close() {},
+  }) })
+  assert.equal((await reader.refresh()).codex.unavailable.reason, 'probeFailed')
+  const updates = []
+  const recovered = await reader.refresh({ force: true, onUpdate: () => updates.push(reader.cached().codex) })
+  assert.deepEqual(recovered.codex.windows.map(w => [w.kind, w.usedPercent]), [['session', 55], ['weekly', 7]])
+  assert.equal(updates[0], recovered.codex)
 })
 
 test('Claude uses the active CC Switch route for OpenCode Go quota', async t => {
@@ -239,6 +260,21 @@ test('antigravity usage history reads native brain transcript.jsonl files and de
   })
   const agySource = result.sources.find(source => source.fingerprint.provider === 'antigravity')
   assert.equal(agySource.distinctSessions, 1)
+
+  const state = join(root, 'bridge')
+  const bridgeLog = join(state, 'antigravity', 'usage.jsonl')
+  await mkdir(join(bridgeLog, '..'), { recursive: true })
+  await writeFile(bridgeLog, [
+    { session: 'conv-123', timestamp: '2026-12-07T02:05:08Z', model: 'hydrogen',
+      usage: { input_tokens: 1200, cache_read_tokens: 2000, output_tokens: 200 } },
+    { session: 'conv-not-in-native-history', timestamp: '2026-12-07T03:00:00Z', model: 'neon',
+      usage: { input_tokens: 400, output_tokens: 40 } },
+  ].map(row => JSON.stringify(row)).join('\n') + '\n')
+  const merged = await usageSummaryReader({ ...homes, antigravityState: state })({
+    sinceDay: '2026-12-07', untilDay: '2026-12-07', timeZone: 'Asia/Shanghai',
+  })
+  assert.deepEqual(merged.buckets.filter(row => row.provider === 'antigravity').map(row => row.model).sort(),
+    ['gemini-4-hydrogen-medium', 'neon'])
 })
 
 test('usage fingerprints carry a machine id so same-named Macs stay separate sources', async t => {

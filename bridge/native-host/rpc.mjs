@@ -315,6 +315,10 @@ export function createRpcSocket(host) {
         const { id, tag, payload } = r;
         if (process.env.MOBILELINK_TRACE_NATIVE ?? process.env.MOBILECODEX_TRACE_NATIVE) console.info("T3 RPC", tag);
         switch (tag) {
+          case "server.refreshUsageRates":
+            return result(id, readUsage.refreshRates?.() ?? {
+              status: "unavailable", source: "MobileLink", fetchedAt: null, knownModels: 0,
+            });
           case "server.getUsageSummary":
             try {
               return result(id, await readUsage(payload));
@@ -330,7 +334,7 @@ export function createRpcSocket(host) {
           case "server.refreshProviders": {
             const refreshing = tag === "server.refreshProviders";
             if (refreshing && payload?.limitsOnly) {
-              await refreshUsageAccounts();
+              await refreshUsageAccounts(true);
               if (payload.omitProviders) return result(id, { providers: [] });
             }
             let notify;

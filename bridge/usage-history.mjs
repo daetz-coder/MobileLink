@@ -95,7 +95,8 @@ export function usageRecords(provider, rows, file = '', priceClaude = true) {
           reasoningTokens: count(usage.thinking_tokens),
         }
         key = `${conversation}:${row.timestamp}`
-        record = { at: timestamp(row.timestamp), model: modelName(row.model), session: conversation, tokens }
+        record = { at: timestamp(row.timestamp), model: modelName(row.model), session: conversation, tokens,
+          bridgeSummary: true, startedAt: timestamp(row.startedAt) }
       } else if (row.created_at) {
         const tokens = {
           uncachedInputTokens: count(row.input_tokens),
@@ -111,6 +112,55 @@ export function usageRecords(provider, rows, file = '', priceClaude = true) {
     if (record && Number.isFinite(record.at) && total(record.tokens) > 0) records.set(key, record)
   }
   return records
+}
+
+// The CLI/IDE writes per-step usage and the Bridge can also log the sum for a
+// mobile turn. Drop the sum only when the recorded token counts match exactly.
+function dedupeAntigravitySummaries(records) {
+  const native = new Map(), summaries = []
+  for (const [id, row] of records) {
+    if (row.bridgeSummary) summaries.push([id, row])
+    else {
+      if (!native.has(row.session)) native.set(row.session, [])
+      native.get(row.session).push({ id, ...row })
+    }
+  }
+  for (const rows of native.values()) rows.sort((a, b) => a.at - b.at)
+  const matched = new Set()
+  const compared = ['uncachedInputTokens', 'cachedInputTokens', 'outputTokens']
+  for (const [id, row] of summaries.sort((a, b) => a[1].at - b[1].at)) {
+    const steps = native.get(row.session)
+    if (!steps) continue
+    const start = Number.isFinite(row.startedAt) ? row.startedAt - 1000 : row.at - 15 * 60_000
+    const candidates = steps.filter(step => !matched.has(step) && step.at >= start && step.at <= row.at)
+    let found = false
+    for (let end = candidates.length - 1; end >= 0 && !found; end--) {
+      const sums = [0, 0, 0]
+      for (let i = end; i >= 0; i--) {
+        compared.forEach((key, k) => { sums[k] += candidates[i].tokens[key] })
+        if (compared.some((key, k) => sums[k] > row.tokens[key])) break
+        if (compared.every((key, k) => sums[k] === row.tokens[key])) {
+          const matchedSteps = candidates.slice(i, end + 1)
+          let reasoning = row.tokens.reasoningTokens -
+            matchedSteps.reduce((sum, step) => sum + step.tokens.reasoningTokens, 0)
+          for (const step of matchedSteps) {
+            matched.add(step)
+            const extra = Math.max(0, Math.min(reasoning, step.tokens.outputTokens - step.tokens.reasoningTokens))
+            if (extra) {
+              const original = records.get(step.id)
+              records.set(step.id, { ...original, tokens: {
+                ...original.tokens, reasoningTokens: original.tokens.reasoningTokens + extra,
+              } })
+            }
+            reasoning -= extra
+          }
+          records.delete(id)
+          found = true
+          break
+        }
+      }
+    }
+  }
 }
 
 async function readRecords(provider, path, priceClaude) {
@@ -151,7 +201,7 @@ async function readRecords(provider, path, priceClaude) {
           // Keep only usage metadata: brain transcripts also carry full prompts and
           // tool output, which must not stay resident for every scanned file.
           if (row.usage) rows.push({
-            session: row.session, timestamp: row.timestamp, model: row.model,
+            session: row.session, timestamp: row.timestamp, startedAt: row.startedAt, model: row.model,
             usage: {
               input_tokens: row.usage.input_tokens, cache_read_tokens: row.usage.cache_read_tokens,
               output_tokens: row.usage.output_tokens, thinking_tokens: row.usage.thinking_tokens,
@@ -189,15 +239,17 @@ export function usageSummaryReader({
     !process.env.CLAUDE_CODE_USE_VERTEX && !process.env.CLAUDE_CODE_USE_FOUNDRY,
 } = {}) {
   const locations = {
-    codex: [[join(codexHome, 'sessions'), '**/rollout-*.jsonl'], [join(codexHome, 'archived_sessions'), 'rollout-*.jsonl']],
+    codex: [[join(codexHome, 'sessions'), '**/rollout-*.jsonl{,.zstd}'], [join(codexHome, 'archived_sessions'), 'rollout-*.jsonl{,.zstd}']],
     claude: [[join(claudeHome, 'projects'), '**/*.jsonl']],
     antigravity: [
       [join(antigravityHome, 'brain'), '*/.system_generated/logs/transcript.jsonl'],
+      [join(dirname(antigravityHome), 'antigravity-cli', 'brain'), '*/.system_generated/logs/transcript.jsonl'],
       ...(antigravityState ? [[join(antigravityState, 'antigravity'), 'usage.jsonl']] : []),
     ],
   }
   const recent = new Map()
   const fileCache = new Map()
+  let pricing = { status: 'unavailable', source: 'Anthropic standard API rates', fetchedAt: null, knownModels: 0 }
   async function scan(input, format) {
     const start = Date.now()
     const claudePricing = priceClaude && await claudeSettingsEnv(claudeHome).then(env =>
@@ -263,6 +315,7 @@ export function usageSummaryReader({
           if (error.code !== 'ENOENT') failed = true
         }
       }
+      if (provider === 'antigravity') dedupeAntigravitySummaries(records)
       const groups = new Map(), sessions = new Set()
       const minutePartsCache = new Map()
       for (const record of records.values()) {
@@ -312,12 +365,13 @@ export function usageSummaryReader({
       sources.push(source)
     }))
     const knownModels = new Set(buckets.filter(bucket => bucket.costSource === 'modelPriced').map(bucket => bucket.model)).size
+    pricing = { ...pricing, status: knownModels ? 'cached' : 'unavailable', knownModels }
     return { contractVersion: 6, readAt: new Date().toISOString(), timeZone: input.timeZone,
       sinceDay: input.sinceDay, untilDay: input.untilDay, buckets, sources,
-      pricing: { status: knownModels ? 'cached' : 'unavailable', source: 'Anthropic standard API rates', fetchedAt: null, knownModels },
+      pricing,
       scanDurationMs: Date.now() - start, ...(input.modelFilter ? { modelFilter: input.modelFilter } : {}) }
   }
-  return (input) => {
+  const readSummary = (input) => {
     if (!input || typeof input !== "object") throw invalidWindow()
     const validRules = rules => rules === undefined || (Array.isArray(rules) && rules.length <= 250 &&
       rules.every(rule => rule && typeof rule.model === 'string' && (rule.provider === undefined || typeof rule.provider === 'string')))
@@ -348,4 +402,9 @@ export function usageSummaryReader({
     if (recent.size > 16) recent.delete(recent.keys().next().value)
     return entry.promise
   }
+  readSummary.refreshRates = () => {
+    for (const [key, entry] of recent) if (entry.complete) recent.delete(key)
+    return pricing
+  }
+  return readSummary
 }

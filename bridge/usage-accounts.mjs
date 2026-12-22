@@ -21,10 +21,12 @@ function window(id, kind, label, used, reset, minutes) {
 }
 
 export function codexLimits(response) {
-  const entries = Object.entries(response?.rateLimitsByLimitId ?? {})
-  if (!entries.length && response?.rateLimits) entries.push(['codex', response.rateLimits])
-  return entries.flatMap(([id, limit]) => ['primary', 'secondary'].flatMap(slot => {
-    const item = limit?.[slot]
+  const entries = new Map(Object.entries(response?.rateLimitsByLimitId ?? {}))
+  const base = response?.rateLimits
+  const baseId = base?.limitId || 'codex'
+  if (base && !entries.has(baseId)) entries.set(baseId, base)
+  return [...entries].flatMap(([id, limit]) => ['primary', 'secondary'].flatMap(slot => {
+    const item = Number.isFinite(limit?.[slot]?.usedPercent) ? limit[slot] : id === baseId ? base?.[slot] : null
     const minutes = item?.windowDurationMins
     const kind = minutes === fiveHours ? 'session' : minutes === week ? 'weekly' : 'other'
     const period = minutes === fiveHours ? '5h' : minutes === week ? '7d' :
@@ -223,15 +225,19 @@ export function usageAccountReader({
 }) {
   let current = {}, updated = 0, pending
   const unavailable = reason => ({ checkedAt: checkedAt(), windows: [], unavailable: { reason } })
-  async function read(instance, probe) {
-    try { return [instance, { checkedAt: checkedAt(), ...await probe() }] }
-    catch { return [instance, unavailable('probeFailed')] }
-  }
   return {
     cached: () => current,
-    refresh() {
-      if (Date.now() - updated < 60_000) return Promise.resolve(current)
+    refresh({ force = false, onUpdate } = {}) {
       if (pending) return pending
+      const ttl = current.codex?.unavailable?.reason === 'probeFailed' ? 5_000 : 60_000
+      if (!force && Date.now() - updated < ttl) return Promise.resolve(current)
+      async function read(instance, probe) {
+        let limits
+        try { limits = { ...await probe(), checkedAt: checkedAt() } }
+        catch { limits = unavailable('probeFailed') }
+        current = { ...current, [instance]: limits }
+        onUpdate?.()
+      }
       const goProbes = new Map()
       // One key answers for both providers; probe once and tag each caller's windows.
       const goLimits = (credential, providerIds) => {
@@ -252,7 +258,8 @@ export function usageAccountReader({
                 timer.unref?.()
               }),
             ])
-            return { windows: codexLimits(response) }
+            const windows = codexLimits(response)
+            return windows.length ? { windows } : { windows, unavailable: { reason: 'unsupported' } }
           } finally {
             clearTimeout(timer)
             client.close()
@@ -279,8 +286,7 @@ export function usageAccountReader({
             },
           }
         })] : []),
-      ]).then(entries => {
-        current = Object.fromEntries(entries)
+      ]).then(() => {
         updated = Date.now()
         return current
       }).finally(() => { pending = null })
