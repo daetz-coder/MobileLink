@@ -532,15 +532,29 @@ struct View {
         var count = 0
         var segments = [TranscriptSegment]()
         let tailLimit = scope == .poll ? 40 : scope == .history ? 80 : Int.max
+        let countLimit = scope == .poll ? 12000 : 8000
         let buttonKeys = ["AXIdentifier", "AXTitle", "AXDescription", "AXHelp", "AXValue", "AXSelected"]
         let labelKeys = ["AXTitle", "AXDescription"]
+        func nestedHeading(in root: AXUIElement) -> AXUIElement? {
+            var queue = [root], visited = 0
+            while let node = queue.popLast(), visited < 80 {
+                visited += 1
+                let role = node.string("AXRole")
+                if role == "AXHeading" { return node }
+                if role == "AXStaticText" || role == "AXTextArea" { continue }
+                let kids = node.attr("AXChildren") as? [AXUIElement] ?? []
+                if kids.count > 12 { continue }
+                queue.append(contentsOf: kids.reversed())
+            }
+            return nil
+        }
         while let (el, depth, inTranscript) = stack.popLast() {
             if cancelled && command != "send" {
                 emit("interrupted")
                 exit(0)
             }
             count += 1
-            if count > 8000 { fail("Gemini 窗口内容过长") }
+            if count > countLimit { fail("Gemini 窗口内容过长") }
             let role = el.string("AXRole")
             var childInTranscript = inTranscript
             switch role {
@@ -625,17 +639,17 @@ struct View {
             if childInTranscript && rawChildren.count > tailLimit {
                 let splitIndex = rawChildren.count - tailLimit
                 var kept = [AXUIElement]()
-                var lastPriorHeading: AXUIElement?
                 for child in rawChildren[..<splitIndex] {
                     let childRole = child.string("AXRole")
-                    if childRole == "AXHeading" {
-                        lastPriorHeading = child
-                    } else if childRole == "AXScrollBar" || (childRole == "AXButton" && child.id == "chat.scrollToBottomButton") {
+                    if childRole == "AXScrollBar" || (childRole == "AXButton" && child.id == "chat.scrollToBottomButton") {
                         kept.append(child)
                     }
                 }
-                if let heading = lastPriorHeading {
-                    kept.append(heading)
+                for child in rawChildren[..<splitIndex].reversed() {
+                    if let heading = nestedHeading(in: child) {
+                        kept.append(heading)
+                        break
+                    }
                 }
                 kept.append(contentsOf: rawChildren[splitIndex...])
                 for child in kept.reversed() { stack.append((child, depth + 1, true)) }
