@@ -62,8 +62,8 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
   antigravity?.onProviderChange?.((provider) => {
     for (const notify of configWatchers) notify({ antigravity: provider });
   });
-  let claudeCatalog, claudeCatalogRead, claudeRevision, refreshClaudeAfter = 0;
-  let antigravityCatalog, antigravityCatalogRead, antigravityRevision, refreshAntigravityAfter = 0;
+  let claudeCatalog, claudeCatalogRead, claudeAttemptedRevision, refreshClaudeAfter = 0;
+  let antigravityCatalog, antigravityCatalogRead, antigravityAttemptedRevision, refreshAntigravityAfter = 0;
   let scanDesktopAfter;
   let lastGeminiCatalog;
   const sourceReads = new Map();
@@ -128,13 +128,12 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
 
   function readCatalog() {
 
-    const claudeStale = Boolean(claude && claudeRevision !== claude.revision());
+    const claudeStale = Boolean(claude && claudeAttemptedRevision !== claude.revision());
     if (claude && !claudeCatalogRead &&
         (Date.now() >= refreshClaudeAfter || claudeStale)) {
       if (claudeStale) catalog.invalidate();
-      const revision = claude.revision();
+      claudeAttemptedRevision = claude.revision();
       claudeCatalogRead = claude.catalog().then((snapshot) => {
-        claudeRevision = revision;
         if (!claudeCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, claudeCatalog)) return;
         claudeCatalog = snapshot;
@@ -146,13 +145,12 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
       });
     }
 
-    const antigravityStale = Boolean(antigravity && antigravityRevision !== antigravity.revision());
+    const antigravityStale = Boolean(antigravity && antigravityAttemptedRevision !== antigravity.revision());
     if (antigravity && !antigravityCatalogRead &&
         (Date.now() >= refreshAntigravityAfter || antigravityStale)) {
       if (antigravityStale) catalog.invalidate();
-      const revision = antigravity.revision();
+      antigravityAttemptedRevision = antigravity.revision();
       antigravityCatalogRead = antigravity.catalog().then((snapshot) => {
-        antigravityRevision = revision;
         if (!antigravityCatalog && snapshot.threads.length === 0) return;
         if (isDeepStrictEqual(snapshot, antigravityCatalog)) return;
         antigravityCatalog = snapshot;

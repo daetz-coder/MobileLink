@@ -656,3 +656,32 @@ test("thread creation retries an unavailable model with the original request ID"
   assert.equal(creations, 1);
   assert.equal(desktopLeases, 0);
 });
+
+test("a failed provider catalog backs off until its revision changes", async t => {
+  const { createCatalogSync } = await import("../bridge/native-host/catalog.mjs");
+  let revision = 1;
+  let attempts = 0;
+  const sync = createCatalogSync({
+    openDesktop: () => ({ close() {} }),
+    requestSources: new Map(),
+    readCatalogShell: async () => ({ projects: [], threads: [] }),
+    configWatchers: new Set(),
+    claude: {
+      revision: () => revision,
+      onCatalogChange: () => {},
+      catalog: async () => {
+        attempts++;
+        if (revision === 1) throw Error("directory unavailable");
+        return { projects: [], threads: [{ id: "claude:recovered", title: "Recovered" }] };
+      },
+    },
+  });
+  t.after(() => sync.close());
+
+  await sync.readCatalog();
+  await sync.readCatalog();
+  assert.equal(attempts, 1);
+  revision++;
+  assert.equal((await sync.readCatalog()).threads[0]?.title, "Recovered");
+  assert.equal(attempts, 2);
+});
