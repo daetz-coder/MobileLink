@@ -937,6 +937,8 @@ export async function loadAntigravityConversations(state, {
   home = process.env.ANTIGRAVITY_HOME || join(homedir(), '.gemini', 'antigravity'),
   configuredBinary = (process.env.MOBILELINK_ANTIGRAVITY_BIN ?? process.env.MOBILECODEX_ANTIGRAVITY_BIN),
   launch = spawn,
+  acpHandshakeTimeoutMs = 30_000,
+  acpPromptIdleTimeoutMs = 10 * 60_000,
 } = {}) {
   const paths = [
     join(homedir(), '.gemini/antigravity/bin'),
@@ -1384,6 +1386,7 @@ export async function loadAntigravityConversations(state, {
     try { update(id, row, { queue, ...(direct ? { accepted: direct.accepted } : {}), last: job }) }
     catch (error) { active.delete(id); throw error }
 
+    let acpTimer
     let result, done = Promise.resolve(1), code, failed = false, cancelled = false, turnUsage = null, stderrTail = ''
     let remoteConversationId = row.conversationId ?? row.data?.conversationId ?? null
 
@@ -1556,9 +1559,37 @@ export async function loadAntigravityConversations(state, {
           try { child.stdin.write(JSON.stringify(message) + '\n') } catch { failed = true }
         }
         let session
-        const sendPrompt = () => write({ jsonrpc: '2.0', id: 4, method: 'session/prompt',
-          params: { sessionId: session, prompt: [{ type: 'text', text: promptText }] } })
+        let awaitingPrompt = false
+        const armTimeout = (stage, timeout) => {
+          clearTimeout(acpTimer)
+          acpTimer = setTimeout(() => {
+            failed = true
+            result = { is_error: true, result: `Antigravity ACP timed out during ${stage}.` }
+            running.terminate()
+          }, timeout)
+          acpTimer.unref?.()
+        }
+        const request = (id, method, params) => {
+          armTimeout(method, acpHandshakeTimeoutMs)
+          write({ jsonrpc: '2.0', id, method, params })
+        }
+        const refreshPromptDeadline = () => {
+          if (!awaitingPrompt) return
+          if (running.permissions.summary()) clearTimeout(acpTimer)
+          else armTimeout('session/prompt', acpPromptIdleTimeoutMs)
+        }
+        const sendPrompt = () => {
+          awaitingPrompt = true
+          refreshPromptDeadline()
+          write({ jsonrpc: '2.0', id: 4, method: 'session/prompt',
+            params: { sessionId: session, prompt: [{ type: 'text', text: promptText }] } })
+        }
         running.permissions = acpPermissions(id, turn.id, write, runtimeMode)
+        const respond = running.permissions.respond
+        running.permissions.respond = command => {
+          respond(command)
+          refreshPromptDeadline()
+        }
         running.terminate = () => {
           running.permissions?.resolveAll('decline')
           const cancelSessionId = session ?? remoteConversationId
@@ -1573,13 +1604,12 @@ export async function loadAntigravityConversations(state, {
           child.once('error', () => { failed = true; finish(1) })
           child.once('close', finish)
         })
-        const startTimer = setTimeout(() => terminateChild(child), 30_000)
-        startTimer.unref?.()
-        write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: {} } })
+        request(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} })
         for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
           const message = parse(line)
-          if (!message) continue
+          if (!message || failed || running.stopping) continue
           if (message.method === 'session/update' && message.params?.update) {
+            refreshPromptDeadline()
             const update = message.params.update
             if (update.sessionUpdate === 'agent_thought_chunk') {
               const text = update.content?.type === 'text' && typeof update.content.text === 'string'
@@ -1606,20 +1636,19 @@ export async function loadAntigravityConversations(state, {
           }
           if (message.method === 'session/request_permission') {
             running.permissions.request(message.id, message.params)
+            refreshPromptDeadline()
             revision++
             notify(id, true)
             continue
           }
           if (message.id === 1) {
-            clearTimeout(startTimer)
             if (message.error) {
               failed = true
               terminateChild(child)
             } else if (remoteConversationId) {
-              write({ jsonrpc: '2.0', id: 2, method: 'session/resume',
-                params: { sessionId: remoteConversationId, cwd: row.cwd, mcpServers: [] } })
+              request(2, 'session/resume', { sessionId: remoteConversationId, cwd: row.cwd, mcpServers: [] })
             } else {
-              write({ jsonrpc: '2.0', id: 2, method: 'session/new', params: { cwd: row.cwd, mcpServers: [] } })
+              request(2, 'session/new', { cwd: row.cwd, mcpServers: [] })
             }
             continue
           }
@@ -1641,8 +1670,7 @@ export async function loadAntigravityConversations(state, {
             if (detectedSessionModel) setSessionModel(remoteConversationId, id, detectedSessionModel)
             const modelId = resolvedModel ?? message.result?.models?.currentModelId
             if (modelId) {
-              write({ jsonrpc: '2.0', id: 3, method: 'session/set_model',
-                params: { sessionId: session, modelId } })
+              request(3, 'session/set_model', { sessionId: session, modelId })
             } else {
               sendPrompt()
             }
@@ -1659,6 +1687,8 @@ export async function loadAntigravityConversations(state, {
             continue
           }
           if (message.id === 4) {
+            awaitingPrompt = false
+            clearTimeout(acpTimer)
             const usage = message.result?.usage
             if (usage && typeof usage === 'object') {
               turnUsage = {
@@ -1681,12 +1711,12 @@ export async function loadAntigravityConversations(state, {
             terminateChild(child)
           }
         }
-        clearTimeout(startTimer)
       }
     } catch {
       failed = true
       running.terminate?.()
     } finally {
+      clearTimeout(acpTimer)
       code = await done
       running.permissions?.resolveAll('decline')
     }

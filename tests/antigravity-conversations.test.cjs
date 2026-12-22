@@ -320,6 +320,44 @@ test('external ACP cancellation interrupts the turn and holds the next message',
   assert.equal(calls.length, 1)
 })
 
+test('ACP deadlines fail stalled requests after initialize', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  for (const [stalledId, stage] of [[2, 'session/new'], [3, 'session/set_model'], [4, 'session/prompt']]) {
+    await t.test(stage, async t => {
+      const root = mkdtempSync(join(tmpdir(), 'mc-agy-acp-timeout-'))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      const fakeBin = join(root, 'agy')
+      writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      mkdirSync(join(root, 'state'))
+      const { launch } = fakeAcpLaunch((child, message) => {
+        if (message.id === stalledId) return
+        const responses = {
+          1: { protocolVersion: 1 },
+          2: { sessionId: 'acp-timeout', models: { currentModelId: 'gemini-4-neon-medium' } },
+          3: {},
+        }
+        child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: responses[message.id] }) + '\n')
+      })
+      const bridge = await loadAntigravityConversations(join(root, 'state'), {
+        home: join(root, 'agy-home'), configuredBinary: fakeBin, launch,
+        acpHandshakeTimeoutMs: 30, acpPromptIdleTimeoutMs: 30,
+      })
+      const request = '44444444-4444-4444-8444-444444444443'
+      const threadId = await bridge.create(root, request, {})
+      await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'approval-required' })
+      await bridge.prompt(threadId, request, 'first')
+      let detail
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        detail = await bridge.detail(threadId)
+        if (detail.projection.thread.status === 'failed') break
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      assert.equal(detail.projection.thread.status, 'failed')
+      assert.ok(JSON.stringify(detail.projection).includes(`timed out during ${stage}`))
+    })
+  }
+})
+
 test('a failed resume reports the turn instead of silently starting a new conversation', async () => {
   const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
   const root = mkdtempSync(join(tmpdir(), 'mc-agy-resume-'))
