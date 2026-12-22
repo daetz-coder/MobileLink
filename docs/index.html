@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="MobileLink 把 Mac 上 Codex、Claude Code、Antigravity 与 Gemini Desktop 的会话、审批和待办队列放到手机上。">
+  <meta name="description" content="MobileLink 把 Mac 上 Codex、Claude Code、Antigravity 与 Gemini Desktop 的会话、离线历史、审批、队列与用量统计带到手机上。">
   <title>MobileLink</title>
   <link rel="icon" href="showcase/icon.png">
   <style>
@@ -637,10 +637,10 @@
     <!-- Hero -->
     <section class="container hero">
       <img class="hero-icon" src="showcase/icon.png" width="64" height="64" alt="MobileLink">
-      <p class="hero-kicker">MobileLink 2.6.0</p>
+      <p class="hero-kicker" data-i18n="hero_kicker">MobileLink 2.6.0 · 2026-12-22 桥接更新</p>
       <h1 data-i18n="hero_title">Mac 上的开发 Agent，现在随身同行。</h1>
       <p class="hero-sub" data-i18n="hero_sub">
-        将 Mac 上运行的 Codex、Claude Code、Antigravity 与 Gemini Desktop 会话、审批与待办队列无缝带到手机上。
+        将 Mac 上运行的 Codex、Claude Code、Antigravity 与 Gemini Desktop 会话、离线历史、审批与待办队列无缝带到手机上。
       </p>
       <div class="hero-cta">
         <a class="btn btn-blue" href="#downloads" data-i18n="hero_btn_dl">下载安装包</a>
@@ -699,7 +699,7 @@
                 <span class="dl-platform">macOS · Node.js 24</span>
               </div>
               <h3 data-i18n="dl_mac_t">Mac 桥接服务</h3>
-              <p data-i18n="dl_mac_d">可运行一键安装脚本，或解压后安装；无需 npm install，默认监听本地 127.0.0.1:3773。</p>
+              <p data-i18n="dl_mac_d">可运行一键安装脚本，或解压后安装；单文件精简打包无需 npm install，默认监听本地 127.0.0.1:3773。</p>
             </div>
             <div class="dl-footer">
               <span class="file-name">MobileLink-bridge-macos.tar.gz</span>
@@ -764,15 +764,15 @@
           <article class="bento-tile wide">
             <div>
               <h3>Codex</h3>
-              <p data-i18n="eng_codex">读取桌面会话历史与工具输出，随时发送消息或附件，支持在执行前编辑或撤回已排队指令。</p>
+              <p data-i18n="eng_codex">读取桌面会话历史与工具输出，发送文本或自动缩放的图片附件，防重发派发并支持在执行前编辑或撤回已排队指令。</p>
             </div>
-            <span class="bento-note" data-i18n="eng_codex_note">桌面共享后台直连</span>
+            <span class="bento-note" data-i18n="eng_codex_note">桌面共享后台直连 · 防重发</span>
           </article>
 
           <article class="bento-tile wide">
             <div>
               <h3>Claude Code</h3>
-              <p data-i18n="eng_claude">继续本地会话、发送附件并响应交互审批，可在对话设置内切换监督或自动接受编辑模式。</p>
+              <p data-i18n="eng_claude">继续本地桌面与 CLI 会话、发送附件并响应交互审批，支持切换监督或自动接受编辑模式，并保留 CLI 诊断信息。</p>
             </div>
             <span class="bento-note" data-i18n="eng_claude_note">原生会话与审批支持</span>
           </article>
@@ -780,7 +780,7 @@
           <article class="bento-tile wide">
             <div>
               <h3>Antigravity</h3>
-              <p data-i18n="eng_ag">同时索引 IDE 与 CLI 会话历史，通过 ACP 动态发现模型与推理强度，支持 4 档权限模式、手机端工具审批卡片与 Token 用量统计。</p>
+              <p data-i18n="eng_ag">同时索引 IDE 与 CLI 会话历史，通过 ACP 动态发现模型与推理强度，支持 4 档权限模式、超时与队列保护及 Token 用量统计。</p>
             </div>
             <span class="bento-note" data-i18n="eng_ag_note">IDE &amp; CLI 双目录 + ACP 实时审批</span>
           </article>
@@ -788,23 +788,23 @@
           <article class="bento-tile wide">
             <div>
               <h3>Gemini Desktop</h3>
-              <p data-i18n="eng_gemini">通过辅助功能驱动 Mac 上的 Gemini 桌面 App：按挂载文件夹同步侧栏会话、导入历史、切换模型与审批弹窗，并实时投影思考与计划步骤。</p>
+              <p data-i18n="eng_gemini">通过辅助功能安全驱动 Mac 上的 Gemini 桌面 App（不触碰剪贴板）：按挂载文件夹同步侧栏会话、串行处理审批与发送，并实时投影思考步骤。</p>
             </div>
-            <span class="bento-note" data-i18n="eng_gemini_note">桌面 App 无障碍驱动 + 实时同步</span>
+            <span class="bento-note" data-i18n="eng_gemini_note">无障碍驱动 · 剪贴板安全</span>
           </article>
 
           <article class="bento-tile wide">
             <div>
-              <h3 data-i18n="feat_1_t">代码差异与跨 Agent 复核</h3>
-              <p data-i18n="feat_1_d">任务完成后在手机直接查看变更文件的 Git 差异、测试记录与会话审查结果，一键带着原分支与报告交给另一个 Agent 复核。</p>
+              <h3 data-i18n="feat_1_t">离线历史、代码差异与跨 Agent 复核</h3>
+              <p data-i18n="feat_1_d">手机端离线查看已加载历史与项目内消息搜索；任务完成后直接查看 Git 差异、测试记录与审查结果，一键带着原分支与报告交给另一个 Agent 复核。</p>
             </div>
-            <span class="bento-note" data-i18n="feat_1_n">增量流式同步 · 无需复制粘贴上下文</span>
+            <span class="bento-note" data-i18n="feat_1_n">离线搜索 · 增量流式同步</span>
           </article>
 
           <article class="bento-tile wide">
             <div>
               <h3 data-i18n="feat_2_t">多线路连接、Mac 管理与锁屏通知</h3>
-              <p data-i18n="feat_2_d">支持 Tailscale 私网 HTTPS、局域网、云服务器中转与 SSH 隧道；内置 Mac Admin 查看设备、定时任务与终端，有审批或失败时推送提醒并统计四大引擎 Token 用量。</p>
+              <p data-i18n="feat_2_d">支持 Tailscale 私网 HTTPS、局域网、云服务器中转与 SSH 隧道；内置 Mac Admin 查看设备、定时任务与终端，有审批或失败时推送提醒并统计去重后的四大引擎 Token 用量。</p>
             </div>
             <span class="bento-note" data-i18n="feat_2_n">手机锁屏后 Mac 端任务继续运行</span>
           </article>
@@ -871,7 +871,22 @@
         <div class="changelog-list">
           <article class="release-card">
             <div class="release-meta">
-              <span class="release-badge latest" data-i18n="cl_260_badge">2.6.0 · 最新</span>
+              <span class="release-badge latest" data-i18n="cl_260_bridge_badge">2.6.0 · Bridge 更新</span>
+              <span class="release-date">2026-12-22</span>
+            </div>
+            <div class="release-body">
+              <h3 data-i18n="cl_260_bridge_t">四引擎可靠性加固、防重发与用量统计优化</h3>
+              <ul class="release-points">
+                <li data-i18n="cl_260_bridge_p1">Codex 与 Claude Code：保留桌面推理强度设置、按请求 ID 去重派发并自动缩放超大图片附件；修复 Codex 历史分页游标循环与 Provider 状态刷新，为 Claude 后台查找加超时并保留 CLI 诊断信息。</li>
+                <li data-i18n="cl_260_bridge_p2">Antigravity 与 Gemini Desktop：对齐 Antigravity 手机轮次与桌面模型、外部取消后暂停队列、补齐 ACP 握手/空闲超时与数据库监听自愈；Gemini 按会话隔离写入异常、串行化审批与历史同步，并移除剪贴板取文模式以保护剪贴板。</li>
+                <li data-i18n="cl_260_bridge_p3">用量统计与精简打包：去重 Token 用量历史、刷新 Codex 限额并通知所有并发调用方；目录读取失败自动退避、畸形游标返回 HTTP 400，并移除无用 YAML 依赖精简 Mac 桥接包体积。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="release-card">
+            <div class="release-meta">
+              <span class="release-badge" data-i18n="cl_260_badge">2.6.0</span>
               <span class="release-date">2026-12-18</span>
             </div>
             <div class="release-body">
@@ -1058,7 +1073,7 @@
 
   <footer style="background: var(--bg);">
     <div class="container footer-inner">
-      <div>MobileLink · v2.6.0 · MIT License</div>
+      <div>MobileLink · v2.6.0 (2026-12-22) · MIT License</div>
       <div class="footer-links">
         <a href="https://github.com/daetz-coder/MobileLink">GitHub</a>
         <a href="https://github.com/daetz-coder/MobileLink/releases/latest">Releases</a>
@@ -1078,8 +1093,9 @@
           nav_changelog: "更新",
           nav_directory: "导航",
           nav_cta: "获取",
+          hero_kicker: "MobileLink 2.6.0 · 2026-12-22 桥接更新",
           hero_title: "Mac 上的开发 Agent，现在随身同行。",
-          hero_sub: "将 Mac 上运行的 Codex、Claude Code、Antigravity 与 Gemini Desktop 会话、审批与待办队列无缝带到手机上。",
+          hero_sub: "将 Mac 上运行的 Codex、Claude Code、Antigravity 与 Gemini Desktop 会话、离线历史、审批与待办队列无缝带到手机上。",
           hero_btn_dl: "下载安装包",
           hero_btn_qs: "快速开始 ›",
           tab_1: "项目总览",
@@ -1090,7 +1106,7 @@
           dl_android_t: "Android 客户端",
           dl_android_d: "已签名的 ARM64 测试安装包，直接下载安装，支持锁屏任务提醒与多线路切换。",
           dl_mac_t: "Mac 桥接服务",
-          dl_mac_d: "单文件服务端包，解压后无需 npm install，默认监听本地 127.0.0.1:3773。",
+          dl_mac_d: "可运行一键安装脚本，或解压后安装；单文件精简打包无需 npm install，默认监听本地 127.0.0.1:3773。",
           dl_ios_t: "iPhone 客户端",
           dl_ios_d: "使用 Xcode 与个人 Apple 签名配置从源码构建，支持对话接续与 Token 用量趋势。",
           dl_src_t: "完整源码与校验",
@@ -1100,21 +1116,19 @@
           verify_label: "校验下载文件的 SHA-256 完整性",
           eng_title: "四大引擎，统一体验",
           eng_sub: "所有模型凭证与本地工具链均保留在你自己的 Mac 上。",
-          eng_codex: "读取桌面会话历史与工具输出，随时发送消息或附件，支持在执行前编辑或撤回已排队指令。",
-          eng_codex_note: "桌面共享后台直连",
-          eng_claude: "继续本地会话、发送附件并响应交互审批，可在对话设置内切换监督或自动接受编辑模式。",
+          eng_codex: "读取桌面会话历史与工具输出，发送文本或自动缩放的图片附件，防重发派发并支持在执行前编辑或撤回已排队指令。",
+          eng_codex_note: "桌面共享后台直连 · 防重发",
+          eng_claude: "继续本地桌面与 CLI 会话、发送附件并响应交互审批，支持切换监督或自动接受编辑模式，并保留 CLI 诊断信息。",
           eng_claude_note: "原生会话与审批支持",
-          eng_ag: "同时索引 IDE 与 CLI 会话历史，通过 ACP 动态发现模型与推理强度，支持 4 档权限模式、手机端工具审批卡片与 Token 用量统计。",
+          eng_ag: "同时索引 IDE 与 CLI 会话历史，通过 ACP 动态发现模型与推理强度，支持 4 档权限模式、超时与队列保护及 Token 用量统计。",
           eng_ag_note: "IDE & CLI 双目录 + ACP 实时审批",
-          eng_gemini: "通过辅助功能驱动 Mac 上的 Gemini 桌面 App：按挂载文件夹同步侧栏会话、导入历史、切换模型与审批弹窗，并实时投影思考与计划步骤。",
-          eng_gemini_note: "桌面 App 无障碍驱动 + 实时同步",
-          eng_dsh: "从同一项目列表新建或继续对话，管理待处理队列并处理单次审批。",
-          eng_dsh_note: "局域网网关适配",
-          feat_1_t: "代码差异与跨 Agent 复核",
-          feat_1_d: "任务完成后在手机直接查看变更文件的 Git 差异、测试记录与会话审查结果，一键带着原分支与报告交给另一个 Agent 复核。",
-          feat_1_n: "增量流式同步 · 无需复制粘贴上下文",
+          eng_gemini: "通过辅助功能安全驱动 Mac 上的 Gemini 桌面 App（不触碰剪贴板）：按挂载文件夹同步侧栏会话、串行处理审批与发送，并实时投影思考步骤。",
+          eng_gemini_note: "无障碍驱动 · 剪贴板安全",
+          feat_1_t: "离线历史、代码差异与跨 Agent 复核",
+          feat_1_d: "手机端离线查看已加载历史与项目内消息搜索；任务完成后直接查看 Git 差异、测试记录与审查结果，一键带着原分支与报告交给另一个 Agent 复核。",
+          feat_1_n: "离线搜索 · 增量流式同步",
           feat_2_t: "多线路连接、Mac 管理与锁屏通知",
-          feat_2_d: "支持 Tailscale 私网 HTTPS、局域网、云服务器中转与 SSH 隧道；内置 Mac Admin 查看设备、定时任务与终端，有审批或失败时推送提醒并统计四大引擎 Token 用量。",
+          feat_2_d: "支持 Tailscale 私网 HTTPS、局域网、云服务器中转与 SSH 隧道；内置 Mac Admin 查看设备、定时任务与终端，有审批或失败时推送提醒并统计去重后的四大引擎 Token 用量。",
           feat_2_n: "手机锁屏后 Mac 端任务继续运行",
           qs_title: "三步连上你的 Mac",
           qs_sub: "保持 Mac 登录、唤醒并在线即可。",
@@ -1126,7 +1140,12 @@
           qs_3_d: "在手机「设置 → 管理环境」点 ＋，填入地址与 Mac 上的配对码即可开始使用。",
           cl_title: "更新记录",
           cl_sub: "近期版本的核心功能演进、性能提升与分发结构优化。",
-          cl_260_badge: "2.6.0 · 最新",
+          cl_260_bridge_badge: "2.6.0 · Bridge 更新",
+          cl_260_bridge_t: "四引擎可靠性加固、防重发与用量统计优化",
+          cl_260_bridge_p1: "Codex 与 Claude Code：保留桌面推理强度设置、按请求 ID 去重派发并自动缩放超大图片附件；修复 Codex 历史分页游标循环与 Provider 状态刷新，为 Claude 后台查找加超时并保留 CLI 诊断信息。",
+          cl_260_bridge_p2: "Antigravity 与 Gemini Desktop：对齐 Antigravity 手机轮次与桌面模型、外部取消后暂停队列、补齐 ACP 握手/空闲超时与数据库监听自愈；Gemini 按会话隔离写入异常、串行化审批与历史同步，并移除剪贴板取文模式以保护剪贴板。",
+          cl_260_bridge_p3: "用量统计与精简打包：去重 Token 用量历史、刷新 Codex 限额并通知所有并发调用方；目录读取失败自动退避、畸形游标返回 HTTP 400，并移除无用 YAML 依赖精简 Mac 桥接包体积。",
+          cl_260_badge: "2.6.0",
           cl_260_t: "离线历史、消息搜索与连接恢复",
           cl_260_p1: "离线查看已加载的会话历史、恢复阅读位置，并在项目内搜索缓存消息、跳转到匹配位置。",
           cl_260_p2: "Android 优先显示本地会话目录，首屏可滚动访问所有项目，切换 Wi‑Fi 后主动检查连接。",
@@ -1189,8 +1208,9 @@
           nav_changelog: "Updates",
           nav_directory: "Directory",
           nav_cta: "Get",
+          hero_kicker: "MobileLink 2.6.0 · Bridge updated Dec 22, 2026",
           hero_title: "Your Mac coding agents, now in your pocket.",
-          hero_sub: "Bring your Mac Codex, Claude Code, Antigravity, and Gemini Desktop sessions, approvals, and prompt queues to your phone.",
+          hero_sub: "Bring your Mac Codex, Claude Code, Antigravity, and Gemini Desktop sessions, offline history, approvals, and prompt queues to your phone.",
           hero_btn_dl: "Download",
           hero_btn_qs: "Quick Start ›",
           tab_1: "Chats",
@@ -1201,7 +1221,7 @@
           dl_android_t: "Android Client",
           dl_android_d: "Signed ARM64 test APK for direct installation, with lock-screen task alerts and route switching.",
           dl_mac_t: "Mac Bridge",
-          dl_mac_d: "Run the one-line installer or extract and install the bundle (requires Node.js 24, no npm install). Listens on 127.0.0.1:3773.",
+          dl_mac_d: "Run the one-line installer or extract the lightweight single-file bundle (Node.js 24, no npm install). Listens on 127.0.0.1:3773.",
           dl_ios_t: "iPhone Client",
           dl_ios_d: "Build from source with Xcode and your Apple signing profile to resume threads and check usage.",
           dl_src_t: "Source & Checksums",
@@ -1211,21 +1231,19 @@
           verify_label: "Verify SHA-256 checksums for downloaded files",
           eng_title: "Four engines, one experience",
           eng_sub: "All model logins and local tools stay on your Mac.",
-          eng_codex: "Read desktop history and tool output, send text or attachments, and edit or cancel queued prompts before they run.",
-          eng_codex_note: "Desktop shared daemon",
-          eng_claude: "Continue local sessions, send attachments, respond to approvals, and switch permission modes from chat settings.",
+          eng_codex: "Read desktop history and tool output, send text or auto-resized images with deduplicated dispatch, and edit or cancel queued prompts before they run.",
+          eng_codex_note: "Desktop shared daemon · Deduplicated",
+          eng_claude: "Continue local desktop and CLI sessions, send attachments, respond to approvals, switch permission modes, and surface CLI diagnostics.",
           eng_claude_note: "Native session & approval support",
-          eng_ag: "Indexes both IDE and CLI sessions, discovers models and reasoning levels via ACP, and supports 4 permission modes, mobile approval cards, and token usage.",
+          eng_ag: "Indexes both IDE and CLI sessions, discovers models and reasoning via ACP, and adds 4 permission modes, timeout & queue safeguards, and token usage.",
           eng_ag_note: "IDE & CLI + ACP live approvals",
-          eng_gemini: "Drives the Gemini desktop app through macOS accessibility: syncs sidebar chats by mounted folder, imports history, switches models, relays approvals, and projects live thinking and plan steps.",
-          eng_gemini_note: "Accessibility-driven desktop sync",
-          eng_dsh: "Start or continue Harness chats from the same project list, manage queues, and handle approvals.",
-          eng_dsh_note: "LAN gateway integration",
-          feat_1_t: "Git diffs and agent handoff",
-          feat_1_d: "Inspect changed files, test results, and review summaries on your phone, then pass the branch and report to another agent.",
-          feat_1_n: "Incremental streaming · No copy-pasting",
+          eng_gemini: "Drives the Gemini desktop app safely via macOS Accessibility (clipboard-safe): syncs folder-bound chats, serializes approvals and sends, and streams live thinking.",
+          eng_gemini_note: "Accessibility-driven · Clipboard-safe",
+          feat_1_t: "Offline history, Git diffs & handoff",
+          feat_1_d: "Read cached history and search project messages offline; inspect changed files, test results, and review summaries on your phone, then pass the branch to another agent.",
+          feat_1_n: "Offline search · Incremental streaming",
           feat_2_t: "Flexible routes, Mac Admin & alerts",
-          feat_2_d: "Connect over Tailscale HTTPS, LAN, cloud relay, or SSH tunnel. Manage Mac devices, scheduled tasks, and terminal, with lock-screen alerts and 4-engine token usage.",
+          feat_2_d: "Connect over Tailscale HTTPS, LAN, cloud relay, or SSH tunnel. Manage Mac devices, scheduled tasks, and terminal, with lock-screen alerts and deduplicated 4-engine usage.",
           feat_2_n: "Tasks keep running when locked",
           qs_title: "Connect in three steps",
           qs_sub: "Keep your Mac signed in, awake, and online.",
@@ -1237,7 +1255,12 @@
           qs_3_d: "Open Settings → Environments → + on your phone and enter the address and pairing key.",
           cl_title: "Release notes",
           cl_sub: "Recent updates across engines, streaming performance, and distribution.",
-          cl_260_badge: "2.6.0 · Latest",
+          cl_260_bridge_badge: "2.6.0 · Bridge Update",
+          cl_260_bridge_t: "Bridge reliability hardening, deduplicated dispatch & usage fixes",
+          cl_260_bridge_p1: "Codex & Claude Code: preserve desktop reasoning effort, deduplicate message dispatch, and auto-downscale oversized image uploads; guard Codex history cursor cycles, refresh provider status, and bound Claude task lookups with full CLI error diagnostics.",
+          cl_260_bridge_p2: "Antigravity & Gemini Desktop: reconcile mobile turns and desktop models, hold queues after external cancellation, add ACP timeouts and self-healing DB watchers; isolate Gemini queue errors per thread, serialize approvals with sends/history, and protect the macOS clipboard.",
+          cl_260_bridge_p3: "Usage & slimmer bundle: deduplicate token history, refresh Codex limits, and notify concurrent callers; back off failed catalog reads, reject malformed cursors with HTTP 400, and drop the unused YAML dependency for a smaller bridge bundle.",
+          cl_260_badge: "2.6.0",
           cl_260_t: "Offline history, message search, and reconnection",
           cl_260_p1: "Read cached history offline, resume where you left off, and search a project’s cached messages to jump to a match.",
           cl_260_p2: "Android shows cached conversations first, keeps all project folders reachable on initial layout, and checks connections after Wi-Fi switches.",
