@@ -403,7 +403,7 @@ function mergeImportedTurns(id, existingTurns, desktopTurns) {
 export async function loadGeminiConversations(state, { run } = {}) {
   if (!run && (process.platform !== 'darwin' || !existsSync('/Applications/Gemini.app'))) return
   run ??= geminiDesktop(state)
-  let revision = 0, closed = false, importing = false, scanning = false, active
+  let revision = 0, closed = false, importing = false, scanning = false, active, approving
   const discoveredModels = new Set()
   let lastDesktopInfo = null
   let lastDesktopInfoAt = 0
@@ -705,7 +705,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     kick()
   }
   function kick() {
-    if (closed || active) return
+    if (closed || active || approving) return
     const next = nextQueuedThread()
     if (!next) return
     if (importing || scanning || listInFlight) {
@@ -716,14 +716,14 @@ export async function loadGeminiConversations(state, { run } = {}) {
     void start(next[0]).catch(error => suspendThread(next[0], error))
   }
   async function startNow(id, row, next, accepted) {
-    if (closed || active || desktopApprovals.has(id)) return false
+    if (closed || active || approving || desktopApprovals.has(id)) return false
     if (row.data.submitted && !row.data.desktopId) return false
     if (row.data.desktopId && desktopRunning.has(row.data.desktopId)) return false
     if (importing || scanning || listInFlight) {
       abortBackground()
       await waitBackground(300)
     }
-    if (closed || active || importing || scanning || listInFlight || desktopApprovals.has(id)) return false
+    if (closed || active || approving || importing || scanning || listInFlight || desktopApprovals.has(id)) return false
     const fresh = session(id)
     if (!fresh || fresh.data.held || fresh.data.queue.length > 0) return false
     if (fresh.data.desktopId && desktopRunning.has(fresh.data.desktopId)) return false
@@ -745,6 +745,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     available = Boolean(state?.trusted && state.running && !state.hidden && state.windows === 1 && state.displayAvailable)
   }
   async function desktopInfo({ includeUsage = false } = {}) {
+    if (approving) throw Error('请等待 Gemini 审批完成')
     if (listInFlight) {
       const inflightIncludesUsage = listInFlightIncludesUsage
       const result = await listInFlight
@@ -838,7 +839,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     const row = lookup(id)
     const desktopId = row.data.desktopId
     if (!desktopId) throw Error('该 Gemini 会话尚未绑定桌面对话')
-    if (active || importing || scanning) throw Error('请等待当前 Gemini 任务结束')
+    if (active || approving || importing || scanning) throw Error('请等待当前 Gemini 任务结束')
     importing = true
     const bg = startBackground()
     try {
@@ -864,7 +865,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     }
   }
   async function syncSidebarWorkspaces(projectRoots = [], { force = false, scan = process.env.MOBILELINK_GEMINI_AUTO_SCAN === '1' } = {}) {
-    if (closed || active || importing || scanning || !Array.isArray(projectRoots) || projectRoots.length === 0) return
+    if (closed || active || approving || importing || scanning || !Array.isArray(projectRoots) || projectRoots.length === 0) return
     const now = Date.now()
     const listInterval = (watchedThreads.size > 0 || desktopRunning.size > 0 || pendingHistorySync.size > 0)
       ? desktopListIntervalMs
@@ -876,7 +877,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     sidebarSyncPromise = (async () => {
       try {
         const info = await desktopInfo()
-        if (active || importing || closed) return
+        if (active || approving || importing || closed) return
         const boundByDesktopId = new Map()
         for (const [id, data] of overrides) {
           if (data.desktopId) boundByDesktopId.set(data.desktopId, { id, data })
@@ -895,7 +896,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
             }
           }
         }
-        if (shouldScan && !info.busy && unseen.length > 0 && !active && !importing && !closed) {
+        if (shouldScan && !info.busy && unseen.length > 0 && !active && !approving && !importing && !closed) {
           scanning = true
           const bg = startBackground()
           try {
@@ -993,6 +994,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
       abortBackground()
       for (const id of [...desktopApprovals.keys()]) clearDesktopApproval(id)
       active?.terminate()
+      approving?.abort()
       run.close?.()
       return workspaceCache.close()
     },
@@ -1006,7 +1008,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     async usageReport() {
       if (lastUsage && Date.now() - lastUsageAt < 30_000) return { usage: lastUsage }
       if (usageInFlight) return await usageInFlight
-      if (active || importing || scanning) return { usage: lastUsage ?? {} }
+      if (active || approving || importing || scanning) return { usage: lastUsage ?? {} }
       const allowActive = Date.now() - lastActiveUsageAt >= 120_000
       const bg = startBackground()
       usageInFlight = (async () => {
@@ -1049,7 +1051,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
         cwd, requestId, selection, prefix, label, session, save: store.save, defaultSlug: defaultModelSlug, extra,
       })
       if (!desktopId) return create({ turns: [] })
-      if (active || importing || scanning) throw Error('请等待当前 Gemini 任务结束')
+      if (active || approving || importing || scanning) throw Error('请等待当前 Gemini 任务结束')
       importing = true
       try {
         const chat = (await desktopInfo()).chats.find(item => item.id === desktopId)
@@ -1134,16 +1136,23 @@ export async function loadGeminiConversations(state, { run } = {}) {
         }
         const decision = command.decision === 'accept' ? 'allow' : command.decision === 'decline' ? 'deny' : null
         if (!decision) throw Error('Choose allow once or decline.')
-        if (importing || scanning || listInFlight) {
+        if (closed || active || approving) throw Error('请等待当前 Gemini 任务结束')
+        approving = new AbortController()
+        try {
           abortBackground()
           await waitBackground(300)
+          approving.signal.throwIfAborted()
+          if (importing || scanning || listInFlight || bgControllers.size) throw Error('请等待当前 Gemini 任务结束')
+          if (desktopApprovals.get(id) !== entry) throw Error('This Gemini Desktop request has already closed.')
+          await run('approve', { desktopId: entry.desktopId, decision, fingerprint: entry.fingerprint }, () => {}, approving.signal)
+          clearDesktopApproval(id)
+          pendingHistorySync.add(id)
+          if (decision === 'allow') desktopRunning.add(entry.desktopId)
+          notify(id, true)
+        } finally {
+          approving = null
+          kick()
         }
-        await run('approve', { desktopId: entry.desktopId, decision, fingerprint: entry.fingerprint })
-        clearDesktopApproval(id)
-        pendingHistorySync.add(id)
-        if (decision === 'allow') desktopRunning.add(entry.desktopId)
-        notify(id, true)
-        kick()
         return true
       }
       if (command.type === 'message.dispatch') {

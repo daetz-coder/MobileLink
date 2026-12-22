@@ -902,6 +902,8 @@ test('Gemini surfaces desktop-initiated inline approval via history and forwards
   const desktopId = 'sidebar.conversation.c_inline_approval'
   const approveCalls = []
   const sendCalls = []
+  const approving = Promise.withResolvers()
+  const approvalStarted = Promise.withResolvers()
   let pendingApproval = {
     fingerprint: '运行命令\nnpm test\n拒绝|允许',
     title: '运行命令',
@@ -909,7 +911,7 @@ test('Gemini surfaces desktop-initiated inline approval via history and forwards
     buttons: ['拒绝', '允许'],
   }
   const engine = await loadGeminiConversations(dir, {
-    async run(command, input) {
+    async run(command, input, emit) {
       if (command === 'list') {
         return { chats: [{ id: desktopId, title: 'Gemini 系统集成方案' }], selected: desktopId, workspace: 'MobileCodex', busy: false }
       }
@@ -926,11 +928,14 @@ test('Gemini surfaces desktop-initiated inline approval via history and forwards
       }
       if (command === 'approve') {
         approveCalls.push(input)
+        approvalStarted.resolve()
+        await approving.promise
         pendingApproval = null
         return { type: 'approve', desktopId, decision: input.decision, title: '运行命令' }
       }
       if (command === 'send') {
         sendCalls.push(input)
+        emit({ type: 'binding', desktopId: 'sidebar.conversation.unrelated' })
         return { markdown: 'sent' }
       }
       throw Error(`unexpected command: ${command}`)
@@ -957,12 +962,24 @@ test('Gemini surfaces desktop-initiated inline approval via history and forwards
   assert.equal(sendCalls.length, 0)
 
   // Responding from mobile forwards to the Swift helper's approve command.
-  await engine.dispatch({
+  const response = engine.dispatch({
     type: 'runtime-request.respond',
     threadId: id,
     requestId,
     decision: 'accept',
   })
+  await approvalStarted.promise
+  const other = await engine.create(dir, randomUUID())
+  try {
+    await engine.prompt(other, randomUUID(), 'unrelated')
+    assert.equal(sendCalls.length, 0)
+    await assert.rejects(engine.syncHistory(id), /请等待当前 Gemini 任务结束/)
+  } finally {
+    approving.resolve()
+    await response
+  }
+  await tick()
+  assert.deepEqual(sendCalls.map(call => call.text), ['unrelated'])
   assert.deepEqual(approveCalls, [{
     desktopId,
     decision: 'allow',
