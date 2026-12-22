@@ -1141,22 +1141,23 @@ export async function loadAntigravityConversations(state, {
           }, 150)
           entry.debounce.unref?.()
         }
-        const closeAll = () => {
-          clearTimeout(entry.debounce)
-          for (const w of entry.watchers) { try { w.close() } catch {} }
+        entry.close = () => {
+          if (dbWatchers.get(dir) !== entry) return
           dbWatchers.delete(dir)
+          clearTimeout(entry.debounce)
+          for (const watcher of entry.watchers) { try { watcher.close() } catch {} }
         }
         const dirWatcher = watchFs(dir, { persistent: false }, (_event, filename) => {
           if (filename && !String(filename).startsWith('conversation_summaries.db')) return
           schedule()
         })
-        dirWatcher.on('error', () => { try { dirWatcher.close() } catch {} })
+        dirWatcher.on('error', entry.close)
         entry.watchers.push(dirWatcher)
         const dbFile = join(dir, 'conversation_summaries.db')
         if (existsSync(dbFile)) {
           try {
             const fileWatcher = watchFs(dbFile, { persistent: false }, () => schedule())
-            fileWatcher.on('error', () => { try { fileWatcher.close() } catch {} })
+            fileWatcher.on('error', entry.close)
             entry.watchers.push(fileWatcher)
           } catch {}
         }
@@ -1917,11 +1918,7 @@ export async function loadAntigravityConversations(state, {
 
   function close() {
     closed = true
-    for (const entry of dbWatchers.values()) {
-      clearTimeout(entry.debounce)
-      for (const w of entry.watchers ?? []) { try { w.close() } catch {} }
-    }
-    dbWatchers.clear()
+    for (const entry of dbWatchers.values()) entry.close()
     for (const entry of [...followers.values()]) entry.stop()
     for (const timer of replayRetryTimers.values()) clearTimeout(timer)
     replayRetryTimers.clear()
