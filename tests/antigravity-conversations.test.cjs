@@ -1424,7 +1424,7 @@ function setupDesktopConversation(root, convId, { status = 'CASCADE_RUN_STATUS_I
   return { home, daemonDir, workspace, stateDir, binary }
 }
 
-test('antigravity hub skips stale PIDs, routes desktop chat via Hub with model override, streams, and deduplicates detail()', async t => {
+test('antigravity hub skips stale PIDs, sends to a long desktop conversation via Hub without downloading its history', async t => {
   const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
   const root = mkdtempSync(join(tmpdir(), 'mc-agy-hub-live-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -1441,21 +1441,8 @@ test('antigravity hub skips stale PIDs, routes desktop chat via Hub with model o
   }))
 
   let pollStage = 0
-  const baseSteps = [
-    {
-      type: 'CORTEX_STEP_TYPE_USER_INPUT',
-      status: 'CORTEX_STEP_STATUS_DONE',
-      metadata: { createdAt: '2026-12-20T10:00:00.000Z' },
-      userInput: { items: [{ text: 'Earlier prompt' }] },
-    },
-    {
-      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
-      status: 'CORTEX_STEP_STATUS_DONE',
-      metadata: { createdAt: '2026-12-20T10:00:02.000Z', completedAt: '2026-12-20T10:00:05.000Z' },
-      plannerResponse: { response: 'Earlier answer' },
-    },
-  ]
-  const steps = [...baseSteps]
+  const baselineCount = 1701
+  const steps = []
   let trajStatus = 'CASCADE_RUN_STATUS_IDLE'
   const sendPayloads = []
 
@@ -1480,7 +1467,11 @@ test('antigravity hub skips stale PIDs, routes desktop chat via Hub with model o
       pollStage = 1
       return { body: {} }
     }
+    if (call.method === 'GetConversationMetadata') {
+      return { body: { numSteps: baselineCount } }
+    }
     if (call.method === 'GetCascadeTrajectorySteps') {
+      if (call.body.stepOffset !== baselineCount) return { headers: { 'content-length': String(34 * 1024 * 1024) } }
       if (pollStage === 1) {
         pollStage = 2
         steps.push({
@@ -1505,11 +1496,10 @@ test('antigravity hub skips stale PIDs, routes desktop chat via Hub with model o
         }
         trajStatus = 'CASCADE_RUN_STATUS_IDLE'
       }
-      const offset = Number.isInteger(call.body?.stepOffset) ? call.body.stepOffset : 0
-      return { body: { steps: steps.slice(offset) } }
+      return { body: { steps } }
     }
-    if (call.method === 'GetCascadeTrajectory') {
-      return { body: { trajectory: { status: trajStatus } } }
+    if (call.method === 'GetAllCascadeTrajectories') {
+      return { body: { trajectorySummaries: { [convId]: { status: trajStatus } } } }
     }
     return { status: 404, body: { code: 'not_found' } }
   })
@@ -1542,10 +1532,13 @@ test('antigravity hub skips stale PIDs, routes desktop chat via Hub with model o
   const msgId = 'd1111111-1111-4111-8111-111111111111'
   await bridge.prompt(threadId, msgId, 'Ping via hub')
 
+  for (let i = 0; i < 80 && sendPayloads.length === 0; i++) {
+    await new Promise(r => setTimeout(r, 15))
+  }
   let detail
   for (let i = 0; i < 80; i++) {
     detail = await bridge.detail(threadId)
-    if (detail.projection.thread.status !== 'running' && detail.projection.runs.length >= 2) break
+    if (detail.projection.thread.status === 'completed') break
     await new Promise(r => setTimeout(r, 15))
   }
 
@@ -1562,10 +1555,12 @@ test('antigravity hub skips stale PIDs, routes desktop chat via Hub with model o
     .filter(r => r.method === 'GetCascadeTrajectorySteps' && r.body?.stepOffset != null)
     .map(r => r.body.stepOffset)
   assert.ok(pollOffsets.length > 0)
-  assert.ok(pollOffsets.every(offset => offset === 2))
+  assert.ok(pollOffsets.every(offset => offset === baselineCount))
+  const beforeSend = requests.slice(0, requests.findIndex(r => r.method === 'SendUserCascadeMessage'))
+  assert.ok(beforeSend.some(r => r.method === 'GetConversationMetadata'))
+  assert.ok(beforeSend.every(r => r.method !== 'GetCascadeTrajectorySteps'))
   assert.equal(detail.projection.thread.status, 'completed')
-  // Exactly 2 runs (Earlier prompt + Ping via hub), no duplicate optimistic bubble
-  assert.equal(detail.projection.runs.length, 2)
+  assert.equal(detail.projection.runs.length, 1)
   assert.ok(detail.projection.turnItems.some(item => item.type === 'assistant_message' && item.text === 'Part 1 + Part 2'))
   assert.ok(detail.projection.turnItems.some(item => item.type === 'reasoning' && item.text === 'Checking hub...'))
 })
@@ -1596,7 +1591,7 @@ test('antigravity hub fails cleanly on unmappable explicit model without falling
   let acpSpawned = 0
   const { requestImpl } = createMockHubRequest((call) => {
     if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
-    if (call.method === 'GetCascadeTrajectorySteps') return { body: { steps: [] } }
+    if (call.method === 'GetConversationMetadata') return { body: { trajectoryId: 'desktop' } }
     if (call.method === 'GetAvailableModels') return { body: { response: { models: {} } } }
     if (call.method === 'SendUserCascadeMessage') { sentCount++; return { body: {} } }
     return { body: {} }
@@ -1642,6 +1637,7 @@ test('antigravity hub fails cleanly on missing USER_INPUT delivery or 429 error 
       let acpSpawned = 0
       const { requestImpl } = createMockHubRequest((call) => {
         if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+        if (call.method === 'GetConversationMetadata') return { body: { numSteps: 0 } }
         if (call.method === 'SendUserCascadeMessage') { sent = true; return { body: {} } }
         if (call.method === 'GetCascadeTrajectorySteps') {
           if (sent && mode === 'quota-429') {
@@ -1706,6 +1702,7 @@ test('antigravity hub cancellation invokes CancelCascadeInvocation and marks tur
   let cancelledCascadeId = null
   const { requestImpl } = createMockHubRequest((call) => {
     if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+    if (call.method === 'GetConversationMetadata') return { body: { numSteps: 0 } }
     if (call.method === 'SendUserCascadeMessage') { sent = true; return { body: {} } }
     if (call.method === 'CancelCascadeInvocation') {
       cancelledCascadeId = call.body?.cascadeId
@@ -1732,8 +1729,8 @@ test('antigravity hub cancellation invokes CancelCascadeInvocation and marks tur
         },
       }
     }
-    if (call.method === 'GetCascadeTrajectory') {
-      return { body: { trajectory: { status: 'CASCADE_RUN_STATUS_RUNNING' } } }
+    if (call.method === 'GetAllCascadeTrajectories') {
+      return { body: { trajectorySummaries: { [convId]: { status: 'CASCADE_RUN_STATUS_RUNNING' } } } }
     }
     return { body: {} }
   })
@@ -1767,7 +1764,7 @@ test('antigravity hub cancellation invokes CancelCascadeInvocation and marks tur
   assert.equal(detail.projection.thread.status, 'interrupted')
 })
 
-test('antigravity falls back to ACP pre-flight when Hub is offline, returns not_found, or steps are oversized', async t => {
+test('antigravity falls back to ACP only when the Hub is offline or cannot find the conversation', async t => {
   const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
   for (const mode of ['offline', 'not-found', 'oversized']) {
     await t.test(mode, async t => {
@@ -1785,7 +1782,7 @@ test('antigravity falls back to ACP pre-flight when Hub is offline, returns not_
 
       const { requestImpl } = createMockHubRequest((call) => {
         if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
-        if (call.method === 'GetCascadeTrajectorySteps') {
+        if (call.method === 'GetConversationMetadata') {
           if (mode === 'not-found') return { status: 404, body: { code: 'not_found', message: 'not found' } }
           if (mode === 'oversized') return { status: 500, body: { code: 'resource_exhausted', message: 'response exceeds 4MB max size' } }
         }
@@ -1818,8 +1815,14 @@ test('antigravity falls back to ACP pre-flight when Hub is offline, returns not_
       let detail
       for (let i = 0; i < 60; i++) {
         detail = await bridge.detail(threadId)
-        if (detail.projection.thread.status === 'completed') break
+        if (['completed', 'failed'].includes(detail.projection.thread.status)) break
         await new Promise(r => setTimeout(r, 15))
+      }
+      if (mode === 'oversized') {
+        assert.equal(calls.length, 0)
+        assert.equal(detail.projection.thread.status, 'failed')
+        assert.match(JSON.stringify(detail.projection), /response exceeds 4MB max size/)
+        return
       }
       assert.equal(calls.length, 1)
       assert.ok(calls[0].args.includes('acp'))

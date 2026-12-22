@@ -1446,18 +1446,17 @@ export async function loadAntigravityConversations(state, {
       let handledByHub = false
       if (remoteConversationId && row.appDataDir === 'antigravity') {
         const connectedHub = await hub.ensureConnected().catch(() => null)
-        let baselineSteps = null
+        let baselineCount = null
         if (connectedHub) {
           try {
-            const initial = await hub.getTrajectorySteps(remoteConversationId)
-            baselineSteps = initial.steps
-          } catch {
-            baselineSteps = null
+            baselineCount = await hub.getConversationStepCount(remoteConversationId)
+          } catch (error) {
+            // Only use ACP when the desktop is unreachable or does not own this conversation.
+            if (error?.connectCode !== 'not_found' && error?.hubReached !== false) throw error
           }
         }
-        if (connectedHub && Array.isArray(baselineSteps)) {
+        if (baselineCount !== null) {
           handledByHub = true
-          const baselineCount = baselineSteps.length
           const requestedModelSlug = row.data?.model && row.data.model !== 'default' ? row.data.model : null
           const requestedEffort = row.data?.effort || (requestedModelSlug ? row.reasoningEffort : null)
           let modelEnum = null
@@ -1645,8 +1644,8 @@ export async function loadAntigravityConversations(state, {
                     (Date.now() - lastTrajectoryCheck >= 350 || !trajStatus)) {
                   lastTrajectoryCheck = Date.now()
                   try {
-                    const traj = await hub.getTrajectory(remoteConversationId)
-                    if (traj?.status) trajStatus = traj.status
+                    const status = await hub.getTrajectoryStatus(remoteConversationId)
+                    if (status) trajStatus = status
                   } catch {}
                 }
 
@@ -1969,8 +1968,9 @@ export async function loadAntigravityConversations(state, {
           }
         }
       }
-    } catch {
+    } catch (error) {
       failed = true
+      result ??= { is_error: true, result: error?.message }
       running.terminate?.()
     } finally {
       clearTimeout(acpTimer)

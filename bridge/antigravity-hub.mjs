@@ -661,16 +661,17 @@ export function createAntigravityHub({
       const refreshed = await getAvailableModels({ force: true })
       return resolveModelFromMap(refreshed, slug, effort)
     },
-    async getTrajectory(cascadeId) {
-      const data = await call('GetCascadeTrajectory', { cascadeId })
-      const trajectory = data?.trajectory ?? data ?? {}
-      return {
-        status: typeof trajectory.status === 'string' ? trajectory.status
-          : typeof data?.status === 'string' ? data.status : '',
-        trajectoryId: trajectory.trajectoryId ?? data?.trajectoryId ?? null,
-        numSteps: Number.isFinite(trajectory.numSteps) ? trajectory.numSteps : null,
-        raw: data,
-      }
+    async getConversationStepCount(conversationId) {
+      const data = await call('GetConversationMetadata', { conversationId }, { maxBytes: maxStepsBytes })
+      // Protobuf JSON omits zero-valued fields for a conversation with no steps yet.
+      const count = data?.numSteps ?? (data?.trajectoryId ? 0 : null)
+      if (!Number.isSafeInteger(count) || count < 0) throw Error('Antigravity Hub returned no conversation step count.')
+      return count
+    },
+    async getTrajectoryStatus(cascadeId) {
+      const data = await call('GetAllCascadeTrajectories', {}, { maxBytes: maxStepsBytes })
+      const status = data?.trajectorySummaries?.[cascadeId]?.status
+      return typeof status === 'string' ? status : ''
     },
     async getTrajectorySteps(cascadeId, { stepOffset } = {}) {
       const body = { cascadeId, ...(Number.isInteger(stepOffset) ? { stepOffset } : {}) }
