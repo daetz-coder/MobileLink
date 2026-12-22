@@ -490,9 +490,20 @@ function stopBackgroundProcess(outputPath) {
     let output = ''
     let failed = false
     const child = spawn('lsof', ['-t', '--', outputPath], { stdio: ['ignore', 'pipe', 'ignore'] })
-    child.stdout?.on('data', chunk => { output += chunk })
-    child.once('error', () => { failed = true; resolve(false) })
+    const fail = () => {
+      failed = true
+      clearTimeout(timeout)
+      resolve(false)
+    }
+    const timeout = setTimeout(() => {
+      fail()
+      terminateChild(child)
+    }, 5_000)
+    timeout.unref?.()
+    child.stdout?.on('data', chunk => { if (!failed) output += chunk })
+    child.once('error', fail)
     child.once('close', () => {
+      clearTimeout(timeout)
       if (failed) return
       const pids = output.split('\n').map(Number)
         .filter(pid => Number.isInteger(pid) && pid > 0 && pid !== process.pid)
@@ -722,7 +733,7 @@ export async function loadClaudeConversations(state, {
     active.set(id, running)
     try { update(id, row, { queue, ...(direct ? { accepted: direct.accepted } : {}), last: job }) }
     catch (error) { active.delete(id); throw error }
-    let result, done, code, failed = false
+    let result, done, code, failed = false, stderrTail = '', failureMessage = ''
     try {
       const content = job.images?.length ? [
         ...(job.text ? [{ type: 'text', text: job.text }] : []),
@@ -742,7 +753,9 @@ export async function loadClaudeConversations(state, {
         '--verbose', '--include-partial-messages', row.path ? '--resume' : '--session-id', sessionId(id),
         ...(modelArg ? ['--model', modelArg] : []),
         ...(effortArg ? ['--effort', effortArg] : []),
-      ], { cwd: row.cwd, env, stdio: ['pipe', 'pipe', 'ignore'] })
+      ], { cwd: row.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+      child.stderr?.setEncoding('utf8')
+      child.stderr?.on('data', chunk => { stderrTail = (stderrTail + chunk).slice(-4096) })
       running.child = child
       running.terminate = () => terminateChild(child)
       running.permissions = claudePermissionRequests(id, turn.id, child.stdin)
@@ -750,11 +763,19 @@ export async function loadClaudeConversations(state, {
       done = new Promise(resolve => {
         let settled = false
         const finish = (exitCode) => { if (!settled) { settled = true; resolve(exitCode) } }
-        child.once('error', () => { failed = true; finish(1) })
+        child.once('error', error => {
+          failed = true
+          failureMessage = error.message
+          finish(1)
+        })
         child.once('close', finish)
       })
       const initializeId = randomUUID()
-      const initializeTimeout = setTimeout(() => terminateChild(child), 10_000)
+      const initializeTimeout = setTimeout(() => {
+        failed = true
+        failureMessage = 'Claude Code did not initialize within 10 seconds.'
+        terminateChild(child)
+      }, 10_000)
       try {
         child.stdin.write(JSON.stringify({
           type: 'control_request', request_id: initializeId, request: { subtype: 'initialize' },
@@ -801,15 +822,17 @@ export async function loadClaudeConversations(state, {
       } finally {
         clearTimeout(initializeTimeout)
       }
-    } catch {
+    } catch (error) {
       failed = true
+      failureMessage = error.message
       running.terminate?.()
     } finally {
       code = await done
     }
     const status = running.stopping ? 'interrupted' : !failed && code === 0 && result && !result.is_error ? 'completed' : 'failed'
     const error = status === 'failed'
-      ? (typeof result?.result === 'string' && result.result.slice(0, 500)) || 'Claude Code failed to respond. Check the Mac Claude Code login and workspace.'
+      ? (typeof result?.result === 'string' && result.result.slice(0, 500)) || stderrTail.trim().slice(-500) ||
+        failureMessage.slice(0, 500) || 'Claude Code failed to respond. Check the Mac Claude Code login and workspace.'
       : null
     try {
       await index(true)
