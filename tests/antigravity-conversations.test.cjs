@@ -637,7 +637,7 @@ test('unchanged Antigravity history is served from disk without spawning agy', a
   const info = statSync(dbFile)
   const at = '2026-12-05T07:00:00.000Z'
   writeFileSync(join(cacheDir, `${convId}.json`), JSON.stringify({
-    version: `db:${info.ino}:${info.mtimeMs}:${info.size}:0:0`,
+    version: `db-v2:${info.ino}:${info.mtimeMs}:${info.size}:0:0`,
     turns: [{
       id: `antigravity:${convId}:run:cached`,
       startedAt: Date.parse(at) / 1000,
@@ -795,10 +795,17 @@ test('antigravity reads the IDE model and a waiting ask_question from the conver
 
   // The IDE answers an ask by appending a user step; the waiting state clears with it.
   conversation.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(
-    2, 14, 3, Buffer.concat([pbVarint(1, 14), pbBytes(5, Buffer.from('Blue'))]),
+    2, 14, 3, pbBytes(19, pbBytes(12, pbBytes(1, pbBytes(60, pbVarint(1, 1556))))),
   )
+  // Desktop saves Orchestrator in the prompt config and reports Neon as the worker.
+  conversation.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(2, Buffer.concat([
+    pbBytes(1, modelData),
+    pbBytes(3, pbBytes(28, Buffer.from('gemini-4-neon-high'))),
+  ]))
   conversation.close()
   const [answered] = (await bridge.catalog()).threads
+  assert.equal(answered.modelSelection.model, 'gemini-pro-orchestrator-neon')
+  assert.equal(answered.modelSelection.options, undefined)
   assert.notEqual(answered.status, 'running')
   assert.notEqual(answered.blockedOnThreadWait, true)
   const answeredDetail = await bridge.detail(`antigravity:${convId}`, { bounded: true })
@@ -869,6 +876,18 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   assert.equal(runningThread2?.status, 'running')
   assert.equal(runningThread2?.latestRunStartedAt, newTurnStartAt)
   assert.equal(runningThread2?.latestRunId, runningThread1?.latestRunId)
+  const changed = Promise.withResolvers()
+  const watch = bridge.follow(runningThread2.id, () => changed.resolve())
+  watch.connect()
+  const timeout = setTimeout(() => changed.reject(Error('Missing idle update')), 5000)
+  t.after(() => { clearTimeout(timeout); watch.stop(); bridge.close() })
+  db.exec("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE'")
+  await changed.promise
+  const idle = (await bridge.detail(runningThread2.id)).projection
+  assert.equal(idle.thread.status, 'completed')
+  assert.equal(idle.thread.activeRunId, null)
+  assert.equal(idle.thread.latestRunId, idle.runs.at(-1).id)
+  assert.ok(idle.runs.every(run => run.status !== 'running'))
   db.close()
 })
 
@@ -1174,4 +1193,84 @@ test('Antigravity keeps the phone message ID in running and paused queues withou
   const third = '33333333-3333-4333-8333-333333333333'
   await enqueue(third)
   await check([second, third], true)
+})
+
+test('Antigravity reconciles cached ACP replay with a live phone turn across repeated reads', { timeout: 10000 }, async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'agy-replay-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'antigravity')
+  const state = join(root, 'state')
+  const overlay = join(state, 'antigravity')
+  const cache = join(overlay, 'history-cache')
+  mkdirSync(cache, { recursive: true })
+  const convId = 'c0ffee00-0000-4000-8000-000000000009'
+  const threadId = 'antigravity:' + convId
+  const messageId = '11111111-1111-4111-8111-111111111111'
+  const text = 'What is next?'
+  const at = new Date(Date.now() - 60000).toISOString()
+  writeFileSync(join(overlay, convId + '.json'), JSON.stringify({
+    cwd: root, conversationId: convId, createdAt: at, updatedAt: at, queue: [],
+  }))
+  const dir = join(root, 'antigravity-cli', 'conversations')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, convId + '.pb')
+  const replay = times => {
+    writeFileSync(file, 'x'.repeat(times.length))
+    const info = statSync(file)
+    writeFileSync(join(cache, convId + '.json'), JSON.stringify({
+      version: `pb:${info.ino}:${info.mtimeMs}:${info.size}`,
+      turns: times.map((startedAt, i) => ({
+        id: threadId + ':acp:' + i, startedAt, completedAt: startedAt, status: 'completed',
+        items: [{ type: 'userMessage', id: 'user-' + i, content: [{ type: 'text', text }] }],
+      })),
+    }))
+  }
+  const old = Date.parse(at) / 1000
+  replay([old])
+  const binary = join(root, 'agy')
+  writeFileSync(binary, `#!/bin/sh
+if [ "$1" = acp ]; then
+  read -r req
+  echo '{"id":1,"result":{}}'
+  read -r req
+  echo '{"id":2,"result":{"models":{"currentModelId":"gemini-4-neon-high","availableModels":[{"modelId":"gemini-4-neon-high"},{"modelId":"gemini-pro-orchestrator-neon"}]}}}'
+  exit 0
+fi
+echo "$@" > "${root}/args"
+while [ ! -f "${root}/finish" ]; do sleep 0.02; done
+echo '{"type":"assistant","uuid":"answer","message":{"content":[{"type":"text","text":"Finished"}]}}'
+`, { mode: 0o700 })
+  const bridge = await loadAntigravityConversations(state, { home, configuredBinary: binary })
+  t.after(() => bridge.close())
+  await bridge.dispatch({
+    type: 'message.dispatch', threadId, messageId, text,
+    modelSelection: { instanceId: 'antigravity', model: 'gemini-pro-orchestrator-neon' },
+  })
+  const read = async () => (await bridge.detail(threadId)).projection
+  const live = await read()
+  assert.equal(live.runs.length, 2)
+  assert.equal((await read()).runs.length, 2)
+  replay([old, Math.floor(Date.parse(live.thread.latestRunStartedAt) / 1000)])
+  for (let i = 0; i < 3; i++) {
+    const p = await read()
+    assert.equal(p.runs.length, 2)
+    assert.equal(p.runs[1].userMessageId, messageId)
+    assert.equal(p.runs[1].id, p.thread.activeRunId)
+    assert.equal(p.runs[1].status, 'running')
+  }
+  writeFileSync(join(root, 'finish'), '')
+  let done
+  for (let i = 0; i < 100; i++) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    done = await read()
+    if (done.thread.status !== 'running') break
+  }
+  assert.match(readFileSync(join(root, 'args'), 'utf8'), /--model gemini-pro-orchestrator-neon/)
+  assert.equal(done.thread.status, 'completed')
+  assert.equal(done.thread.activeRunId, null)
+  assert.equal(done.runs.length, 2)
+  assert.equal(done.runs[1].status, 'completed')
+  assert.equal(done.runs[1].userMessageId, messageId)
+  assert.ok(done.turnItems.some(item => item.text === 'Finished'))
 })

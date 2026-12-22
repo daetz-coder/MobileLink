@@ -38,6 +38,11 @@ const effortOrder = ['low', 'medium', 'high', 'xhigh', 'max']
 const effortPattern = /^(.+)-(low|medium|high|xhigh|max)$/
 const effortLabelPattern = /\s+\((Low|Medium|High|XHigh|Max)\)$/i
 
+function promptWithImages(job) {
+  const paths = (job.images ?? []).map(({ path }) => path).filter(Boolean)
+  return [job.text, ...paths.map(path => `Attached image: ${path}`)].filter(Boolean).join('\n\n')
+}
+
 function parseModelId(modelId) {
   if (typeof modelId !== 'string' || !modelId.trim()) return null
   const trimmed = modelId.trim()
@@ -255,11 +260,18 @@ function readConversationMeta(dbPath) {
     db = new DatabaseSync(dbPath, { readOnly: true })
     let model = null
     try {
-      const rows = db.prepare('SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 16').all()
+      const rows = db.prepare('SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 16').iterate()
       for (const row of rows) {
-        const slug = protoString(protoBytes(row.data, 19))
+        // Newer IDEs wrap generation details in field 1.
+        const selected = parseModelId(protoString(protoBytes(protoBytes(row.data, 3), 28)))
+        if (selected) {
+          model = selected
+          break
+        }
+        const details = protoBytes(row.data, 19) ? row.data : protoBytes(row.data, 1)
+        const slug = protoString(protoBytes(details, 19))
         if (!slug) continue
-        const display = protoString(protoBytes(row.data, 21))
+        const display = protoString(protoBytes(details, 21))
         const effort = /\((Low|Medium|High|XHigh|Max)\)/i.exec(display)?.[1]?.toLowerCase()
         model = { model: slug, ...(effort ? { effort } : {}) }
         break
@@ -267,6 +279,14 @@ function readConversationMeta(dbPath) {
     } catch {}
     let ask = null
     try {
+      const user = db.prepare('SELECT step_payload FROM steps WHERE step_type = 14 ORDER BY idx DESC LIMIT 1').get()
+      const input = protoBytes(user?.step_payload, 19)
+      const config = protoBytes(protoBytes(input, 12), 1)
+      // Desktop stores the orchestrator in the prompt configuration. Generation
+      // metadata only reports the Gemini worker on current builds.
+      if (protoNumber(protoBytes(config, 60), 1) === 1556) {
+        model = { model: 'gemini-pro-orchestrator-neon' }
+      }
       const last = db.prepare('SELECT idx, step_type, step_payload FROM steps ORDER BY idx DESC LIMIT 1').get()
       if (last?.step_type === 132) {
         const call = protoBytes(protoBytes(last.step_payload, 5), 4)
@@ -629,14 +649,24 @@ function buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline = null
   let lastKind = null
   let currentAgentItem = null, currentThoughtItem = null
   const calls = new Map()
-  const steps = { user: [], agent: [], tool: [] }
+  const users = []
+  let group = { agent: [], tool: [], lastAt: fallbackTs }
+  for (const step of timeline ?? []) {
+    if (step.kind === 'user') {
+      group = { agent: [], tool: [], lastAt: step.at }
+      users.push({ ...step, group })
+    } else {
+      group[step.kind]?.push(step)
+      group.lastAt = Math.max(group.lastAt, step.at)
+    }
+  }
+  group = { agent: [], tool: [], lastAt: fallbackTs }
   const taken = { user: 0, agent: 0, tool: 0 }
-  for (const step of timeline ?? []) steps[step.kind]?.push(step)
   let seq = 0
 
   // Pair each replayed update with the stored step that produced it so history keeps real times.
   const atOf = (kind, text, callId) => {
-    const list = steps[kind]
+    const list = kind === 'user' ? users : group[kind]
     let index = taken[kind]
     if (callId || text) {
       const match = list.findIndex((step, position) => position >= index &&
@@ -644,7 +674,13 @@ function buildTurnsFromAcpUpdates(threadId, updates, fallbackTs, timeline = null
       if (match !== -1) index = match
     }
     const step = list[index]
-    if (!step) return new Date(fallbackTs * 1000).toISOString()
+    if (kind === 'user') {
+      group = step?.group ?? { agent: [], tool: [], lastAt: fallbackTs }
+      taken.agent = taken.tool = 0
+    }
+    // ACP can combine multiple saved messages or emit extra reasoning chunks.
+    // Missing timestamps must stay within this user turn.
+    if (!step) return new Date(group.lastAt * 1000).toISOString()
     taken[kind] = index + 1
     return new Date(step.at * 1000).toISOString()
   }
@@ -1154,7 +1190,13 @@ export async function loadAntigravityConversations(state, {
             if (!existing || row.updatedAt > existing.updatedAt) merged.set(id, row)
           }
         }
+        const previous = dbSessions
         dbSessions = merged
+        // The summary may switch to idle after the last conversation file write.
+        for (const id of followers.keys()) {
+          const key = prefix + (overrides.get(id)?.conversationId ?? sessionId(id))
+          if (previous.get(key)?.ideRunning !== merged.get(key)?.ideRunning) notify(id, false)
+        }
         dbVersion = nextVersion
         recentModelIds = new Set([...merged.entries()]
           .sort((left, right) => right[1].updatedAt - left[1].updatedAt)
@@ -1167,19 +1209,26 @@ export async function loadAntigravityConversations(state, {
     return indexing
   }
 
-  function session(id) {
+  function session(id, detailed = false) {
     if (!isAntigravityThread(id) || !uuid.test(sessionId(id))) return null
     const data = overrides.get(id)
-    const dbRow = dbSessions.get(id)
+    const dbRow = dbSessions.get(prefix + (data?.conversationId ?? sessionId(id)))
     if (!data && !dbRow) return null
     const convId = data?.conversationId ?? dbRow?.conversationId ?? null
     const sessionModel = convId ? acpSessionModels.get(convId) : null
-    const meta = convId && dbRow && (dbRow.ideRunning || recentModelIds.has(id))
-      ? conversationMeta(convId, dbRow.appDataDir)
+    const meta = convId && (detailed || dbRow?.ideRunning || recentModelIds.has(prefix + convId))
+      ? conversationMeta(convId, dbRow?.appDataDir ?? 'antigravity-cli')
       : null
-    const ideModel = dbRow?.ideRunning ? meta?.model : null
-    const model = ideModel?.model ?? data?.model ?? sessionModel?.model ?? meta?.model?.model ?? defaultModel.slug
-    const reasoningEffort = ideModel?.effort ?? data?.effort ?? (data?.model ? undefined : sessionModel?.effort) ?? meta?.model?.effort ?? defaultEffortFor(model)
+    const last = data?.last
+    const desktopNewer = dbRow && (!last || seconds(dbRow.latestUserMessageAt) > seconds(last.endedAt ?? last.at))
+    const useOverride = (data?.model || data?.effort) &&
+      (active.has(id) || !dbRow || seconds(data.modelSelectedAt ?? data.updatedAt) >= seconds(dbRow.latestUserMessageAt) ||
+        (!desktopNewer && !meta?.model))
+    // A completed phone turn supersedes older IDE run and child status.
+    const liveDesktop = last?.endedAt && dbRow?.updatedAt <= seconds(last.endedAt) ? null : dbRow
+    const selection = useOverride ? data : meta?.model ?? sessionModel
+    const model = selection?.model ?? defaultModel.slug
+    const reasoningEffort = selection?.effort ?? defaultEffortFor(model)
     return {
       id,
       conversationId: convId,
@@ -1188,9 +1237,9 @@ export async function loadAntigravityConversations(state, {
       cwd: dbRow?.cwd ?? data.cwd,
       name: data?.title ?? dbRow?.title ?? data?.last?.text?.trim().replace(/\s+/g, ' ').slice(0, 120) ?? 'Antigravity',
       preview: dbRow?.preview ?? '',
-      ideRunning: Boolean(dbRow?.ideRunning),
-      activeSubagentCount: Math.max(active.get(id)?.activeSubagentCount ?? 0, dbRow?.activeSubagentCount ?? 0),
-      pendingBackgroundTasks: dbRow?.activeSubagentTasks ?? [],
+      ideRunning: Boolean(liveDesktop?.ideRunning),
+      activeSubagentCount: Math.max(active.get(id)?.activeSubagentCount ?? 0, liveDesktop?.activeSubagentCount ?? 0),
+      pendingBackgroundTasks: liveDesktop?.activeSubagentTasks ?? [],
       providerInstanceId: driver,
       model,
       reasoningEffort,
@@ -1198,20 +1247,17 @@ export async function loadAntigravityConversations(state, {
       createdAt: dbRow?.createdAt ?? seconds(data.createdAt),
       updatedAt: Math.max(dbRow?.updatedAt ?? 0, data ? seconds(data.updatedAt) : 0),
       gitInfo: {},
-      latestUserMessageAt: data?.last?.at ?? dbRow?.latestUserMessageAt ?? null,
+      latestUserMessageAt: desktopNewer ? dbRow.latestUserMessageAt : last?.at ?? null,
       meta,
       data,
       running: active.get(id),
     }
   }
   async function lookup(id) {
-    let row = session(id)
     // Local overrides can outlive the shell index; resolve the summary row before using
     // its appDataDir, or IDE conversations fall back to the CLI directory.
-    if (!row || (!row.running && !dbSessions.has(id))) {
-      await index()
-      row = session(id)
-    }
+    if (!active.has(id)) await index()
+    const row = session(id, true)
     if (!row) throw Error('Antigravity session is unavailable')
     return row
   }
@@ -1258,36 +1304,35 @@ export async function loadAntigravityConversations(state, {
     if (ideRunState.size > 512) ideRunState.delete(ideRunState.keys().next().value)
     return startedAt
   }
-  function applySummary(thread, row) {
+  function ideRun(row) {
+    if (row.running || !row.conversationId || !row.updatedAt) return null
+    const at = new Date(row.updatedAt * 1000).toISOString()
+    const startedAt = resolveIdeRunTiming(row, at)
+    const last = row.data?.last
+    if (last && !row.ideRunning && seconds(row.latestUserMessageAt) <= seconds(last.endedAt ?? last.at)) return null
+    const key = Math.floor(seconds(startedAt)) || Math.floor(row.updatedAt)
+    return { id: `${row.id}:ide:${key}`, startedAt, at }
+  }
+  function applySummary(thread, row, desktop = ideRun(row)) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
     thread.pendingBackgroundTasks = !row.running && (row.pendingBackgroundTasks?.length ?? 0) > 0
       ? row.pendingBackgroundTasks
       : []
     applyRunSummary(thread, row, { activeSubagents: row.activeSubagentCount ?? 0, resultFallback: false })
-    const meta = row.meta !== undefined
-      ? row.meta
-      : (row.conversationId && (row.ideRunning || recentModelIds.has(row.id))
-        ? conversationMeta(row.conversationId, row.appDataDir)
-        : null)
-    const lastAt = row.data?.last ? seconds(row.data.last.endedAt ?? row.data.last.at) : 0
-    const userAt = row.latestUserMessageAt ? seconds(row.latestUserMessageAt) : 0
-    if (!row.running && row.conversationId && row.updatedAt && (!thread.latestRunId || row.updatedAt - lastAt > 2 || userAt > lastAt || row.ideRunning)) {
-      const at = new Date(row.updatedAt * 1000).toISOString()
-      const startedAt = resolveIdeRunTiming(row, at)
-      const turnKey = Math.floor(Date.parse(startedAt) / 1000) || Math.floor(row.updatedAt)
-      thread.latestRunId = `${row.id}:ide:${turnKey}`
-      thread.latestRunStartedAt = startedAt
+    if (desktop) {
+      thread.latestRunId = desktop.id
+      thread.latestRunStartedAt = desktop.startedAt
       if (row.ideRunning) {
         thread.activeRunId = thread.latestRunId
         thread.latestRunCompletedAt = null
         thread.status = 'running'
       } else {
-        thread.latestRunCompletedAt = at
+        thread.activeRunId = null
+        thread.latestRunCompletedAt = desktop.at
         thread.status = 'completed'
       }
-    } else if (!row.running && !row.ideRunning && row.conversationId && row.updatedAt) {
-      resolveIdeRunTiming(row, new Date(row.updatedAt * 1000).toISOString())
     }
+    const meta = row.meta
     // An IDE ask_question ends the turn but leaves the agent waiting for the user.
     if (!row.running && meta?.ask) {
       thread.latestRunId = thread.latestRunId || `${row.id}:ask:${meta.ask.callId}`
@@ -1327,11 +1372,7 @@ export async function loadAntigravityConversations(state, {
 
   async function start(id, direct = null) {
     if (active.has(id)) return
-    let row = direct?.row
-    if (!row) {
-      await lookup(id)
-      row = session(id)
-    }
+    const row = direct?.row ?? await lookup(id)
     const [next, ...queue] = direct ? [direct.next, ...(row.data?.queue ?? [])] : (row.data?.queue ?? [])
     if (!next || row.data?.held || row.data?.last?.status === 'running' || active.has(id)) return
     const job = { ...next, at: timestamp(), status: 'running' }
@@ -1347,12 +1388,10 @@ export async function loadAntigravityConversations(state, {
     let remoteConversationId = row.conversationId ?? row.data?.conversationId ?? null
 
     try {
-      const imagePaths = (job.images ?? []).map(({ path }) => path).filter(Boolean)
-      const promptText = imagePaths.length
-        ? [job.text, ...imagePaths.map(path => `Attached image: ${path}`)].filter(Boolean).join('\n\n')
-        : job.text
-      const resolvedModel = (row.data?.model || row.data?.effort)
-        ? resolveCliModel(row.data?.model ?? defaultModel.slug, row.data?.effort)
+      const promptText = promptWithImages(job)
+      const knownModel = row.meta?.model && models.some(m => m.slug === row.model)
+      const resolvedModel = (row.data?.model || row.data?.effort || knownModel)
+        ? resolveCliModel(row.model, row.reasoningEffort)
         : null
       const runtimeMode = row.data?.runtimeMode ?? defaultRuntimeMode
       const flushThought = () => {
@@ -1682,7 +1721,7 @@ export async function loadAntigravityConversations(state, {
         appendFileSync(usageLogPath, JSON.stringify({
           timestamp: timestamp(),
           session: remoteConversationId ?? sessionId(id),
-          model: row.data?.model ?? defaultModel.slug,
+          model: row.model,
           usage: turnUsage,
         }) + '\n', { mode: 0o600 })
       } catch {}
@@ -1718,7 +1757,7 @@ export async function loadAntigravityConversations(state, {
   }
 
   async function prompt(id, requestId, text, images = []) {
-    return queuePrompt({ lookup, session, update, kick, startNow }, id, requestId, text, images)
+    return queuePrompt({ lookup, session: key => session(key, true), update, kick, startNow }, id, requestId, text, images)
   }
 
   const followers = new Map()
@@ -1780,12 +1819,9 @@ export async function loadAntigravityConversations(state, {
       }
       checking = true
       try {
-        let row = session(id)
-        if (!row) {
-          await index().catch(() => {})
-          if (stopped || closed) return
-          row = session(id)
-        }
+        await index().catch(() => {})
+        if (stopped || closed) return
+        const row = session(id)
         if (!row?.conversationId) return
         const convDir = join(dirname(home), row.appDataDir || 'antigravity', 'conversations')
         ensureWatcher(convDir)
@@ -1893,9 +1929,7 @@ export async function loadAntigravityConversations(state, {
     prompt,
     async detail(id, { bounded, cursor, allowStale } = {}) {
       let current = await lookup(id)
-      const running = current.running
-      const job = running?.job ?? current.data?.last
-      let turns = [...(Array.isArray(current.data?.turns) ? current.data.turns : [])]
+      let turns = Array.isArray(current.data?.turns) ? current.data.turns : []
       if (current.conversationId && launch === spawn) {
         const convDir = join(dirname(home), current.appDataDir || 'antigravity', 'conversations')
         const [dbInfo, walInfo, pbInfo] = await Promise.all([
@@ -1904,7 +1938,7 @@ export async function loadAntigravityConversations(state, {
           stat(join(convDir, `${current.conversationId}.pb`)).catch(() => null),
         ])
         const version = dbInfo?.isFile()
-          ? `db:${dbInfo.ino}:${dbInfo.mtimeMs}:${dbInfo.size}:${walInfo?.mtimeMs ?? 0}:${walInfo?.size ?? 0}`
+          ? `db-v2:${dbInfo.ino}:${dbInfo.mtimeMs}:${dbInfo.size}:${walInfo?.mtimeMs ?? 0}:${walInfo?.size ?? 0}`
           : pbInfo?.isFile()
             ? `pb:${pbInfo.ino}:${pbInfo.mtimeMs}:${pbInfo.size}`
             : `ts:${current.updatedAt}`
@@ -2017,9 +2051,14 @@ export async function loadAntigravityConversations(state, {
             turns = loaded
           }
         }
-        current = session(id) ?? current
+        current = session(id, true) ?? current
       }
-      if (!turns.length && current.preview) {
+      // Replay arrays are shared across reads. Never append live items or mark
+      // a turn in progress on the cached array itself.
+      turns = turns.slice()
+      const running = current.running
+      const job = running?.job ?? current.data?.last
+      if (!turns.length && current.preview && !job) {
         turns.push({
           id: id + ':preview',
           startedAt: current.createdAt,
@@ -2034,33 +2073,44 @@ export async function loadAntigravityConversations(state, {
           }],
         })
       }
-      if (running) {
-        const live = { ...running.turn, items: [...running.turn.items] }
-        if (running.thought) {
-          live.items.push({ type: 'reasoning', id: id + ':thought', summary: [], content: [running.thought], at: timestamp() })
-        }
-        if (running.partial) {
-          live.items.push({ type: 'agentMessage', id: id + ':stream', text: running.partial, streaming: true })
-        }
-        turns.push(live)
-      } else if (job) {
+      if (job) {
         const fallback = turnFor(id, job.id, job.text ?? '', job.at ?? timestamp())
-        const alreadyInHistory = job.status === 'completed' && turns.some(turn =>
-          turn.id === fallback.id ||
+        const local = running?.turn ?? current.data?.turns?.find(t => t.id === fallback.id)
+        // ACP assigns its own IDs and timestamps the prompt when the CLI accepts
+        // it, sometimes seconds after dispatch. Keep earlier identical prompts.
+        const end = job.endedAt ? seconds(job.endedAt) : Infinity
+        const promptText = promptWithImages(job)
+        const match = turns.findLastIndex(turn => turn.id === fallback.id || (
+          turn.id.includes(':acp:') &&
+          turn.startedAt >= Math.floor(fallback.startedAt) && turn.startedAt <= end &&
           turn.items?.some(item => item.type === 'userMessage' &&
-            item.content?.some(part => part.type === 'text' && part.text === job.text))
-        )
-        if (!alreadyInHistory && !turns.some(turn => turn.id === fallback.id)) {
-          turns.push({
-            ...fallback,
-            status: job.status === 'running' ? 'interrupted' : job.status,
-            completedAt: job.endedAt ? seconds(job.endedAt) : fallback.completedAt,
-          })
+            item.content?.some(part => part.type === 'text' && (part.text === job.text || part.text === promptText)))
+        ))
+        let replacement = local ?? {
+          ...fallback,
+          status: job.status === 'running' ? 'interrupted' : job.status,
+          completedAt: job.endedAt ? seconds(job.endedAt) : fallback.completedAt,
+        }
+        if (running) {
+          const items = [...running.turn.items]
+          if (running.thought) items.push({ type: 'reasoning', id: fallback.id + ':thought', summary: [], content: [running.thought], at: timestamp() })
+          if (running.partial) items.push({ type: 'agentMessage', id: fallback.id + ':stream', text: running.partial, streaming: true })
+          replacement = { ...running.turn, items }
+        }
+        if (match >= 0) {
+          if (local) turns[match] = replacement
+        } else if (!turns.length || turns.at(-1).startedAt <= end) {
+          turns.push(replacement)
         }
       }
-      if (!running && current.ideRunning && turns.length > 0) {
-        const lastTurn = turns.at(-1)
-        turns[turns.length - 1] = { ...lastTurn, status: 'inProgress', completedAt: null }
+      const desktop = ideRun(current)
+      if (desktop && turns.length) {
+        // Mobile groups work by run ID. The shell and the last replayed turn
+        // must refer to the same run, even when only the summary changes.
+        turns[turns.length - 1] = {
+          ...turns.at(-1), id: desktop.id,
+          ...(current.ideRunning ? { status: 'inProgress', completedAt: null } : {}),
+        }
       }
       if (!running && (current.pendingBackgroundTasks?.length ?? 0) > 0 && turns.length > 0) {
         const lastTurn = turns.at(-1)
@@ -2073,7 +2123,7 @@ export async function loadAntigravityConversations(state, {
               (!item.childThreadId && item.status === 'inProgress' && (!task.description || item.title === task.description))))
           if (existing) {
             if (task.childThreadId && !existing.childThreadId) {
-              existing.childThreadId = task.childThreadId
+              items[items.indexOf(existing)] = { ...existing, childThreadId: task.childThreadId }
             }
           } else {
             items.push({
@@ -2090,18 +2140,16 @@ export async function loadAntigravityConversations(state, {
             })
           }
         }
-        turns = [...turns]
         turns[turns.length - 1] = { ...lastTurn, items }
       }
       if (!running && current.conversationId) {
-        const ask = conversationMeta(current.conversationId, current.appDataDir)?.ask
+        const ask = current.meta?.ask
         const lastTurn = turns.at(-1)
         if (ask && lastTurn) {
           const askId = `${id}:ask:${ask.callId}`
           const items = lastTurn.items ?? []
           if (!items.some(item => item.id === askId)) {
             const question = pendingAskText(ask.questions)
-            turns = [...turns]
             turns[turns.length - 1] = {
               ...lastTurn,
               items: [...items, {
@@ -2116,16 +2164,21 @@ export async function loadAntigravityConversations(state, {
         }
       }
       return paginateDetail({ id, row: current, turns, running, job, modelSlug: defaultModel.slug,
-        bounded, cursor, label: 'Antigravity', applySummary, boundedTurns: 4 })
+        bounded, cursor, label: 'Antigravity', applySummary: thread => applySummary(thread, current, desktop), boundedTurns: 4 })
     },
     async dispatch(command, attachments) {
       const id = command.threadId
-      await lookup(id)
-      const row = session(id)
+      const row = await lookup(id)
       if (dispatchBridgeCommand(command, {
         id, row, update, kick, label: 'Antigravity',
         touch: () => { revision++; notify(id, true) },
       })) return
+      const modelChange = () => {
+        const { chosen, effort } = selectBridgeModel({
+          models, selection: command.modelSelection, driver, label: 'Antigravity',
+        })
+        return { model: chosen.slug, effort: effort ?? null, modelSelectedAt: timestamp() }
+      }
       switch (command.type) {
         case 'thread.runtime-mode.set': {
           if (!runtimeModes.includes(command.runtimeMode))
@@ -2133,13 +2186,9 @@ export async function loadAntigravityConversations(state, {
           // A running turn keeps the mode it started with; the change lands on the next turn.
           return update(id, row, { runtimeMode: command.runtimeMode })
         }
-        case 'thread.model-selection.set': {
-          const { chosen, effort } = selectBridgeModel({
-            models, selection: command.modelSelection, driver, label: 'Antigravity',
-          })
-          return update(id, row, { model: chosen.isDefault ? null : chosen.slug, effort: effort ?? null })
-        }
-        case 'message.dispatch':
+        case 'thread.model-selection.set':
+          return update(id, row, modelChange())
+        case 'message.dispatch': {
           if ((command.attachments?.length && !attachments) || command.context?.records?.length || command.freshContext ||
               command.deliveryIntent === 'restart' || typeof command.text !== 'string' ||
               (!command.text.trim() && !attachments?.files.length && !attachments?.images.length) ||
@@ -2147,12 +2196,15 @@ export async function loadAntigravityConversations(state, {
             throw Error('This Antigravity connection cannot send this message')
           if (command.deliveryIntent === 'steer' || command.dispatchMode?.type === 'steer_active')
             throw Error('Queue a follow-up to send it after the Antigravity turn')
-          if (command.runtimeMode !== undefined) {
-            if (!runtimeModes.includes(command.runtimeMode))
-              throw Error('That Antigravity runtime mode is unavailable')
-            if (command.runtimeMode !== row.runtimeMode) update(id, row, { runtimeMode: command.runtimeMode })
-          }
+          if (command.runtimeMode !== undefined && !runtimeModes.includes(command.runtimeMode))
+            throw Error('That Antigravity runtime mode is unavailable')
+          if (row.data?.accepted?.includes(command.messageId)) return
+          const changes = command.modelSelection ? modelChange() : {}
+          if (command.runtimeMode !== undefined && command.runtimeMode !== row.runtimeMode)
+            changes.runtimeMode = command.runtimeMode
+          if (Object.keys(changes).length) update(id, row, changes)
           return prompt(id, command.messageId, withAttachmentPaths(command.text, attachments?.files), attachments?.images)
+        }
       }
       throw Error('This operation is unavailable for Antigravity chats')
     },
