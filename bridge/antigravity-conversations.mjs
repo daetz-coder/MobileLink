@@ -2380,23 +2380,37 @@ export async function loadAntigravityConversations(state, {
           }],
         })
       }
+      const localTurns = current.data?.turns ?? []
+      const matchedTurns = new Set()
+      const localOnly = []
+      function matchPhoneTurn(local, texts) {
+        const exact = turns.findIndex(turn => turn.id === local.id)
+        if (exact >= 0) return exact
+        const end = local.completedAt ?? Infinity
+        let match = -1
+        let distance = Infinity
+        for (const [index, turn] of turns.entries()) {
+          if (matchedTurns.has(index) || !(turn.id.includes(':acp:') || turn.id.includes(':ls:')) ||
+              turn.startedAt < Math.floor(local.startedAt) - 5 || turn.startedAt > end + 5) continue
+          const prompt = turn.items?.find(item => item.type === 'userMessage')
+          if (!prompt?.content?.some(part => part.type === 'text' && texts.some(text =>
+            part.text === text || part.text?.startsWith(text ? text + '\n\nAttached image: ' : 'Attached image: ')))) continue
+          const gap = Math.abs(turn.startedAt - local.startedAt)
+          if (gap < distance) { match = index; distance = gap }
+        }
+        return match
+      }
+      let latestPhoneId
       if (job) {
         const fallback = turnFor(id, job.id, job.text ?? '', job.at ?? timestamp())
-        const local = running?.turn ?? current.data?.turns?.find(t => t.id === fallback.id)
-        // ACP assigns its own IDs and timestamps the prompt when the CLI accepts
-        // it, sometimes seconds after dispatch. Keep earlier identical prompts.
-        const end = job.endedAt ? seconds(job.endedAt) : Infinity
-        const promptText = promptWithImages(job)
-        const match = turns.findLastIndex(turn => turn.id === fallback.id || (
-          (turn.id.includes(':acp:') || turn.id.includes(':ls:')) &&
-          turn.startedAt >= Math.floor(fallback.startedAt) - 5 && turn.startedAt <= end + 5 &&
-          turn.items?.some(item => item.type === 'userMessage' &&
-            item.content?.some(part => part.type === 'text' && (part.text === job.text || part.text === promptText)))
-        ))
+        latestPhoneId = fallback.id
+        const local = running?.turn ?? localTurns.find(turn => turn.id === latestPhoneId)
+        const completedAt = job.endedAt ? seconds(job.endedAt) : null
+        const match = matchPhoneTurn({ ...fallback, completedAt }, [job.text ?? '', promptWithImages(job)])
         let replacement = local ?? {
           ...fallback,
           status: job.status === 'running' ? 'interrupted' : job.status,
-          completedAt: job.endedAt ? seconds(job.endedAt) : fallback.completedAt,
+          completedAt: completedAt ?? fallback.completedAt,
         }
         if (running) {
           const items = [...running.turn.items]
@@ -2405,10 +2419,25 @@ export async function loadAntigravityConversations(state, {
           replacement = { ...running.turn, items }
         }
         if (match >= 0) {
+          matchedTurns.add(match)
           if (local) turns[match] = replacement
-        } else if (!turns.length || turns.at(-1).startedAt <= end) {
-          turns.push(replacement)
+        } else {
+          localOnly.push(replacement)
         }
+      }
+      // Replay only knows about prompts that reached Antigravity. Keep older
+      // phone-only turns and use a distinct replay match for each saved turn.
+      for (const local of localTurns) {
+        if (local.id === latestPhoneId) continue
+        const user = local.items?.find(item => item.type === 'userMessage')
+        const texts = (user?.content ?? []).filter(part => part.type === 'text').map(part => part.text)
+        const match = matchPhoneTurn(local, texts)
+        if (match >= 0) matchedTurns.add(match)
+        else localOnly.push(local)
+      }
+      for (const local of localOnly) {
+        const after = turns.findIndex(turn => turn.startedAt > local.startedAt)
+        turns.splice(after < 0 ? turns.length : after, 0, local)
       }
       const desktop = ideRun(current)
       if (desktop && turns.length) {

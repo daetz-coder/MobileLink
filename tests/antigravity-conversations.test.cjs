@@ -1299,8 +1299,18 @@ test('Antigravity reconciles cached ACP replay with a live phone turn across rep
   const messageId = '11111111-1111-4111-8111-111111111111'
   const text = 'What is next?'
   const at = new Date(Date.now() - 60000).toISOString()
+  const old = Date.parse(at) / 1000
+  const savedTurn = (id, startedAt, status, prompt) => ({
+    id: threadId + ':run:' + id, startedAt, completedAt: startedAt + 1, status,
+    items: [{ type: 'userMessage', id, content: [{ type: 'text', text: prompt }] }],
+  })
+  const failedId = '11111111-1111-4111-8111-111111111112'
   writeFileSync(join(overlay, convId + '.json'), JSON.stringify({
     cwd: root, conversationId: convId, createdAt: at, updatedAt: at, queue: [],
+    turns: [
+      savedTurn('11111111-1111-4111-8111-111111111113', old, 'completed', text),
+      savedTurn(failedId, old + 20, 'failed', text),
+    ],
   }))
   const dir = join(root, 'antigravity-cli', 'conversations')
   mkdirSync(dir, { recursive: true })
@@ -1316,7 +1326,6 @@ test('Antigravity reconciles cached ACP replay with a live phone turn across rep
       })),
     }))
   }
-  const old = Date.parse(at) / 1000
   replay([old])
   const binary = join(root, 'agy')
   writeFileSync(binary, `#!/bin/sh
@@ -1339,15 +1348,17 @@ echo '{"type":"assistant","uuid":"answer","message":{"content":[{"type":"text","
   })
   const read = async () => (await bridge.detail(threadId)).projection
   const live = await read()
-  assert.equal(live.runs.length, 2)
-  assert.equal((await read()).runs.length, 2)
+  assert.equal(live.runs.length, 3)
+  assert.equal(live.runs[1].userMessageId, failedId)
+  assert.equal(live.runs[1].status, 'failed')
+  assert.equal((await read()).runs.length, 3)
   replay([old, Math.floor(Date.parse(live.thread.latestRunStartedAt) / 1000)])
   for (let i = 0; i < 3; i++) {
     const p = await read()
-    assert.equal(p.runs.length, 2)
-    assert.equal(p.runs[1].userMessageId, messageId)
-    assert.equal(p.runs[1].id, p.thread.activeRunId)
-    assert.equal(p.runs[1].status, 'running')
+    assert.equal(p.runs.length, 3)
+    assert.equal(p.runs[2].userMessageId, messageId)
+    assert.equal(p.runs[2].id, p.thread.activeRunId)
+    assert.equal(p.runs[2].status, 'running')
   }
   writeFileSync(join(root, 'finish'), '')
   let done
@@ -1359,9 +1370,11 @@ echo '{"type":"assistant","uuid":"answer","message":{"content":[{"type":"text","
   assert.match(readFileSync(join(root, 'args'), 'utf8'), /--model gemini-pro-orchestrator-neon/)
   assert.equal(done.thread.status, 'completed')
   assert.equal(done.thread.activeRunId, null)
-  assert.equal(done.runs.length, 2)
-  assert.equal(done.runs[1].status, 'completed')
-  assert.equal(done.runs[1].userMessageId, messageId)
+  assert.equal(done.runs.length, 3)
+  assert.equal(done.runs[1].userMessageId, failedId)
+  assert.equal(done.runs[1].status, 'failed')
+  assert.equal(done.runs[2].status, 'completed')
+  assert.equal(done.runs[2].userMessageId, messageId)
   assert.ok(done.turnItems.some(item => item.text === 'Finished'))
 })
 
