@@ -47,6 +47,10 @@ function promptWithImages(job) {
   return [job.text, ...paths.map(path => `Attached image: ${path}`)].filter(Boolean).join('\n\n')
 }
 
+function isWorkerModel(model) {
+  return typeof model === 'string' && /(?:^|-)worker(?:-|$)/.test(model)
+}
+
 function parseModelId(modelId) {
   if (typeof modelId !== 'string' || !modelId.trim()) return null
   const trimmed = modelId.trim()
@@ -60,7 +64,7 @@ function groupModels(raw, currentId) {
   const order = []
   for (const entry of raw) {
     const modelId = typeof entry?.modelId === 'string' ? entry.modelId : ''
-    if (!modelId) continue
+    if (!modelId || isWorkerModel(modelId)) continue
     const rawName = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : modelId
     const match = effortPattern.exec(modelId)
     if (!match) {
@@ -303,7 +307,8 @@ function readConversationMeta(dbPath) {
         }
       }
     } catch {}
-    return { model, ask }
+    const workerModel = isWorkerModel(model?.model)
+    return { model: workerModel ? null : model, workerModel, ask }
   } catch {
     return null
   } finally {
@@ -1239,12 +1244,12 @@ export async function loadAntigravityConversations(state, {
       : null
     const last = data?.last
     const desktopNewer = dbRow && (!last || seconds(dbRow.latestUserMessageAt) > seconds(last.endedAt ?? last.at))
-    const useOverride = (data?.model || data?.effort) &&
+    const useOverride = (data?.model || data?.effort) && !isWorkerModel(data?.model) &&
       (active.has(id) || !dbRow || seconds(data.modelSelectedAt ?? data.updatedAt) >= seconds(dbRow.latestUserMessageAt) ||
-        (!desktopNewer && !meta?.model))
+        meta?.workerModel || (!desktopNewer && !meta?.model))
     // A completed phone turn supersedes older IDE run and child status.
     const liveDesktop = last?.endedAt && dbRow?.updatedAt <= seconds(last.endedAt) ? null : dbRow
-    const selection = useOverride ? data : meta?.model ?? sessionModel
+    const selection = useOverride ? data : meta?.model ?? (isWorkerModel(sessionModel?.model) ? null : sessionModel)
     const model = selection?.model ?? defaultModel.slug
     const reasoningEffort = selection?.effort ?? defaultEffortFor(model)
     return {
@@ -1409,7 +1414,8 @@ export async function loadAntigravityConversations(state, {
     try {
       const promptText = promptWithImages(job)
       const knownModel = row.meta?.model && models.some(m => m.slug === row.model)
-      const resolvedModel = (row.data?.model || row.data?.effort || knownModel)
+      const explicitModel = !isWorkerModel(row.data?.model) && (row.data?.model || row.data?.effort)
+      const resolvedModel = (explicitModel || knownModel)
         ? resolveCliModel(row.model, row.reasoningEffort)
         : null
       const runtimeMode = row.data?.runtimeMode ?? defaultRuntimeMode
@@ -1457,7 +1463,7 @@ export async function loadAntigravityConversations(state, {
         }
         if (baselineCount !== null) {
           handledByHub = true
-          const requestedModelSlug = row.data?.model && row.data.model !== 'default' ? row.data.model : null
+          const requestedModelSlug = explicitModel && row.data?.model && row.data.model !== 'default' ? row.data.model : null
           const requestedEffort = row.data?.effort || (requestedModelSlug ? row.reasoningEffort : null)
           let modelEnum = null
           if (requestedModelSlug) {
@@ -1924,7 +1930,8 @@ export async function loadAntigravityConversations(state, {
             remoteConversationId = session
             const detectedSessionModel = parseModelId(message.result?.models?.currentModelId)
             if (detectedSessionModel) setSessionModel(remoteConversationId, id, detectedSessionModel)
-            const modelId = resolvedModel ?? message.result?.models?.currentModelId
+            const currentModelId = message.result?.models?.currentModelId
+            const modelId = resolvedModel ?? (isWorkerModel(currentModelId) ? null : currentModelId)
             if (modelId) {
               request(3, 'session/set_model', { sessionId: session, modelId })
             } else {

@@ -806,6 +806,7 @@ test('antigravity reads the IDE model and a waiting ask_question from the conver
   const convId = 'c0ffee00-0000-4000-8000-000000000004'
   writeFileSync(join(overlayDir, `${convId}.json`), JSON.stringify({
     cwd: workspace, createdAt: at, updatedAt: at, queue: [],
+    model: 'gemini-pro-orchestrator-neon', modelSelectedAt: '2026-12-08T16:00:00.000Z',
     turns: [{
       id: 'turn-1', startedAt: Date.parse(at) / 1000, completedAt: Date.parse(at) / 1000,
       status: 'completed',
@@ -880,7 +881,6 @@ test('antigravity reads the IDE model and a waiting ask_question from the conver
     pbBytes(1, modelData),
     pbBytes(3, pbBytes(28, Buffer.from('gemini-4-neon-high'))),
   ]))
-  conversation.close()
   const [answered] = (await bridge.catalog()).threads
   assert.equal(answered.modelSelection.model, 'gemini-pro-orchestrator-neon')
   assert.equal(answered.modelSelection.options, undefined)
@@ -889,6 +889,18 @@ test('antigravity reads the IDE model and a waiting ask_question from the conver
   const answeredDetail = await bridge.detail(`antigravity:${convId}`, { bounded: true })
   assert.equal(answeredDetail.projection.turnItems.some((item) =>
     item.text?.includes('waiting for your answer on this Mac')), false)
+
+  // Hub sends can omit the old prompt config marker. The worker must not
+  // replace the user's saved orchestrator in either phone projection.
+  conversation.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(3, 14, 3, Buffer.alloc(0))
+  conversation.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(3,
+    pbBytes(3, pbBytes(28, Buffer.from('gemini-flash-worker-agy'))))
+  conversation.close()
+  const [worker] = (await bridge.catalog()).threads
+  assert.equal(worker.modelSelection.model, 'gemini-pro-orchestrator-neon')
+  assert.equal((await bridge.detail(`antigravity:${convId}`)).projection.thread.modelSelection.model,
+    'gemini-pro-orchestrator-neon')
+
 })
 
 test('antigravity IDE run timer does not jump when CASCADE_RUN_STATUS_RUNNING flips before last_user_input_time updates', async t => {
