@@ -7,6 +7,17 @@ import groovy.json.JsonOutput
 gradle.projectsEvaluated {
     def app = gradle.rootProject.findProject(':app')
     if (app == null || gradle.parent != null) return
+    // React Native's default bundle inputs omit sibling workspace packages and Expo env files.
+    app.tasks.matching { it.name == 'createBundleReleaseJsAndAssets' }.configureEach {
+        def mobile = app.rootProject.projectDir.parentFile
+        inputs.files(app.fileTree(new File(mobile, '../../packages')) {
+            include '*/src/**/*.ts', '*/src/**/*.tsx', '*/src/**/*.js', '*/package.json'
+        })
+        inputs.files(app.fileTree(mobile) { include '.env', '.env.local', '.env.production', '.env.production.local' })
+        ['EXPO_PUBLIC_MOBILELINK_RELAY_URL', 'EXPO_PUBLIC_MOBILELINK_RELAY_ALTERNATE'].each { key ->
+            inputs.property(key, System.getenv(key) ?: '')
+        }
+    }
     app.tasks.register('mobileLinkRuntimeInventory') {
         doLast {
             def artifacts = app.configurations.releaseRuntimeClasspath.incoming.artifactView {
