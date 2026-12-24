@@ -25,6 +25,8 @@ import {
   sendsTokenInClear,
   upsertRoute,
   usableRoutes,
+  withRelayAlternate,
+  routeHttpBaseUrl,
 } from "./routes.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
@@ -471,5 +473,30 @@ describe("learned routes", () => {
     });
     expect(moved).not.toBeNull();
     expect(profileOf(moved![0]!)).toMatchObject({ httpBaseUrl: "https://desk.local:3773/" });
+  });
+});
+
+describe("paired relay failover", () => {
+  const ip = "https://192.0.2.1:33080";
+  const domain = "https://desk.example.com";
+  it("tries the IP first with the existing pairing in either migration direction", () => {
+    for (const route of [PUBLIC, direct("public", ip)]) {
+      const routes = withRelayAlternate([LAN, route, RELAY], ip, domain);
+      expect(routes.map(routeHttpBaseUrl)).toEqual([
+        "http://192.168.1.10:3773/", ip + "/", domain + "/", null,
+      ]);
+      expect(routes[1]!.target).toBe(route.target);
+      expect(routes[2]!.target).toBe(route.target);
+      expect(Option.getOrThrow(routes[1]!.profile)).toMatchObject({
+        wsBaseUrl: "wss://192.0.2.1:33080/",
+      });
+    }
+  });
+  it("leaves unrelated, learned and separately paired routes alone", () => {
+    for (const routes of [[LAN], [learned("other", domain)], [PUBLIC, direct("ip", ip)],
+      [direct("path", domain + "/private/")]]) {
+      expect(withRelayAlternate(routes, ip, domain)).toBe(routes);
+    }
+    expect(withRelayAlternate([PUBLIC], "http://192.0.2.1", domain)).toEqual([PUBLIC]);
   });
 });

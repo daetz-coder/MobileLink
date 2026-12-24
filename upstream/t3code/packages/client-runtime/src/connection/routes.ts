@@ -422,7 +422,49 @@ export function sendsTokenInClear(
 /** Routes a connect may use: none sends a paired token over plain HTTP it wasn't paired over. */
 export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
   const routes = connectionRoutes(entry);
-  return routes.filter((route) => !sendsTokenInClear(routes, route));
+  return withRelayAlternate(
+    routes.filter((route) => !sendsTokenInClear(routes, route)),
+    process.env.EXPO_PUBLIC_MOBILELINK_RELAY_URL,
+    process.env.EXPO_PUBLIC_MOBILELINK_RELAY_ALTERNATE,
+  );
+}
+
+// A deployment can give one paired relay two HTTPS origins. Keep the same
+// credential and logical route ID, without persisting a second pairing.
+export function withRelayAlternate(
+  routes: ReadonlyArray<ConnectionRoute>,
+  primary?: string,
+  alternate?: string,
+): ReadonlyArray<ConnectionRoute> {
+  if (!primary || !alternate) return routes;
+  let origins: string[];
+  try {
+    origins = [primary, alternate].map((value) => new URL(value.trim()).origin);
+  } catch {
+    return routes;
+  }
+  if (origins[0] === origins[1] || origins.some((origin) => !origin.startsWith("https://"))) {
+    return routes;
+  }
+  const matches = routes.filter((route) =>
+    origins.some((origin) => [origin, origin + "/"].includes(routeHttpBaseUrl(route) ?? "")),
+  );
+  const paired = matches[0];
+  if (matches.length !== 1 || !paired || paired.target._tag !== "BearerConnectionTarget") return routes;
+  const profile = Option.getOrNull(paired.profile);
+  if (profile?._tag !== "BearerConnectionProfile" || profile.learned || profile.authorization) {
+    return routes;
+  }
+  return routes.flatMap((route) =>
+    route !== paired ? [route] : origins.map((origin) => ({
+      target: paired.target,
+      profile: Option.some(new BearerConnectionProfile({
+        ...profile,
+        httpBaseUrl: origin + "/",
+        wsBaseUrl: origin.replace(/^https:/, "wss:") + "/",
+      })),
+    })),
+  );
 }
 
 export interface ReportedEndpoint {
