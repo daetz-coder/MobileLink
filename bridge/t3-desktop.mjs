@@ -281,6 +281,8 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       limit: 100,
       archived,
       sortKey: "updated_at",
+      // Omission limits the list to the daemon's current model provider.
+      modelProviders: [],
       ...(indexed ? { useStateDbOnly: true } : {}),
     });
     for (const t of page.data) {

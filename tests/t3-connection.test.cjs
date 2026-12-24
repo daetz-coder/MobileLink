@@ -6,6 +6,25 @@ const { serve } = require("@hono/node-server");
 const { Hono } = require("hono");
 const { WebSocket } = require("ws");
 
+test("the Codex catalog lists desktop threads across model providers", async () => {
+  const { shellSnapshot } = await import("../bridge/t3-desktop.mjs");
+  const desktop = {
+    async call(method, params) {
+      if (method !== "thread/list") return { data: [] };
+      const providers = params.modelProviders ?? ["openai"];
+      return { data: ["openai", "openai_https"].filter((provider) =>
+        providers.length === 0 || providers.includes(provider)
+      ).map((provider) => ({
+        id: provider, cwd: "/test", createdAt: 1, updatedAt: 1,
+      })) };
+    },
+  };
+  for (const archived of [false, true]) {
+    const snapshot = await shellSnapshot(desktop, archived, "model", undefined, { indexed: true });
+    assert.deepEqual(snapshot.threads.map((thread) => thread.id), ["openai", "openai_https"]);
+  }
+});
+
 test("a chat shell counts live Codex subagents without opening the parent", async () => {
   const { shellSnapshot } = await import("../bridge/t3-desktop.mjs");
   const thread = (id, status, parentThreadId) => ({
