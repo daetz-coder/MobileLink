@@ -126,7 +126,7 @@ const connectionGuides = {
   gemini: [
     msg("Sign in to Gemini on your Mac and keep one window open with the sidebar visible."),
     msg("Allow Accessibility access for the bridge in System Settings under Privacy & Security."),
-    msg("Choose Gemini Desktop in a new chat. Projects organize text chats without granting file access."),
+    msg("With the MobileLink Gemini Chrome extension, you can send text to verified chats while your Mac is locked. Other messages wait for unlock."),
   ],
   antigravity: [
     msg("On your Mac, open Antigravity or run agy in a project and sign in."),
@@ -158,7 +158,7 @@ function useConnectionStatusSections(): SettingsListSection[] {
       const guide = environmentId.startsWith("mobilecodex-") &&
         (driver === "codex" || driver === "claudeAgent" || driver === "antigravity" || driver === "gemini")
         ? driver === "gemini" && locale.startsWith("zh")
-          ? ["在 Mac 登录 Gemini，保留一个展开侧栏的窗口。", "在系统设置的「隐私与安全性 → 辅助功能」中允许桥接服务。", "新建任务时选择 Gemini Desktop。仅支持文字，项目用于归类，不授予文件访问权限。"]
+          ? ["在 Mac 登录 Gemini，保留一个展开侧栏的窗口。", "在系统设置的「隐私与安全性 → 辅助功能」中允许桥接服务。", "启用 MobileLink Gemini 扩展后，Mac 锁屏时仍可向已核对的对话发送文字。其他消息等解锁后发送。"]
           : connectionGuides[driver]
         : undefined;
       const label = resolveProviderInstanceDisplayName(provider);

@@ -23,7 +23,7 @@ import { DateTime, Option } from "effect";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -230,7 +230,9 @@ export function ThreadQueueControl({
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
-  const canSendNow = workflow?.canSendNow ?? false;
+  const locale = useLocale();
+  const waitingForUnlock = shell?.source.waitingForMacUnlock === true && queuedRuns.length > 0;
+  const canSendNow = !waitingForUnlock && (workflow?.canSendNow ?? false);
   const canSteer =
     (workflow?.canPromoteToSteer ?? false) ||
     (macQueue && workflow?.activeRun?.status === "running");
@@ -356,6 +358,13 @@ export function ThreadQueueControl({
         inline ? undefined : { paddingBottom: Math.max(insets.bottom, 16) + 8 }
       }
     >
+      {waitingForUnlock ? (
+        <Text className="py-2 text-sm text-foreground-muted" accessibilityLiveRegion="polite">
+          {locale.startsWith("zh")
+            ? "Mac 已锁屏。解锁后会按顺序自动发送，你仍可编辑或取消消息。"
+            : "Mac locked. Messages will send in order after unlock. You can still edit or remove them."}
+        </Text>
+      ) : null}
       {workflow?.isHeld && queuedRuns.length > 0 ? (
         <View
           className={
