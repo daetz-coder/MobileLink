@@ -104,7 +104,7 @@ import {
 } from "./lib/rootNavigation";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
-import "../global.css";
+import "./global.css";
 
 if (Platform.OS === "android") beginLaunch();
 markLaunch("app");

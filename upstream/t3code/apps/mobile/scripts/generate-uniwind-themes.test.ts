@@ -7,7 +7,7 @@ import { customThemeNames, renderUniwindThemesCSS } from "./generate-uniwind-the
 describe("generate mobile Uniwind themes", () => {
   it("gives every theme the same variables", () => {
     const css =
-      NodeFS.readFileSync(NodePath.resolve(import.meta.dirname, "../global.css"), "utf8") +
+      NodeFS.readFileSync(NodePath.resolve(import.meta.dirname, "../src/global.css"), "utf8") +
       renderUniwindThemesCSS();
     const themes = new Map<string, Map<string, string>>(
       ["light", "dark", ...customThemeNames].map((name) => [name, new Map()]),

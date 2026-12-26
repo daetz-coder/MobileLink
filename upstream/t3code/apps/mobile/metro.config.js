@@ -101,7 +101,8 @@ async function generateMobileThirdPartyLicenses() {
 module.exports = generateMobileThirdPartyLicenses().then(
   () =>
     withUniwindConfig(config, {
-      cssEntryFile: "./global.css",
+      // Uniwind scans the entire CSS directory recursively, including linked native build trees.
+      cssEntryFile: "./src/global.css",
       extraThemes,
       polyfills: { rem: 14 },
     }),

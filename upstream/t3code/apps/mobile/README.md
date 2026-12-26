@@ -30,6 +30,15 @@ Build and install a self-contained Release app that does not need Metro:
 corepack pnpm run ios:release
 ```
 
+For repeated builds with the same native dependencies, signing and app variant, reopen the
+existing iOS workspace and build in Xcode. The `ios:release` command regenerates the native
+project. When using `xcodebuild`, pass `-jobs 2` on a 16 GB Mac and reuse the DerivedData path.
+
+Release bundling defaults to one Metro worker and a 2048 MiB Node old-space limit. Override
+these with `MOBILELINK_METRO_WORKERS` and `MOBILELINK_NODE_HEAP_MB`. The Xcode Release
+phase reuses Metro's transform cache. Set `CI=0` in the Xcode build settings for a cold
+bundle. Expo's interactive CLI can still reset its cache during eager bundling.
+
 The Personal Team equivalent also needs a unique bundle identifier:
 
 ```bash
