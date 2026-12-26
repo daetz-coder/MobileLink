@@ -6,7 +6,7 @@ import zh from "./translations/zh.json";
 
 it.each([
   ["Recent", "最近"],
-  ["Cloud relay", "云中转"],
+  ["IP HTTPS", "IP 直连 HTTPS"],
   ["Private HTTPS", "私网 HTTPS"],
   ["SSH tunnel", "SSH 隧道"],
   ["New chat", "新建对话"],

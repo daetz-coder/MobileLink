@@ -25,23 +25,22 @@ import {
   sendsTokenInClear,
   upsertRoute,
   usableRoutes,
-  withRelayAlternate,
   routeHttpBaseUrl,
 } from "./routes.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
-function direct(id: string, httpBaseUrl: string): ConnectionRoute {
+function direct(id: string, httpBaseUrl: string, environmentId = ENVIRONMENT_ID): ConnectionRoute {
   return {
     target: new BearerConnectionTarget({
-      environmentId: ENVIRONMENT_ID,
+      environmentId,
       label: "Desk",
       connectionId: id,
     }),
     profile: Option.some(
       new BearerConnectionProfile({
         connectionId: id,
-        environmentId: ENVIRONMENT_ID,
+        environmentId,
         label: "Desk",
         httpBaseUrl,
         wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
@@ -476,27 +475,32 @@ describe("learned routes", () => {
   });
 });
 
-describe("paired relay failover", () => {
-  const ip = "https://192.0.2.1:33080";
-  const domain = "https://desk.example.com";
-  it("tries the IP first with the existing pairing in either migration direction", () => {
-    for (const route of [PUBLIC, direct("public", ip)]) {
-      const routes = withRelayAlternate([LAN, route, RELAY], ip, domain);
-      expect(routes.map(routeHttpBaseUrl)).toEqual([
-        "http://192.168.1.10:3773/", ip + "/", domain + "/", null,
-      ]);
-      expect(routes[1]!.target).toBe(route.target);
-      expect(routes[2]!.target).toBe(route.target);
-      expect(Option.getOrThrow(routes[1]!.profile)).toMatchObject({
-        wsBaseUrl: "wss://192.0.2.1:33080/",
-      });
-    }
+describe("MobileLink IP pairing", () => {
+  const id = EnvironmentId.make("mobilecodex-example");
+  const ip = direct("ip", "https://192.0.2.1:33080/", id);
+  const saved = { ...ip, enabled: true };
+  const reported = [{ httpBaseUrl: "https://desk.example.com/" }];
+
+  it("reopens exactly the paired HTTPS and WSS origin, including its port", () => {
+    const routes = usableRoutes(saved);
+    expect(routes.map(routeHttpBaseUrl)).toEqual(["https://192.0.2.1:33080/"]);
+    expect(Option.getOrThrow(routes[0]!.profile)).toMatchObject({
+      connectionId: "ip",
+      wsBaseUrl: "wss://192.0.2.1:33080/",
+    });
+    expect(mergeLearnedRoutes({ entry: saved, activeRoute: ip, reported, allowInsecure: true })).toBeNull();
   });
-  it("leaves unrelated, learned and separately paired routes alone", () => {
-    for (const routes of [[LAN], [learned("other", domain)], [PUBLIC, direct("ip", ip)],
-      [direct("path", domain + "/private/")]]) {
-      expect(withRelayAlternate(routes, ip, domain)).toBe(routes);
-    }
-    expect(withRelayAlternate([PUBLIC], "http://192.0.2.1", domain)).toEqual([PUBLIC]);
+
+  it("drops stale learned addresses but preserves independently paired routes", () => {
+    const explicit = direct("office", "https://desk.tail1234.ts.net/", id);
+    const stale = learned("stale", "https://desk.example.com/");
+    const entry = entryWithRoutes(saved, [stale, ip, explicit]);
+    expect(usableRoutes(entry)).toEqual([ip, explicit]);
+    expect(mergeLearnedRoutes({ entry, activeRoute: ip, reported, allowInsecure: true })).toEqual([ip, explicit]);
+  });
+
+  it("never substitutes an IP for a saved domain without pairing", () => {
+    const domain = direct("old", "https://desk.example.com/", id);
+    expect(usableRoutes({ ...domain, enabled: true })).toEqual([domain]);
   });
 });

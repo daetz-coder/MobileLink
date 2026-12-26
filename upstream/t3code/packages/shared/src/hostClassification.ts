@@ -12,6 +12,21 @@ const parseIpv4Address = (host: string): readonly number[] | null => {
     : null;
 };
 
+/** URL validates and normalizes IPv4 octets and bracketed IPv6 literals. */
+export function isHttpsIpAddress(address: string): boolean {
+  try {
+    const url = new URL(address);
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      (/^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) || url.hostname.startsWith("["))
+    );
+  } catch {
+    return false;
+  }
+}
+
 const parseIpv4MappedIpv6Address = (host: string): readonly number[] | null => {
   const normalized = normalizeHostname(host);
   if (!normalized.startsWith("::ffff:")) return null;

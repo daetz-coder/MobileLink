@@ -170,3 +170,35 @@ it("splits a pasted pairing link and preserves the code during address edits", (
     act(() => root.unmount());
   }
 });
+
+it("starts with an empty IP form and only submits the saved HTTPS origin", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.connectPress.mockReset().mockResolvedValue({ ok: true });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const connect = [...container.querySelectorAll("button")].find((b) => b.textContent === "Connect")!;
+    expect(address.value).toBe("");
+    expect(container.textContent).toContain("IP HTTPS");
+    const submit = async (value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, value);
+        address.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => connect.click());
+    };
+    await submit("https://old.example.com/#token=example");
+    expect(harness.connectPress).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Use an HTTPS IP address");
+    await submit("https://192.0.2.1:33080/#token=example");
+    expect(harness.connectPress).toHaveBeenCalledExactlyOnceWith(
+      "https://192.0.2.1:33080/#token=example",
+      undefined,
+    );
+  } finally {
+    act(() => root.unmount());
+  }
+});

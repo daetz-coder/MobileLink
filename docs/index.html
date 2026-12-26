@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="用 iPad、iPhone 或 Android 设备接续 Mac 上的对话，查看代码改动、审批命令，跟进多个 Agent 的进度。">
-  <title>MobileLink 2.6.2 · Mac 上的开发 Agent</title>
+  <title>MobileLink 2.6.3 · Mac 上的开发 Agent</title>
   <link rel="icon" type="image/svg+xml" href="showcase/icon.svg">
   <link rel="apple-touch-icon" href="showcase/icon.png">
   <style>
@@ -647,7 +647,7 @@
     <!-- Hero -->
     <section class="container hero">
       <img class="hero-icon" src="showcase/icon.svg" width="64" height="64" alt="MobileLink">
-      <p class="hero-kicker" data-i18n="hero_kicker">MobileLink 2.6.2 · 2026-12-26</p>
+      <p class="hero-kicker" data-i18n="hero_kicker">MobileLink 2.6.3 · 2026-12-26</p>
       <h1 data-i18n="hero_title">在手机和平板上继续 Mac 的工作</h1>
       <p class="hero-sub" data-i18n="hero_sub">用 iPad、iPhone 或 Android 设备接续 Mac 上的对话，查看代码改动、审批命令，跟进多个 Agent 的进度。</p>
       <div class="hero-cta">
@@ -702,7 +702,7 @@
                 <span class="dl-platform">Android · ARM64</span>
               </div>
               <h3 data-i18n="dl_android_t">Android 客户端</h3>
-              <p data-i18n="dl_android_d">已签名的 ARM64 测试安装包，直接下载安装，支持锁屏任务提醒与多线路切换。</p>
+              <p data-i18n="dl_android_d">已签名的 ARM64 测试安装包，直接下载安装，覆盖升级保留设备上的配对地址。</p>
             </div>
             <div class="dl-footer">
               <span class="file-name">MobileLink-android-arm64.apk</span>
@@ -823,8 +823,8 @@
 
           <article class="bento-tile wide">
             <div>
-              <h3 data-i18n="feat_2_t">多线路连接、通知与用量</h3>
-              <p data-i18n="feat_2_d">通过局域网、Tailscale、云中转或 SSH 隧道连接。分别刷新各引擎的额度，在简写和精确 Token 数之间切换。</p>
+              <h3 data-i18n="feat_2_t">IP 直连、通知与用量</h3>
+              <p data-i18n="feat_2_d">配对时保存 HTTPS 地址，重连时沿用同一个 IP。分别刷新各引擎的额度，在简写和精确 Token 数之间切换。</p>
             </div>
             <span class="bento-note" data-i18n="feat_2_n">审批与失败提醒 · 重连后去重</span>
           </article>
@@ -857,7 +857,7 @@
             <div>
               <span class="step-index">2</span>
               <h3 data-i18n="qs_2_t">安装手机端并选线路</h3>
-              <p data-i18n="qs_2_d">安装 Android APK，或用 Xcode 构建 iPhone 和 iPad 客户端，配置 Tailscale 私网 HTTPS、局域网或 SSH 隧道。</p>
+              <p data-i18n="qs_2_d">安装 Android APK，或用 Xcode 构建 iPhone 和 iPad 客户端。</p>
             </div>
             <div class="cmd-pill">
               <code>127.0.0.1:3773</code>
@@ -869,7 +869,7 @@
             <div>
               <span class="step-index">3</span>
               <h3 data-i18n="qs_3_t">输入配对码</h3>
-              <p data-i18n="qs_3_d">在手机「设置 → 管理环境」点 ＋，填入地址与 Mac 上的配对码即可开始使用。</p>
+              <p data-i18n="qs_3_d">在「设置 → 管理环境」点 ＋，选择「IP 直连 HTTPS」，填入 IP 地址、端口和 Mac 配对码。</p>
             </div>
             <div class="cmd-pill">
               <code>~/.mobilelink/pairing-key</code>
@@ -889,9 +889,23 @@
         </div>
 
         <div class="changelog-list">
+          <article class="release-card" id="v2-6-3">
+            <div class="release-meta">
+              <span class="release-badge latest">2.6.3</span>
+              <time class="release-date" datetime="2026-12-26">2026-12-26</time>
+            </div>
+            <div class="release-body">
+              <h3 data-i18n="cl_263_t">IP 直连 HTTPS</h3>
+              <ul class="release-points">
+                <li data-i18n="cl_263_p1">连接地址保存在设备上。公开版不预设私人中继，重连时沿用同一个 IP 和端口。</li>
+                <li data-i18n="cl_263_p2">如果原环境保存的是域名，请在该环境添加 IP 线路，确认连接成功后再移除旧域名。</li>
+              </ul>
+            </div>
+          </article>
+
           <article class="release-card" id="v2-6-2">
             <div class="release-meta">
-              <span class="release-badge latest">2.6.2</span>
+              <span class="release-badge">2.6.2</span>
               <time class="release-date" datetime="2026-12-26">2026-12-26</time>
             </div>
             <div class="release-body">
@@ -1124,7 +1138,7 @@
 
   <footer style="background: var(--bg);">
     <div class="container footer-inner">
-      <div>MobileLink · v2.6.2 (2026-12-26) · MIT License</div>
+      <div>MobileLink · v2.6.3 (2026-12-26) · MIT License</div>
       <div class="footer-links">
         <a href="https://github.com/daetz-coder/MobileLink">GitHub</a>
         <a href="https://github.com/daetz-coder/MobileLink/releases/latest">Releases</a>
@@ -1144,7 +1158,7 @@
           nav_changelog: "更新",
           nav_directory: "导航",
           nav_cta: "获取",
-          hero_kicker: "MobileLink 2.6.2 · 2026-12-26",
+          hero_kicker: "MobileLink 2.6.3 · 2026-12-26",
           hero_title: "在手机和平板上继续 Mac 的工作",
           hero_sub: "用 iPad、iPhone 或 Android 设备接续 Mac 上的对话，查看代码改动、审批命令，跟进多个 Agent 的进度。",
           hero_btn_dl: "下载安装包",
@@ -1153,6 +1167,9 @@
           iphone_label: "iPhone · 继续对话",
           demo_note: "使用虚构项目在 Apple 模拟器中截图。点击图片可查看原图。",
           android_demo: "Android 界面预览",
+          cl_263_t: "IP 直连 HTTPS",
+          cl_263_p1: "连接地址保存在设备上。公开版不预设私人中继，重连时沿用同一个 IP 和端口。",
+          cl_263_p2: "如果原环境保存的是域名，请在该环境添加 IP 线路，确认连接成功后再移除旧域名。",
           cl_262_t: "iPad 启动修复与高清图标",
           cl_262_p1: "修复部分 iOS 安装包缺少 React 动态库导致的启动闪退。个人签名构建关闭远程推送和分享扩展。",
           cl_262_p2: "加宽图标交叠处的间隙，更新桌面图标和启动画面。官网新增 iPad 分栏和 iPhone 对话演示。",
@@ -1162,7 +1179,7 @@
           dl_title: "选择你的版本",
           dl_sub: "从 GitHub Releases 下载 Mac Bridge 和 Android 安装包。iPhone 和 iPad 需使用 Xcode 构建。",
           dl_android_t: "Android 客户端",
-          dl_android_d: "已签名的 ARM64 测试安装包，直接下载安装，支持锁屏任务提醒与多线路切换。",
+          dl_android_d: "已签名的 ARM64 测试安装包，直接下载安装，覆盖升级保留设备上的配对地址。",
           dl_mac_t: "Mac 桥接服务",
           dl_mac_d: "可运行一键安装脚本，或解压后安装；单文件精简打包无需 npm install，默认监听本地 127.0.0.1:3773。",
           dl_ios_t: "iPhone 与 iPad",
@@ -1185,17 +1202,17 @@
           feat_1_t: "离线历史、代码差异与跨 Agent 复核",
           feat_1_d: "手机端离线查看已加载历史与项目内消息搜索；任务完成后直接查看 Git 差异、测试记录与审查结果，一键带着原分支与报告交给另一个 Agent 复核。",
           feat_1_n: "离线搜索 · 增量流式同步",
-          feat_2_t: "多线路连接、通知与用量",
-          feat_2_d: "通过局域网、Tailscale、云中转或 SSH 隧道连接。分别刷新各引擎的额度，在简写和精确 Token 数之间切换。",
+          feat_2_t: "IP 直连、通知与用量",
+          feat_2_d: "配对时保存 HTTPS 地址，重连时沿用同一个 IP。分别刷新各引擎的额度，在简写和精确 Token 数之间切换。",
           feat_2_n: "审批与失败提醒 · 重连后去重",
           qs_title: "三步连上你的 Mac",
           qs_sub: "保持 Mac 登录、唤醒并在线即可。",
           qs_1_t: "启动 Mac 桥接服务",
           qs_1_d: "运行一键安装脚本（或解压桥接包后运行 install-mac.sh；源码安装用 bash tools/install-mac.sh）。",
           qs_2_t: "安装手机端并选线路",
-          qs_2_d: "安装 Android APK，或用 Xcode 构建 iPhone 和 iPad 客户端，配置 Tailscale 私网 HTTPS、局域网或 SSH 隧道。",
+          qs_2_d: "安装 Android APK，或用 Xcode 构建 iPhone 和 iPad 客户端。",
           qs_3_t: "输入配对码",
-          qs_3_d: "在手机「设置 → 管理环境」点 ＋，填入地址与 Mac 上的配对码即可开始使用。",
+          qs_3_d: "在「设置 → 管理环境」点 ＋，选择「IP 直连 HTTPS」，填入 IP 地址、端口和 Mac 配对码。",
           cl_title: "更新记录",
           cl_sub: "查看每个版本的变化和升级说明。",
           cl_261_badge: "2.6.1",
@@ -1272,7 +1289,7 @@
           nav_changelog: "Updates",
           nav_directory: "Directory",
           nav_cta: "Get",
-          hero_kicker: "MobileLink 2.6.2 · Dec 26, 2026",
+          hero_kicker: "MobileLink 2.6.3 · Dec 26, 2026",
           hero_title: "Take your Mac projects with you",
           hero_sub: "Continue a conversation, review code changes and approve commands from your iPad, iPhone or Android device.",
           hero_btn_dl: "Download",
@@ -1281,6 +1298,9 @@
           iphone_label: "iPhone · Conversation",
           demo_note: "Captured in Apple simulators with fictional projects. Select an image for the full resolution.",
           android_demo: "Android preview",
+          cl_263_t: "Connect to an IP over HTTPS",
+          cl_263_p1: "The public app stores the address on your device and reconnects to the same IP and port. It has no preset relay.",
+          cl_263_p2: "To move from a domain, add the IP route to your existing environment. Verify the connection before removing the old domain.",
           cl_262_t: "iPad launch fix and sharper icons",
           cl_262_p1: "Fixed a crash on launch when an iOS build lacked the React framework. Personal Team builds disable remote push and the share extension.",
           cl_262_p2: "Wider gaps keep the two devices distinct at small icon sizes. See the new iPad and iPhone examples above.",
@@ -1290,7 +1310,7 @@
           dl_title: "Choose your download",
           dl_sub: "Get Mac Bridge and the Android APK from GitHub Releases. Build the iPhone and iPad app with Xcode.",
           dl_android_t: "Android Client",
-          dl_android_d: "Signed ARM64 test APK for direct installation, with lock-screen task alerts and route switching.",
+          dl_android_d: "Signed ARM64 test APK for direct installation, with the pairing address saved on your device.",
           dl_mac_t: "Mac Bridge",
           dl_mac_d: "Run the one-line installer or extract the lightweight single-file bundle (Node.js 24, no npm install). Listens on 127.0.0.1:3773.",
           dl_ios_t: "iPhone & iPad",
@@ -1314,16 +1334,16 @@
           feat_1_d: "Read cached history and search project messages offline; inspect changed files, test results, and review summaries on your phone, then pass the branch to another agent.",
           feat_1_n: "Offline search · Incremental streaming",
           feat_2_t: "Connections, alerts, and usage",
-          feat_2_d: "Connect over LAN, Tailscale, a cloud relay, or SSH. Refresh each provider’s limits independently and switch between compact and exact token counts.",
+          feat_2_d: "Save your HTTPS address when pairing and reconnect to the same IP. Refresh each provider’s limits independently and switch between compact and exact token counts.",
           feat_2_n: "Approval and failure alerts · Fewer duplicate notifications",
           qs_title: "Connect in three steps",
           qs_sub: "Keep your Mac signed in, awake, and online.",
           qs_1_t: "Start the Mac bridge",
           qs_1_d: "Run the one-line installer, or extract the bridge package and run install-mac.sh (bash tools/install-mac.sh from source).",
           qs_2_t: "Install app & pick a route",
-          qs_2_d: "Install the Android APK or build for iPhone and iPad with Xcode. Set up Tailscale HTTPS, LAN, or an SSH tunnel.",
+          qs_2_d: "Install the Android APK or build for iPhone and iPad with Xcode.",
           qs_3_t: "Enter pairing key",
-          qs_3_d: "Open Settings → Environments → + on your phone and enter the address and pairing key.",
+          qs_3_d: "Open Settings → Environments → + and select IP HTTPS. Enter your IP address, port and Mac pairing key.",
           cl_title: "Release notes",
           cl_sub: "See what changed and how to upgrade.",
           cl_261_badge: "2.6.1",
@@ -1421,7 +1441,7 @@
 
       function applyLanguage(lang) {
         currentLang = lang;
-        document.title = lang === "zh" ? "MobileLink 2.6.2 · Mac 上的开发 Agent" : "MobileLink 2.6.2 · Mac coding agents";
+        document.title = lang === "zh" ? "MobileLink 2.6.3 · Mac 上的开发 Agent" : "MobileLink 2.6.3 · Mac coding agents";
         document.querySelector('meta[name="description"]').content = i18n[lang].hero_sub;
         document.documentElement.lang = lang === "zh" ? "zh-Hans" : "en";
         langToggle.textContent = lang === "zh" ? "English" : "中文";

@@ -14,9 +14,6 @@ gradle.projectsEvaluated {
             include '*/src/**/*.ts', '*/src/**/*.tsx', '*/src/**/*.js', '*/package.json'
         })
         inputs.files(app.fileTree(mobile) { include '.env', '.env.local', '.env.production', '.env.production.local' })
-        ['EXPO_PUBLIC_MOBILELINK_RELAY_URL', 'EXPO_PUBLIC_MOBILELINK_RELAY_ALTERNATE'].each { key ->
-            inputs.property(key, System.getenv(key) ?: '')
-        }
     }
     app.tasks.register('mobileLinkRuntimeInventory') {
         doLast {
