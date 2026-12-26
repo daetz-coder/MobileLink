@@ -57,6 +57,40 @@ it("keeps a new run from producing an intermediate project-completion notice", (
   expect(observe(finished, START + 7_000).notices.map(({ kind }) => kind)).toEqual(["stopped"]);
 });
 
+it("does not replay a completion across a disconnect or an empty reconnect snapshot", () => {
+  const observe = createTaskNotificationTracker(START);
+  const done = shell("A", "completed");
+  observe([done], START + 1);
+  expect(observe([done], START + 3_001).notices).toHaveLength(1);
+  observe([{ ...done, connectionPhase: "offline" }], START + 4_000);
+  observe([], START + 5_000);
+  expect(observe([done], START + 6_000)).toEqual({ notices: [], nextCheck: null });
+});
+
+it("replaces a failed result when the same chat succeeds on retry before the alert", () => {
+  const observe = createTaskNotificationTracker(START);
+  observe([shell("A", "failed")], START + 1);
+  const retry = (status: "running" | "completed") => {
+    const row = shell("A", status, 2_000);
+    return { ...row, latestRun: { ...row.latestRun!, runId: RunId.make("retry") } };
+  };
+  observe([retry("running")], START + 1_000);
+  observe([retry("completed")], START + 2_000);
+  expect(observe([retry("completed")], START + 5_000).notices.map((n) => n.kind)).toEqual([
+    "completed",
+  ]);
+});
+
+it("drops archived outcomes without losing other results from the same project", () => {
+  const observe = createTaskNotificationTracker(START);
+  const failed = shell("A", "failed");
+  const done = shell("B", "completed");
+  observe([failed, done], START + 1);
+  const rows = [{ ...failed, archivedAt: iso(2) }, done];
+  observe(rows, START + 2);
+  expect(observe(rows, START + 3_002).notices).toEqual([{ kind: "completed", thread: done }]);
+});
+
 it("holds the project result while awaited background work is still attached", () => {
   const observe = createTaskNotificationTracker(START);
   const done = shell("A", "completed");
@@ -87,6 +121,8 @@ it("alerts once per genuine approval or user choice while the project keeps runn
   const approval = awaiting("approval", "command");
   expect(observe([approval], START + 1).notices.map(({ kind }) => kind)).toEqual(["approval"]);
   expect(observe([{ ...approval, updatedAt: iso(2) }], START + 2).notices).toEqual([]);
+  observe([], START + 3);
+  expect(observe([approval], START + 4).notices).toEqual([]);
   expect(observe([awaiting("auth", "auth_refresh")], START + 3).notices).toEqual([]);
   expect(
     observe([awaiting("question", "user_input")], START + 4).notices.map(({ kind }) => kind),

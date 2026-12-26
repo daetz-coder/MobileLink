@@ -68,79 +68,96 @@ function hasUnfinishedWork(thread: EnvironmentThreadShell, outcome: Terminal | n
 }
 
 export function createTaskNotificationTracker(startedAt: number) {
-  const observed = new Map<
-    string,
-    { run: string | undefined; terminal: Terminal | null; attention: string | null }
-  >();
-  const projects = new Map<
-    string,
-    {
-      kind: Terminal;
-      thread: EnvironmentThreadShell;
-      quietSince: number | null;
-    }
-  >();
+  type Observation = {
+    run: string | undefined;
+    terminal: Terminal | null;
+    attention: string | null;
+    pending: boolean;
+  };
+  const observed = new Map<string, Observation>();
+  const quietSince = new Map<string, number>();
+  let largestCatalog = 0;
 
   return (threads: readonly EnvironmentThreadShell[], now: number) => {
     const notices: TaskNotice[] = [];
-    const online = new Set<string>();
     const busy = new Set<string>();
-    const activeKeys = new Set<string>();
+    const projects = new Map<string, { notice: TaskNotice & { kind: Terminal }; rows: Observation[] }>();
     for (const thread of threads) {
-      if (thread.connectionPhase !== "connected" || thread.archivedAt || thread.deletedAt) continue;
-      const project = scopedProjectKey(thread.environmentId, thread.projectId);
-      online.add(project);
-      const terminal = terminalKind(thread);
-      const attention = isListedThreadLineage(thread.lineage) ? attentionFor(thread) : null;
-      if (attention || hasUnfinishedWork(thread, terminal)) busy.add(project);
-      if (!isListedThreadLineage(thread.lineage)) continue;
-
       const key = scopedThreadKey(thread.environmentId, thread.id);
-      activeKeys.add(key);
+      if (thread.archivedAt || thread.deletedAt) {
+        observed.delete(key);
+        continue;
+      }
+      if (thread.connectionPhase !== "connected") continue;
+      const project = scopedProjectKey(thread.environmentId, thread.projectId);
+      const terminal = terminalKind(thread);
+      const listed = isListedThreadLineage(thread.lineage);
+      const attention = listed ? attentionFor(thread) : null;
+      if (attention || hasUnfinishedWork(thread, terminal)) busy.add(project);
+      if (!listed) continue;
+
       const previous = observed.get(key);
       const run = thread.latestRun;
-      observed.set(key, { run: run?.runId, terminal, attention: attention?.key ?? null });
+      const sameRun = previous !== undefined && previous.run === run?.runId;
+      const row: Observation = {
+        run: run?.runId,
+        terminal,
+        attention: attention?.key ?? null,
+        pending: false,
+      };
+      observed.set(key, row);
       if (
         attention &&
-        attention.key !== previous?.attention &&
+        (attention.key !== previous?.attention || !sameRun) &&
         (previous || attention.at > startedAt)
       ) {
         notices.push({ kind: attention.kind, thread });
       }
-      const endedAt = Date.parse(run?.completedAt ?? run?.startedAt ?? run?.requestedAt ?? "");
-      const observedEnding = previous?.run === run?.runId && previous?.terminal === null;
-      if (
-        !terminal ||
-        !run ||
-        (previous?.run === run.runId && previous.terminal !== null) ||
-        !(observedEnding || endedAt > startedAt)
-      )
-        continue;
+      if (!terminal || !run) continue;
+      if (sameRun && previous.terminal === terminal) {
+        if (!previous.pending) continue;
+      } else {
+        const endedAt = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
+        if (!sameRun && !(endedAt > startedAt)) continue;
+        quietSince.delete(project);
+      }
 
+      // Recompute the winner from current runs: a retry can replace a failure before delivery.
+      row.pending = true;
       const pending = projects.get(project);
-      if (!pending || TERMINAL_PRIORITY[terminal] >= TERMINAL_PRIORITY[pending.kind]) {
-        projects.set(project, { kind: terminal, thread, quietSince: null });
+      if (!pending) {
+        projects.set(project, { notice: { kind: terminal, thread }, rows: [row] });
       } else {
-        pending.quietSince = null;
+        pending.rows.push(row);
+        if (TERMINAL_PRIORITY[terminal] >= TERMINAL_PRIORITY[pending.notice.kind]) {
+          pending.notice = { kind: terminal, thread };
+        }
       }
     }
 
-    for (const key of observed.keys()) {
-      if (!activeKeys.has(key)) observed.delete(key);
+    // A reconnect can temporarily remove every shell. Retain recent identities across that gap.
+    largestCatalog = Math.max(largestCatalog, threads.length);
+    if (observed.size > largestCatalog + 512) {
+      const present = new Set(threads.map((thread) => scopedThreadKey(thread.environmentId, thread.id)));
+      for (const key of observed.keys()) {
+        if (!present.has(key)) observed.delete(key);
+        if (observed.size <= largestCatalog) break;
+      }
     }
-
+    for (const project of quietSince.keys()) {
+      if (!projects.has(project) || busy.has(project)) quietSince.delete(project);
+    }
     let nextCheck: number | null = null;
-    for (const [key, pending] of projects) {
-      if (!online.has(key) || busy.has(key)) {
-        pending.quietSince = null;
-        continue;
-      }
-      pending.quietSince ??= now;
-      const notifyAt = pending.quietSince + PROJECT_SETTLE_MS;
+    for (const [project, pending] of projects) {
+      if (busy.has(project)) continue;
+      const since = quietSince.get(project) ?? now;
+      const notifyAt = since + PROJECT_SETTLE_MS;
       if (notifyAt <= now) {
-        notices.push({ kind: pending.kind, thread: pending.thread });
-        projects.delete(key);
+        notices.push(pending.notice);
+        for (const row of pending.rows) row.pending = false;
+        quietSince.delete(project);
       } else {
+        quietSince.set(project, since);
         nextCheck = Math.min(nextCheck ?? notifyAt, notifyAt);
       }
     }
