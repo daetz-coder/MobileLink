@@ -45,8 +45,8 @@ export const mobilelinkMarkPaths = {
   // Icon Composer needs an explicit flat layer. With a plain PNG iPadOS adds glass to the strokes.
   const composer = path.join(assets, "app-icon.icon");
   await fs.mkdir(path.join(composer, "Assets"), { recursive: true });
-  const vector = layer.replace('width="64" height="64"', 'width="1024" height="1024"');
-  await fs.writeFile(path.join(composer, "Assets/mobilelink.svg"), vector);
+  // iPadOS clips SVG strokes at the path bounds. Render the full canvas before composition.
+  await fs.copyFile(path.join(assets, "icon.png"), path.join(composer, "Assets/mobilelink.png"));
   if (!existsSync(ios)) return;
   await fs.cp(composer, path.join(ios, "app-icon.icon"), { recursive: true });
   const splashSet = path.join(ios, "Images.xcassets/SplashScreenLogo.imageset");
