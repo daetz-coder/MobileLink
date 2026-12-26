@@ -114,7 +114,7 @@ const config: ExpoConfig = {
   slug: "mobilelink",
   platforms: ["ios", "android"],
   scheme: [...variant.scheme],
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.1",
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.2",
   orientation: "portrait",
   icon: appIcon,
   userInterfaceStyle: "automatic",
@@ -128,7 +128,7 @@ const config: ExpoConfig = {
     },
   },
   ios: {
-    icon: appIcon,
+    icon: "./assets/mobilelink/app-icon.icon",
     buildNumber: "2",
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
@@ -233,6 +233,7 @@ const config: ExpoConfig = {
       "expo-notifications",
       {
         icon: monochromeIcon,
+        enableRemoteNotifications: !isIosPersonalTeamBuild,
         color: notificationColor,
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
@@ -291,6 +292,8 @@ const config: ExpoConfig = {
         },
         ios: {
           deploymentTarget: "18.0",
+          // Precompiled Expo modules require React.framework even when CocoaPods falls back to static RN.
+          usePrecompiledModules: false,
           // AppCheckCore 11.3+ includes Swift and needs module maps for these Objective-C dependencies.
           extraPods: [
             { name: "GoogleUtilities", modular_headers: true },

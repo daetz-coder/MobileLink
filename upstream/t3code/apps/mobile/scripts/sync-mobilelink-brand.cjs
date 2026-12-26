@@ -1,5 +1,6 @@
 // Regenerate the in-app vector and platform assets from the MobileLink mark.
 const fs = require("node:fs/promises");
+const { existsSync } = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const { launchScene, markPaths } = require("../plugins/mobilelink-mark.cjs");
@@ -23,19 +24,31 @@ export const mobilelinkMarkPaths = {
 } as const;
 `,
   );
-  const layer = source.replace(/<path id="tile"[^>]*\/>/, "");
+  const layer = source.replace(/\s*<path id="tile"[^>]*\/>/, "");
   const paddedLayer = layer.replace('viewBox="0 0 64 64"', 'viewBox="-6 -6 76 76"');
   const opaque = source.replace(/<path id="tile"([^>]+)\/>/, '<rect width="64" height="64" fill="#FFFFFF"/>');
   async function png(svg, size, file) {
-    await sharp(Buffer.from(svg), { density: 72 * size / 64 }).resize(size, size).png().toFile(file);
+    const width = Number(svg.match(/<svg[^>]+width="(\d+)"/)[1]);
+    const render = sharp(Buffer.from(svg), { density: 72 * size / width });
+    if (svg === opaque) render.removeAlpha();
+    await render.png().toFile(file);
   }
   await png(opaque, 1024, path.join(assets, "icon.png"));
   await png(paddedLayer, 1024, path.join(assets, "foreground.png"));
   await png(paddedLayer.replace(/stroke="#191919"/g, 'stroke="#FFFFFF"'), 1024, path.join(assets, "monochrome.png"));
   await png(launchScene(false), 900, path.join(assets, "splash.png"));
   await png(launchScene(true), 900, path.join(assets, "splash-dark.png"));
-  await png(source, 128, path.resolve(app, "../../../../docs/showcase/icon.png"));
-  await png(opaque, 1024, path.join(ios, "app-icon.icon/Assets/mobilelink.png"));
+  const docs = path.resolve(app, "../../../../docs/showcase");
+  await fs.mkdir(docs, { recursive: true });
+  await fs.writeFile(path.join(docs, "icon.svg"), source);
+  await png(source, 512, path.join(docs, "icon.png"));
+  // Icon Composer needs an explicit flat layer. With a plain PNG iPadOS adds glass to the strokes.
+  const composer = path.join(assets, "app-icon.icon");
+  await fs.mkdir(path.join(composer, "Assets"), { recursive: true });
+  const vector = layer.replace('width="64" height="64"', 'width="1024" height="1024"');
+  await fs.writeFile(path.join(composer, "Assets/mobilelink.svg"), vector);
+  if (!existsSync(ios)) return;
+  await fs.cp(composer, path.join(ios, "app-icon.icon"), { recursive: true });
   const splashSet = path.join(ios, "Images.xcassets/SplashScreenLogo.imageset");
   for (const scale of [1, 2, 3]) {
     const suffix = scale === 1 ? "" : `@${scale}x`;

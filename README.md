@@ -1,12 +1,12 @@
 <div align="center">
-  <img src="docs/showcase/icon.png" width="84" height="84" alt="MobileLink icon">
+  <img src="docs/showcase/icon.svg" width="84" height="84" alt="MobileLink icon">
   <h1>MobileLink</h1>
-  <p><strong>Continue your Mac coding agent sessions, queues, and code reviews from your phone.</strong></p>
+  <p><strong>Continue your Mac coding agent sessions, queues, and code reviews from your iPad, iPhone or Android device.</strong></p>
   <p><strong>English</strong> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a></p>
   <p>
     <a href="https://github.com/daetz-coder/MobileLink/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?include_prereleases&labelColor=263d33"></a>
     <a href="#quick-start"><img alt="Host macOS" src="https://img.shields.io/badge/macOS-Node%2022%2B-dde8da?labelColor=263d33"></a>
-    <a href="#quick-start"><img alt="Mobile clients" src="https://img.shields.io/badge/Mobile-Android%20%7C%20iOS-dde8da?labelColor=263d33"></a>
+    <a href="#quick-start"><img alt="Mobile clients" src="https://img.shields.io/badge/Mobile-Android%20%7C%20iPhone%20%7C%20iPad-dde8da?labelColor=263d33"></a>
     <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-e8d9c8?labelColor=54463a"></a>
     <a href="#contributing"><img alt="Issues and PRs" src="https://img.shields.io/badge/Issues%20%26%20PRs-Welcome-dce7ee?labelColor=334a60"></a>
   </p>
@@ -19,19 +19,24 @@
   </p>
 </div>
 
-MobileLink bridges your Mac's local coding agents to a native mobile client. Your source code, model credentials, and tool execution stay on your Mac; your phone connects directly over an encrypted route you control to monitor progress, edit queued instructions, approve actions, and review diffs on the go.
+MobileLink bridges your Mac's local coding agents to a native mobile client. Your source code, model credentials, and tool execution stay on your Mac; your mobile device connects directly over an encrypted route you control to monitor progress, edit queued instructions, approve actions, and review diffs on the go.
 
-## What's new in 2.6.1
+## What's new in 2.6.2
 
-Update the Mac bridge first, then install the mobile update over your existing app to keep your pairing. In **New chat**, select **Codex, Claude Code, or Antigravity**, open **Runtime** to choose permissions, then pick a model and reasoning effort. You can also change permissions in an existing chat.
+Fixed a launch crash in iOS builds that lacked the React framework and refreshed the app icon and launch screen. Use Xcode on a Mac to build for iOS 18 or iPadOS 18 and later. Personal Team builds omit remote push and the share extension.
 
-- **Codex** now accepts permission changes from the phone. **Claude Code** reads models and reasoning levels from the CLI on your Mac.
-- **Antigravity** starts new mobile chats in Supervised mode. Existing IDE chats follow the desktop until you choose a mode, which routes subsequent turns through ACP.
-- **Full access** lets an agent run commands and edit files without asking each time. Choose **Supervised** to review approval requests yourself.
-
-[Compare permissions (Chinese)](docs/setup.md#模型与权限) · [Changelog (Chinese)](CHANGELOG.md#2026-12-26)
+[iPhone and iPad build guide](upstream/t3code/apps/mobile/README.md) · [Model permissions (Chinese)](docs/setup.md#模型与权限) · [Changelog (Chinese)](CHANGELOG.md#2026-12-26)
 
 ## Screenshots
+
+View projects beside a chat on iPad or read code in the chat on iPhone. These two screenshots use fictional projects in Apple simulators.
+
+<p align="center">
+  <a href="docs/showcase/screenshots/ipad.png"><img src="docs/showcase/screenshots/ipad.png" width="68%" alt="iPad · acme-api"></a>
+  <a href="docs/showcase/screenshots/iphone.png"><img src="docs/showcase/screenshots/iphone.png" width="21%" alt="iPhone · acme-api"></a>
+</p>
+
+### Android
 
 | Chats | Recent | Settings |
 | --- | --- | --- |

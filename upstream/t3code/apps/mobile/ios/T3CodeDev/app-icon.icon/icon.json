@@ -7,10 +7,19 @@
       "layers": [
         {
           "glass": false,
-          "image-name": "mobilelink.png",
+          "image-name": "mobilelink.svg",
           "name": "MobileLink"
         }
-      ]
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
     }
   ],
   "supported-platforms": {

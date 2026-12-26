@@ -4,6 +4,13 @@
 
 ## 2026-12-26
 
+**2.6.2 · iPad 启动修复与高清图标**
+
+- 修复 iOS 安装包因缺少 React 动态库导致的启动闪退。个人团队签名构建不启用远程推送和系统分享扩展。
+- 调整 MobileLink 图标的线条和交叠间距。iOS 使用 Icon Composer 的 SVG 图层，Android 自适应图标和网页使用同一份矢量图形。
+- 官网新增 [iPad 分栏对话](docs/showcase/screenshots/ipad.png) 和 [iPhone 对话](docs/showcase/screenshots/iphone.png) 演示。截图来自使用虚构数据的 Apple 模拟器。
+- Mac Bridge 向已配对的客户端报告已安装版本，方便核对升级结果。
+
 **2.6.1 · 对话权限、模型选择与发送队列**
 
 请先升级 Mac Bridge，再更新手机 App。沿用原来的地址和配对码即可。[模型与权限设置](docs/setup.md#模型与权限)

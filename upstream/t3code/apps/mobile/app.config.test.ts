@@ -41,6 +41,8 @@ it.each([
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
+  expect(config.ios?.supportsTablet).toBe(true);
+  expect(config.ios?.icon).toBe("./assets/mobilelink/app-icon.icon");
   expect(config.ios?.associatedDomains).toBeUndefined();
   expect(config.ios?.appleTeamId).toBeUndefined();
   expect(config.updates).toBeUndefined();
@@ -49,11 +51,19 @@ it.each([
   expect(config.android?.intentFilters).toBeUndefined();
 });
 
-it("keeps the personal-team keychain group on the custom bundle id", async () => {
+it("keeps the personal-team keychain group and omits push entitlements", async () => {
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.t3code");
   const config = await loadConfig("development");
   expect(config.ios?.bundleIdentifier).toBe("com.example.t3code");
+  expect(config.plugins).toContainEqual([
+    "expo-notifications",
+    expect.objectContaining({ enableRemoteNotifications: false }),
+  ]);
+  expect(config.plugins).toContainEqual([
+    "expo-build-properties",
+    expect.objectContaining({ ios: expect.objectContaining({ usePrecompiledModules: false }) }),
+  ]);
   expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual([
     "$(AppIdentifierPrefix)com.example.t3code",
   ]);

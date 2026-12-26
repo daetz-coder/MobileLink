@@ -1,12 +1,12 @@
 <div align="center">
-  <img src="docs/showcase/icon.png" width="84" height="84" alt="MobileLink 图标">
+  <img src="docs/showcase/icon.svg" width="84" height="84" alt="MobileLink 图标">
   <h1>MobileLink</h1>
-  <p><strong>在手机上接续 Mac 上的多个开发 Agent 会话、待办队列与代码审阅。</strong></p>
+  <p><strong>在 iPad、iPhone 或 Android 设备上接续 Mac 上的开发会话，管理队列和审阅代码。</strong></p>
   <p><a href="README.md" lang="en">English</a> · <strong>简体中文</strong></p>
   <p>
     <a href="https://github.com/daetz-coder/MobileLink/releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/daetz-coder/MobileLink?include_prereleases&labelColor=263d33"></a>
     <a href="#快速开始"><img alt="Mac 宿主环境" src="https://img.shields.io/badge/macOS-Node%2022%2B-dde8da?labelColor=263d33"></a>
-    <a href="#快速开始"><img alt="移动端" src="https://img.shields.io/badge/Mobile-Android%20%7C%20iOS-dde8da?labelColor=263d33"></a>
+    <a href="#快速开始"><img alt="移动端" src="https://img.shields.io/badge/Mobile-Android%20%7C%20iPhone%20%7C%20iPad-dde8da?labelColor=263d33"></a>
     <a href="LICENSE"><img alt="MIT 许可" src="https://img.shields.io/badge/License-MIT-e8d9c8?labelColor=54463a"></a>
     <a href="#参与贡献"><img alt="问题反馈与 PR" src="https://img.shields.io/badge/Issues%20%26%20PRs-Welcome-dce7ee?labelColor=334a60"></a>
   </p>
@@ -19,19 +19,24 @@
   </p>
 </div>
 
-MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生手机客户端。源码、模型登录态与工具执行全部保留在你的 Mac 上；手机通过你可控的加密链路直连 Mac，随时查看进度、编辑排队指令、处理审批并审阅代码差异。
+MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生移动客户端。源码、模型登录态与工具执行全部保留在你的 Mac 上；移动设备通过你可控的加密链路直连 Mac，随时查看进度、编辑排队指令、处理审批并审阅代码差异。
 
-## 2.6.1 更新
+## 2.6.2 更新
 
-先升级 Mac Bridge，再覆盖安装手机 App，可沿用原有配对。在「新建对话」选择 **Codex、Claude Code 或 Antigravity**，打开「运行环境」设置权限，再选择模型和推理强度。已有对话也可在对话设置中切换权限。
+修复部分 iOS 安装包缺少 React 动态库导致的启动闪退，更新应用图标与启动画面。iPhone 和 iPad 支持 iOS / iPadOS 18 及以上系统，需通过 Xcode 自行签名安装。免费个人签名不含远程推送和系统分享扩展。
 
-- **Codex** 修复了切换权限时直接报错的问题。**Claude Code** 从本机 CLI 获取模型与推理档位。
-- **Antigravity** 新建对话默认「需审批」。已有 IDE 对话可沿用桌面设置，明确选择权限后通过 ACP 续聊。
-- **完全访问** 允许 Agent 不经逐次确认执行命令和修改文件。若需要逐次处理审批，请主动选择「需审批」。
-
-[对照四档权限](docs/setup.md#模型与权限) · [完整更新记录](CHANGELOG.md#2026-12-26)
+[构建与配对](docs/setup.md#iphone-和-ipad) · [模型与权限](docs/setup.md#模型与权限) · [更新记录](CHANGELOG.md#2026-12-26)
 
 ## 界面预览
+
+iPad 宽屏可并排查看项目和对话，iPhone 可在对话中查看代码。以下两张截图使用虚构项目，在 Apple 模拟器中采集。
+
+<p align="center">
+  <a href="docs/showcase/screenshots/ipad.png"><img src="docs/showcase/screenshots/ipad.png" width="68%" alt="iPad · acme-api"></a>
+  <a href="docs/showcase/screenshots/iphone.png"><img src="docs/showcase/screenshots/iphone.png" width="21%" alt="iPhone · acme-api"></a>
+</p>
+
+### Android
 
 | 会话列表（Chats） | 最近任务（Recent） | 设置（Settings） |
 | --- | --- | --- |

@@ -1,6 +1,8 @@
 # MobileLink
 
-Use the Expo development client with the native modules in this workspace.
+MobileLink supports iPhone and iPad on iOS or iPadOS 18 and later. Use Xcode on a Mac and run `npm run deps` at the repository root before building from this directory. Keep the same signing team and bundle identifier when upgrading to retain your pairing.
+
+For Personal Team builds, use the Release command below with the device connected and unlocked. If you previously built with precompiled Expo modules, regenerate the native project and reinstall Pods before rebuilding. The generated Pod settings must disable `EXPO_USE_PRECOMPILED_MODULES` so that the app can launch with statically linked React Native.
 
 Build and run the local iOS dev client:
 
