@@ -12,7 +12,7 @@ export function createRpcSocket(host) {
   const {
     openDesktop, requestSources, bridgeFor, isBridgeThread, readUsage, usageError,
     refreshUsageAccounts, models, invalidateModels, claude, antigravity, gemini,
-    claudeProvider, withUsageLimits, privateEndpoints, knownWorkspace,
+    withUsageLimits, privateEndpoints, knownWorkspace,
     signedAssets, uploads, pins, visits, queue, withCodexModelSettings, threadSearch, catalog,
     readCatalog, catalogWatchers, refreshCatalogWatchers, detailWatchers, configWatchers, refreshRequestWatchers,
     detailVersions, detailHash, detailFingerprint, rememberDetail,
@@ -91,6 +91,7 @@ export function createRpcSocket(host) {
     function connectDesktop() {
       const source = requests;
       const connection = openDesktop((event) => {
+        if (event.method === "thread/settings/updated") catalog.invalidate?.();
         if (event.method === "thread/queue/changed") {
           queue?.invalidate?.(event.params?.threadId);
         }
@@ -332,6 +333,8 @@ export function createRpcSocket(host) {
         const { id, tag, payload } = r;
         if (process.env.MOBILELINK_TRACE_NATIVE ?? process.env.MOBILECODEX_TRACE_NATIVE) console.info("T3 RPC", tag);
         switch (tag) {
+          case "server.getProviderRuntimeModeLimits":
+            return result(id, { limits: [] });
           case "server.refreshUsageRates":
             return result(id, readUsage.refreshRates?.() ?? {
               status: "unavailable", source: "MobileLink", fetchedAt: null, knownModels: 0,
@@ -373,10 +376,11 @@ export function createRpcSocket(host) {
               antigravity?.providerInfo(refreshing && payload?.refreshModels === true),
               refreshing ? undefined : privateEndpoints(),
               refreshing ? probe : undefined,
+              refreshing && payload?.refreshModels ? claude?.refreshModels?.() : undefined,
             ]);
             const providers = withUsageLimits([
               provider,
-              ...(claudeProvider ? [claudeProvider] : []),
+              ...(claude ? [claude.providerInfo()] : []),
               ...(gemini ? [gemini.providerInfo()] : []),
               ...(antigravityProvider ? [antigravityProvider] : []),
             ]);
@@ -446,7 +450,7 @@ export function createRpcSocket(host) {
                   type: "providerStatuses",
                   payload: { providers: withUsageLimits([
                     latestCodex,
-                    ...(claudeProvider ? [claudeProvider] : []),
+                    ...(claude ? [claude.providerInfo()] : []),
                     ...(gemini ? [gemini.providerInfo()] : []),
                     ...(currentAntigravity ? [currentAntigravity] : []),
                   ]) },
@@ -683,6 +687,10 @@ export function createRpcSocket(host) {
                   pins?.change(command.threadId, null);
                   visits?.clear(command.threadId);
                 }
+              }
+              if (command.type === "thread.runtime-mode.set" || command.type === "thread.model-selection.set") {
+                catalog.invalidate?.();
+                refreshRequestWatchers(command.threadId);
               }
               const commandThreadId = command.threadId;
               const affectsWorkspace =

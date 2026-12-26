@@ -92,6 +92,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   geminiChats: Schema.optionalKey(Schema.Boolean),
   antigravityChats: Schema.optionalKey(Schema.Boolean),
   mobileCodexWorkspace: Schema.optionalKey(Schema.Boolean),
+  threadRuntimeModes: Schema.optionalKey(Schema.Boolean),
   mobileCodexAdmin: Schema.optionalKey(Schema.Boolean),
   /** A DPoP session from a pairing link renews at /oauth/token; pair with a bearer where absent. */
   accessTokenRenewal: Schema.optionalKey(Schema.Boolean),

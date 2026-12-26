@@ -92,7 +92,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
-import { selectThreadModel } from "../../state/thread-model-selection";
+import { selectThreadModel, selectThreadRuntimeMode } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
@@ -303,6 +303,7 @@ type ThreadSettingsSessionProps = {
   readonly optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
+  readonly runtimeModeInherited?: boolean;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
 };
 
@@ -325,6 +326,7 @@ type ThreadSettingsSessionValue = {
   readonly manageHidden: boolean;
   readonly setManageHidden: (value: boolean) => void;
   readonly runtimeMode: RuntimeMode;
+  readonly runtimeModeInherited?: boolean;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -660,6 +662,7 @@ function ThreadSettingsSessionProvider(
     toggleHidden,
     pendingHiddenKeys,
     runtimeMode: compatibleRuntimeMode,
+    runtimeModeInherited: props.runtimeModeInherited === true,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
@@ -1050,6 +1053,7 @@ function ThreadSettingsOptionsItem(props: {
             isLast
             label={gt("Runtime", { $context: "agent permission mode setting" })}
             value={(() => {
+              if (session.runtimeModeInherited) return gt("Default");
               const label = session.runtimeModeChoices.find(
                 (choice) => choice.mode === session.runtimeMode,
               )?.label;
@@ -1246,7 +1250,7 @@ function ThreadSettingsChoiceContent(props: {
             label: m(choice.label),
             description: choice.disabledReason ?? m(choice.description),
             disabled: choice.disabledReason !== undefined,
-            selected: choice.mode === session.runtimeMode,
+            selected: !session.runtimeModeInherited && choice.mode === session.runtimeMode,
             onPress: () => {
               void Haptics.selectionAsync();
               session.onUpdateRuntimeMode(choice.mode);
@@ -1587,7 +1591,14 @@ export function ExistingThreadSettingsRouteScreen({
         updateModelSelection({ ...modelSelection, options });
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
-      onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      runtimeModeInherited={selectedThread.source.runtimeModeInherited === true && !threadDraftSettings.runtimeMode}
+      onUpdateRuntimeMode={(runtimeMode) => {
+        if (serverConfig?.environment.capabilities.threadRuntimeModes) {
+          selectThreadRuntimeMode(route.params, runtimeMode);
+        } else {
+          updateComposerDraftSettings(threadKey, { runtimeMode });
+        }
+      }}
       onClose={() => navigation.goBack()}
     />
   );

@@ -1619,7 +1619,16 @@ export function updateComposerDraftSettings(
   });
 }
 
-/** Lets the thread's model show again once the server accepted this exact pick. */
+export function releaseComposerDraftRuntimeMode(draftKey: string, mode: RuntimeMode): void {
+  updateComposerDrafts((current) => {
+    const existing = current[draftKey];
+    if (existing?.runtimeMode !== mode) return current;
+    const { runtimeMode: _mode, ...draft } = existing;
+    return withComposerDraft(current, draftKey, draft);
+  });
+}
+
+/** Lets the thread's model show again after this exact pick has settled. */
 export function releaseComposerDraftModelSelection(
   draftKey: string,
   modelSelection: ModelSelection,

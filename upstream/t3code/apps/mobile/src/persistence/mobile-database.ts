@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { createSearchIndex } from "./search-index";
@@ -174,6 +175,7 @@ export class MobileDatabase extends Context.Service<
 >()("@t3tools/mobile/persistence/mobile-database/MobileDatabase") {}
 
 const makeAvailable = Effect.gen(function* () {
+  const cacheWriter = yield* Semaphore.make(1);
   const database = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
@@ -191,7 +193,7 @@ const makeAvailable = Effect.gen(function* () {
 
   yield* Effect.tryPromise({
     try: async () => {
-      await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+      await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;");
       const schema = await database.getFirstAsync<{ readonly user_version: number }>(
         "PRAGMA user_version",
       );
@@ -517,6 +519,7 @@ const makeAvailable = Effect.gen(function* () {
             const messages = indexJson(index);
             const split = (kind === "history" || kind === "thread") && payload.length > BLOCK;
             const save = async (transaction: SQLiteDatabase) => {
+              if (split) await transaction.execAsync("PRAGMA busy_timeout = 3000;");
               await transaction.runAsync(
                 `INSERT INTO client_cache
                   (environment_id, kind, cache_key, schema_version, payload, updated_at,thread_id,project_id,messages,bytes)
@@ -584,7 +587,7 @@ const makeAvailable = Effect.gen(function* () {
             cacheStats.failures++;
             return databaseError("save-cache")(cause);
           },
-        }).pipe(Effect.asVoid),
+        }).pipe(Effect.asVoid, cacheWriter.withPermits(1)),
     ),
     invalidateHistory: Effect.fn("MobileDatabase.invalidateHistory")((environmentId, threadId) =>
       Effect.tryPromise({

@@ -2473,6 +2473,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   queuedMessageCount: Schema.optional(NonNegativeInt),
   waitingForMacUnlock: Schema.optional(Schema.Boolean),
+  runtimeModeInherited: Schema.optional(Schema.Boolean),
   activeSubagentCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),

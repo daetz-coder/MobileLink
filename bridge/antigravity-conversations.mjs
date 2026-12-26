@@ -459,11 +459,13 @@ function setCompactOutput(item, text, isError = false) {
 function acpPermissions(threadId, turnId, write, mode) {
   const projection = mobileRequests()
   const pending = new Map()
-  const answer = (rpcId, allowed) => write({
-    jsonrpc: '2.0',
-    id: rpcId,
-    result: { outcome: { outcome: 'selected', optionId: allowed ? 'allow' : 'deny' } },
-  })
+  const answer = ({ rpcId, options }, allowed) => {
+    const optionId = options?.length
+      ? options.find(option => option.kind === (allowed ? 'allow_once' : 'reject_once'))?.optionId
+      : allowed ? 'allow' : 'deny'
+    const outcome = optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' }
+    write({ jsonrpc: '2.0', id: rpcId, result: { outcome } })
+  }
   return {
     summary: () => projection.summaries()[0]?.request ?? null,
     project: snapshot => projection.project(snapshot),
@@ -477,9 +479,10 @@ function acpPermissions(threadId, turnId, write, mode) {
           : mode === 'auto-accept-edits'
             ? kind === 'read' || kind === 'edit'
             : false
-      if (automatic) return answer(rpcId, true)
+      const entry = { rpcId, options: params?.options }
+      if (automatic) return answer(entry, true)
       const requestId = String(rpcId)
-      pending.set(requestId, { rpcId })
+      pending.set(requestId, entry)
       const args = call.args ?? call.rawInput ?? {}
       const command = typeof args.CommandLine === 'string'
         ? [call.title || call.name || 'tool', args.CommandLine].filter(Boolean).join('\n')
@@ -495,13 +498,13 @@ function acpPermissions(threadId, turnId, write, mode) {
       if (!entry) throw Error('This Antigravity request has already closed.')
       if (command.decision !== 'accept' && command.decision !== 'decline')
         throw Error('Choose allow once or decline.')
-      answer(entry.rpcId, command.decision === 'accept')
+      answer(entry, command.decision === 'accept')
       pending.delete(command.requestId)
       projection.observe({ method: 'serverRequest/resolved', params: { requestId: command.requestId } })
     },
     resolveAll(decision) {
       for (const [requestId, entry] of pending) {
-        answer(entry.rpcId, decision === 'accept')
+        answer(entry, decision === 'accept')
         projection.observe({ method: 'serverRequest/resolved', params: { requestId } })
       }
       pending.clear()
@@ -1057,6 +1060,7 @@ export async function loadAntigravityConversations(state, {
     instanceId: driver,
     driver,
     displayName: 'Antigravity',
+    supportedRuntimeModes: runtimeModes,
     enabled: true,
     installed: true,
     version: null,
@@ -1413,6 +1417,7 @@ export async function loadAntigravityConversations(state, {
   }
   function applySummary(thread, row, desktop = ideRun(row)) {
     thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
+    if (row.appDataDir === 'antigravity' && !row.data?.runtimeMode) thread.runtimeModeInherited = true
     thread.pendingBackgroundTasks = !row.running && (row.pendingBackgroundTasks?.length ?? 0) > 0
       ? row.pendingBackgroundTasks
       : []
@@ -1507,7 +1512,7 @@ export async function loadAntigravityConversations(state, {
       const resolvedModel = (explicitModel || knownModel)
         ? resolveCliModel(row.model, row.reasoningEffort)
         : null
-      const runtimeMode = row.data?.runtimeMode ?? defaultRuntimeMode
+      const runtimeMode = row.data?.runtimeMode ?? (row.appDataDir === 'antigravity' ? 'approval-required' : defaultRuntimeMode)
       const flushThought = () => {
         if (!running.thought.trim()) { running.thought = ''; return }
         turn.items.push({
@@ -1539,7 +1544,9 @@ export async function loadAntigravityConversations(state, {
         return true
       }
       let handledByHub = false
-      if (remoteConversationId && row.appDataDir === 'antigravity') {
+      // Hub has no per-message permission field. Explicit modes must use ACP,
+      // which binds the same IDE conversation and can forward tool approvals.
+      if (!row.data?.runtimeMode && remoteConversationId && row.appDataDir === 'antigravity') {
         const connectedHub = await hub.ensureConnected().catch(() => null)
         let baselineCount = null
         if (connectedHub) {
@@ -2037,7 +2044,7 @@ export async function loadAntigravityConversations(state, {
               terminateChild(child)
               continue
             }
-            session = message.result?.sessionId
+            session = message.result?.sessionId ?? remoteConversationId
             if (message.error || typeof session !== 'string' || !session) {
               failed = true
               terminateChild(child)
@@ -2333,7 +2340,7 @@ export async function loadAntigravityConversations(state, {
     async create(cwd, requestId, selection = {}) {
       return createBridgeThread({
         cwd, requestId, selection, prefix, label: 'Antigravity', session, save: store.save,
-        defaultSlug: defaultModel.slug, extra: { turns: [] },
+        defaultSlug: fallbackModel.slug, extra: { turns: [], modelSelectedAt: timestamp() },
       })
     },
     prompt,
@@ -2675,7 +2682,7 @@ export async function loadAntigravityConversations(state, {
             throw Error('That Antigravity runtime mode is unavailable')
           if (row.data?.accepted?.includes(command.messageId)) return
           const changes = command.modelSelection ? modelChange() : {}
-          if (command.runtimeMode !== undefined && command.runtimeMode !== row.runtimeMode)
+          if (command.runtimeMode !== undefined)
             changes.runtimeMode = command.runtimeMode
           if (Object.keys(changes).length) update(id, row, changes)
           return prompt(id, command.messageId, withAttachmentPaths(command.text, attachments?.files), attachments?.images)

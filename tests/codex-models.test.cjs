@@ -68,3 +68,19 @@ test("queued dispatches are left untouched", async () => {
   });
   assert.equal(await models.withCodexModelSettings(client, command), command);
 });
+
+test("Codex follows model pagination and refreshes a stale catalog before rejecting a new model", async () => {
+  const { createCodexModels } = await import("../bridge/native-host/codex-models.mjs");
+  const models = createCodexModels();
+  let refreshed = false;
+  const desktop = { async call(_, { cursor }) {
+    if (!cursor) return { ...catalog, nextCursor: "next" };
+    return { data: [{ id: refreshed ? "new" : "older" }] };
+  } };
+  assert.deepEqual((await models.models(desktop)).map(m => m.slug), ["gpt-test", "older"]);
+  refreshed = true;
+  const result = await models.withCodexModelSettings(desktop, message({
+    modelSelection: { instanceId: "codex", model: "new" },
+  }));
+  assert.equal(result.modelSelection.model, "new");
+});

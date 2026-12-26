@@ -908,7 +908,8 @@ export function createThreadOutboxDelivery(): {
         },
       });
       if (AsyncResult.isFailure(runtimeResult)) {
-        reportCommandFailure(queuedMessage, runtimeResult, "settings-sync");
+        const failure = reportCommandFailure(queuedMessage, runtimeResult, "settings-sync");
+        if (failure?.action === "restore") return yield* restoreQueuedMessage(queuedMessage, failure.message);
         return yield* retryDelivery;
       }
     }
@@ -925,7 +926,8 @@ export function createThreadOutboxDelivery(): {
         },
       });
       if (AsyncResult.isFailure(interactionResult)) {
-        reportCommandFailure(queuedMessage, interactionResult, "settings-sync");
+        const failure = reportCommandFailure(queuedMessage, interactionResult, "settings-sync");
+        if (failure?.action === "restore") return yield* restoreQueuedMessage(queuedMessage, failure.message);
         return yield* retryDelivery;
       }
     }

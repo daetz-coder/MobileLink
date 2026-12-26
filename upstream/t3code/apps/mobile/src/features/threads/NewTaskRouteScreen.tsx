@@ -1,4 +1,6 @@
-import { useGT, useLocale } from "gt-react-native";
+import type { RuntimeMode } from "@t3tools/contracts";
+import { runtimeModeChoicesForSupportedModes } from "./thread-settings-options";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useRef, useState, type ReactNode } from "react";
 import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -19,7 +21,7 @@ import * as Dialog from "../../components/ui/Dialog";
 
 type ChatEngine = "codex" | "claude" | "antigravity" | "gemini";
 type DesktopChat = { id: string; title: string };
-type Picker = "desktop" | "project" | "provider" | "model" | "effort";
+type Picker = "desktop" | "project" | "provider" | "model" | "effort" | "runtime";
 
 type Choice = ListRowContentProps & {
   readonly key: string;
@@ -33,7 +35,7 @@ function SettingRow(props: ListRowContentProps & { readonly onPress: () => void 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[props.label, props.detail].filter(Boolean).join(", ")}
+      accessibilityLabel={[props.label, props.detail ?? props.description].filter(Boolean).join(", ")}
       disabled={props.disabled}
       onPress={props.onPress}
       className="active:bg-row-hover"
@@ -141,6 +143,7 @@ async function createDesktopThread(
   engine: ChatEngine,
   model: string | undefined,
   effort: string | undefined,
+  runtimeMode: RuntimeMode | undefined,
   reviewSource?: string,
   desktopId?: string,
 ): Promise<{ threadId: string; warning?: string }> {
@@ -156,6 +159,7 @@ async function createDesktopThread(
       requestId,
       model,
       effort,
+      runtimeMode,
       reviewSource,
       desktopId,
       ...(engine !== "codex" ? { engine } : {}),
@@ -199,6 +203,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   readonly review?: ReviewDraft;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const zh = useLocale().startsWith("zh");
   const [desktopInfo, setDesktopInfo] = useState("");
   const [desktopChat, setDesktopChat] = useState<DesktopChat>();
@@ -209,6 +214,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   const projectKey = folderProjectKey ?? pickedProjectKey;
   const [engine, setEngine] = useState<ChatEngine>(review?.engine ?? "codex");
   const [pickedModel, setModel] = useState<string>();
+  const [pickedMode, setMode] = useState<RuntimeMode>();
   const [pickedEffort, setEffort] = useState<string>();
   const [picker, setPicker] = useState<Picker | null>(null);
   const [text, setText] = useState(review?.text ?? "");
@@ -254,11 +260,17 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
     );
     setBusy(false);
   }
-  const models =
-    config?.providers?.find((provider) => provider.instanceId === providerIds[activeEngine])
-      ?.models ?? [];
+  const provider = config?.providers?.find((entry) => entry.instanceId === providerIds[activeEngine]);
+  const models = provider?.models ?? [];
+  const modes = capabilities?.threadRuntimeModes && activeEngine !== "gemini"
+    ? runtimeModeChoicesForSupportedModes(provider?.supportedRuntimeModes)
+    : [];
+  const defaultMode = activeEngine === "antigravity" ? "approval-required" : undefined;
+  const mode = modes.find((entry) => entry.mode === (pickedMode ?? defaultMode));
+  const runtimeMode = mode?.mode;
   const model = models.find((option) => option.slug === pickedModel);
   const defaultModel = models.find((option) => option.isDefault);
+  const modelLabel = model?.name ?? defaultModel?.name ?? gt("Default");
   const reasoning = (model ?? defaultModel)?.capabilities?.optionDescriptors?.find(
     (option) => option.type === "select" && option.role === "reasoning",
   );
@@ -270,12 +282,17 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
     setDesktopInfo("");
     setDesktopChat(undefined);
     setEngine(option);
+    setMode(undefined);
     setModel(undefined);
     setEffort(undefined);
   }
   async function submit() {
     if (!selected || !connection?.bearerToken || (!text.trim() && !desktopId) || operation.current.pending) return;
-    const signature = JSON.stringify([projectKey, activeEngine, desktopId, text, effectiveModel, effort]);
+    if ((pickedModel && !model) || (pickedEffort && !effort) || (pickedMode && !runtimeMode) || activeEngine !== engine) {
+      setError(gt("Model unavailable"));
+      return;
+    }
+    const signature = JSON.stringify([projectKey, activeEngine, desktopId, text, effectiveModel, effort, runtimeMode]);
     if (operation.current.signature !== signature)
       operation.current = { signature, id: uuidv4(), pending: false };
     operation.current.pending = true;
@@ -290,6 +307,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
       activeEngine,
       effectiveModel,
       effort,
+      runtimeMode,
       review?.source,
       desktopId,
     ).then(
@@ -300,15 +318,11 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
             threadId: result.threadId,
           }),
         );
-        if (result.warning)
-          Dialog.alert(
-            gt("Check the first message"),
-            gt(
-              "The chat was created, but the Mac could not confirm the first message. Check the conversation before sending again.",
-            ),
-          );
+        if (result.warning) Dialog.alert(gt("Check the first message"), result.warning);
       },
-      () => setError(gt("Could not create the chat. Try again.")),
+      (cause: unknown) => setError(
+        cause instanceof Error && cause.message ? cause.message : gt("Could not create the chat. Try again."),
+      ),
     );
     operation.current.pending = false;
     setBusy(false);
@@ -319,6 +333,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
     provider: gt("Provider"),
     model: gt("Model"),
     effort: gt("Reasoning effort"),
+    runtime: gt("Runtime", { $context: "agent permission mode setting" }),
   };
   const defaultLabel = gt("Default");
   const defaultEffortLabel = defaultEffort
@@ -365,24 +380,41 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
         selected: option === activeEngine,
         leading: <ProviderIcon provider={providerIds[option]} size={19} />,
         select: () => {
-          if (option !== activeEngine) pickEngine(option);
+          if (option !== engine) pickEngine(option);
         },
       }));
       break;
     case "model":
-      choices = [{ slug: undefined, name: defaultLabel, subProvider: undefined }, ...models].map(
+      choices = [
+        { slug: undefined, name: defaultLabel, subProvider: undefined },
+        ...models.filter((entry) => entry.slug !== "default" || !entry.isDefault),
+      ].map(
         (option) => ({
           key: option.slug ?? "",
           label: option.name,
           description: option.subProvider,
           selected: option.slug === model?.slug,
           select: () => {
-            if (option.slug === model?.slug) return;
+            if (option.slug === pickedModel) return;
             setModel(option.slug);
             setEffort(undefined);
           },
         }),
       );
+      break;
+    case "runtime":
+      choices = [
+        ...(defaultMode ? [] : [
+          { key: "", label: defaultLabel, selected: !mode, select: () => setMode(undefined) },
+        ]),
+        ...modes.map((entry) => ({
+          key: entry.mode,
+          label: messages(entry.label),
+          description: messages(entry.description),
+          selected: entry.mode === runtimeMode,
+          select: () => setMode(entry.mode),
+        })),
+      ];
       break;
     case "effort":
       choices = [{ id: undefined, label: defaultEffortLabel }, ...efforts].map((option) => ({
@@ -451,12 +483,23 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
                   />
                 </>
               )}
+              {modes.length > 0 && (
+                <>
+                  <RowSeparator />
+                  <SettingRow
+                    label={labels.runtime}
+                    detail={mode ? messages(mode.label) : defaultLabel}
+                    disabled={busy}
+                    onPress={() => openPicker("runtime")}
+                  />
+                </>
+              )}
               {models.length > 0 && (
                 <>
                   <RowSeparator />
                   <SettingRow
                     label={labels.model}
-                    detail={model?.name ?? defaultModel?.name ?? defaultLabel}
+                    {...(modelLabel.length > 14 ? { description: modelLabel } : { detail: modelLabel })}
                     disabled={busy}
                     onPress={() => openPicker("model")}
                   />

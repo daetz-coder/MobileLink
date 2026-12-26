@@ -218,9 +218,9 @@ export async function createBridgeThread({ cwd, requestId, selection = {}, prefi
   if (previous && previous.cwd !== cwd) throw Error(`${label} request belongs to another workspace`)
   if (!previous) {
     const at = chatTimestamp()
-    const { model: chosen, effort } = selection
+    const { model: chosen, effort, runtimeMode } = selection
     save(id, { cwd, createdAt: at, updatedAt: at, queue: [], ...extra,
-      ...(chosen && chosen !== defaultSlug ? { model: chosen } : {}), ...(effort ? { effort } : {}) })
+      ...(runtimeMode ? { runtimeMode } : {}), ...(chosen && chosen !== defaultSlug ? { model: chosen } : {}), ...(effort ? { effort } : {}) })
   }
   return id
 }

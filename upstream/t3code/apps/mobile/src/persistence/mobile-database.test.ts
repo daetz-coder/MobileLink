@@ -17,6 +17,7 @@ describe("offline pull request cache", () => {
     const { DatabaseSync } = await import("node:sqlite");
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec("PRAGMA user_version = 1");
+    let writing = false;
     const database = {
       execAsync: async (sql: string) => {
         sqlite.exec(sql);
@@ -28,7 +29,13 @@ describe("offline pull request cache", () => {
       getAllAsync: async (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).all(...args),
       withExclusiveTransactionAsync: async (run: (transaction: unknown) => Promise<void>) => {
-        await run(database);
+        if (writing) throw new Error("SQLITE_BUSY");
+        writing = true;
+        try {
+          await run(database);
+        } finally {
+          writing = false;
+        }
       },
       closeAsync: async () => {
         sqlite.close();
@@ -60,7 +67,10 @@ describe("offline pull request cache", () => {
       const db = yield* MobileDatabase.make;
       const key = JSON.stringify(["a", "cursor"]);
       const body = "x".repeat(131071) + "🙂中文".repeat(50000);
-      yield* db.saveCache(environmentId, "history", key, 1, body);
+      yield* Effect.all([
+        db.saveCache(environmentId, "history", key, 1, body),
+        db.saveCache(otherEnvironment, "history", key, 1, body),
+      ], { concurrency: 2 });
       yield* db.saveCache(otherEnvironment, "history", key, 1, "safe");
       const hits = MobileDatabase.cacheStats.hits;
       expect(yield* db.hasHistoryPage!(environmentId, key)).toBe(true);

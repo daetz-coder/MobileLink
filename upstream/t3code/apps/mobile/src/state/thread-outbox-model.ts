@@ -294,6 +294,7 @@ function errorMessage(error: unknown): string | null {
 export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
   if (typeof error === "object" && error !== null && "_tag" in error) {
     switch (error._tag) {
+      case "OrchestrationV2DispatchCommandError":
       case "OrchestrationDispatchCommandError":
       case "EnvironmentAuthorizationError":
         return false;
@@ -320,11 +321,7 @@ export function resolveThreadOutboxFailureAction(input: {
   readonly error: unknown;
   readonly interrupted: boolean;
 }): ThreadOutboxFailureAction {
-  if (
-    input.stage === "settings-sync" ||
-    input.interrupted ||
-    shouldRetryThreadOutboxDelivery(input.error)
-  ) {
+  if (input.interrupted || shouldRetryThreadOutboxDelivery(input.error)) {
     return "retry";
   }
   return "restore";

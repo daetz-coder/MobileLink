@@ -177,7 +177,7 @@ test('antigravity supervised turns ask the phone before guarded tools', async ()
         } } }) + '\n')
         child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 'perm-1', method: 'session/request_permission', params: {
           toolCall: { toolCallId: 'call-1', name: 'run_command', kind: 'execute', title: 'echo hi', args: { CommandLine: 'echo hi' } },
-          options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+          options: [{ optionId: 'approve-this-call', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
         } }) + '\n')
       } else if (message.id === 'perm-1') {
         approval = message.result
@@ -221,7 +221,7 @@ test('antigravity supervised turns ask the phone before guarded tools', async ()
     })
     await new Promise((resolve) => setTimeout(resolve, 60))
 
-    assert.deepEqual(approval, { outcome: { outcome: 'selected', optionId: 'allow' } })
+    assert.deepEqual(approval, { outcome: { outcome: 'selected', optionId: 'approve-this-call' } })
     const settled = await bridge.detail(threadId)
     assert.equal(settled.projection.thread.pendingRuntimeRequest, null)
     assert.equal(settled.projection.thread.status, 'completed')
@@ -602,6 +602,7 @@ test('full-access resumes IDE conversations over ACP with --app-data-dir and aut
 
   const bridge = await loadAntigravityConversations(stateDir, { home, configuredBinary: binary, launch })
   const threadId = `antigravity:${convId}`
+  await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'full-access' })
   await bridge.prompt(threadId, '11111111-1111-4111-8111-111111111111', 'Run check')
   let detail
   for (let i = 0; i < 50; i += 1) {
@@ -1789,9 +1790,9 @@ test('antigravity hub cancellation invokes CancelCascadeInvocation and marks tur
   assert.equal(detail.projection.thread.status, 'interrupted')
 })
 
-test('antigravity falls back to ACP only when the Hub is offline or cannot find the conversation', async t => {
+test('antigravity uses ACP for explicit permissions or an unavailable Hub conversation', async t => {
   const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
-  for (const mode of ['offline', 'not-found', 'oversized']) {
+  for (const mode of ['offline', 'not-found', 'oversized', 'supervised']) {
     await t.test(mode, async t => {
       const root = mkdtempSync(join(tmpdir(), `mc-agy-hub-fallback-${mode}-`))
       t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -1836,6 +1837,9 @@ test('antigravity falls back to ACP only when the Hub is offline or cannot find 
       })
       t.after(() => bridge.close())
 
+      if (mode === 'supervised') {
+        await bridge.dispatch({ type: 'thread.runtime-mode.set', threadId, runtimeMode: 'approval-required' })
+      }
       await bridge.prompt(threadId, 'd5555555-5555-4555-8555-555555555555', 'Fallback check')
       let detail
       for (let i = 0; i < 60; i++) {
@@ -1851,6 +1855,7 @@ test('antigravity falls back to ACP only when the Hub is offline or cannot find 
       }
       assert.equal(calls.length, 1)
       assert.ok(calls[0].args.includes('acp'))
+      if (mode === 'supervised') assert.ok(!calls[0].args.includes('--dangerously-skip-permissions'))
       assert.equal(detail.projection.thread.status, 'completed')
       assert.ok(detail.projection.turnItems.some(item => item.text === `ACP fallback (${mode})`))
     })

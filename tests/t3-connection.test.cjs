@@ -149,6 +149,15 @@ test("new Codex chat validates and sends the model and effort before running its
   assert.deepEqual(await (await create({ effort: "high" })).json(), { threadId: thread.id });
   assert.deepEqual(await (await create({ effort: "high" })).json(), { threadId: thread.id });
   assert.equal((await create({ effort: "low" })).status, 409);
+  assert.equal((await create({ effort: "high", runtimeMode: "full-access" })).status, 409);
+  assert.equal((await create({ requestId: randomUUID(), runtimeMode: "invalid" })).status, 400);
+  const otherId = randomUUID();
+  assert.equal((await create({ requestId: otherId, runtimeMode: "approval-required" })).status, 200);
+  assert.deepEqual(sent.splice(2), [
+    ["thread/start", { cwd: thread.cwd, model: "model", permissions: ":read-only", approvalPolicy: "on-request", approvalsReviewer: "user" }],
+    ["turn/start", { threadId: thread.id, clientUserMessageId: otherId, model: "model",
+      input: [{ type: "text", text: "hello" }] }],
+  ]);
   assert.deepEqual(sent, [
     ["thread/start", { cwd: thread.cwd, model: "model" }],
     ["turn/start", {
@@ -608,4 +617,49 @@ test("unbounded thread detail stops on a cycle of history cursors", async () => 
   };
   await assert.rejects(detailSnapshot(client, { list: async () => [] }, "thread"), /repeated a thread history cursor/);
   assert.deepEqual(cursors, [null, "a", "b"]);
+});
+
+test("Codex applies all four permission profiles and reads native policies without guessing full access", async () => {
+  const { dispatch, threadShell } = await import("../bridge/t3-desktop.mjs");
+  const threadId = randomUUID();
+  const calls = [];
+  const client = { async call(method, params) {
+    calls.push([method, params]);
+    return { thread: { id: threadId, status: { type: "notLoaded" } } };
+  } };
+  for (const [runtimeMode, permissions, type, approvalPolicy, approvalsReviewer] of [
+    ["approval-required", ":read-only", "readOnly", "on-request", "user"],
+    ["auto-accept-edits", ":workspace", "workspaceWrite", "on-request", "user"],
+    ["auto", ":workspace", "workspaceWrite", "on-request", "auto_review"],
+    ["full-access", ":danger-full-access", "dangerFullAccess", "never", "user"],
+  ]) {
+    await dispatch(client, null, { type: "thread.runtime-mode.set", threadId, runtimeMode });
+    assert.deepEqual(calls.pop(), ["thread/settings/update", { threadId, permissions, approvalPolicy, approvalsReviewer }]);
+    assert.equal(calls.pop()[0], "thread/resume");
+    assert.equal(threadShell({ id: threadId, sandboxPolicy: { type }, approvalPolicy, approvalsReviewer }).runtimeMode, runtimeMode);
+  }
+  await assert.rejects(dispatch(client, null, { type: "thread.runtime-mode.set", threadId, runtimeMode: "unknown" }), /unavailable/);
+});
+
+test("Codex catalog reads stored sandbox policies and prioritizes live reviewer changes", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const { join } = require("node:path");
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { applyCodexPermissions, observeCodexPermissions } = await import("../bridge/codex-permissions.mjs");
+  const home = mkdtempSync(join(require("node:os").tmpdir(), "ml-mode-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(home, "state_5.sqlite"));
+  db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, sandbox_policy TEXT)");
+  const id = randomUUID();
+  db.prepare("INSERT INTO threads VALUES (?, ?)").run(id, JSON.stringify({ type: "disabled" }));
+  db.close();
+  const row = { id };
+  applyCodexPermissions([row], home);
+  assert.equal(row.runtimeMode, "full-access");
+  observeCodexPermissions(id, { sandboxPolicy: { type: "workspaceWrite" }, approvalsReviewer: "auto_review" });
+  applyCodexPermissions([row], home);
+  assert.equal(row.runtimeMode, "auto");
+  row.status = { type: "notLoaded" };
+  applyCodexPermissions([row], home);
+  assert.equal(row.runtimeMode, "full-access");
 });

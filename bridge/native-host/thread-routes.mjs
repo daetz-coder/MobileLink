@@ -1,3 +1,4 @@
+import { codexPermissions } from "../codex-permissions.mjs";
 import { workCursorPrefix, workPage } from "./deferred-work.mjs";
 import { createHash } from "node:crypto";
 import { readGitBranch } from "../thread-git-review.mjs";
@@ -67,11 +68,13 @@ export function installThreadRoutes(app, host) {
   app.post("/api/mobilecodex/threads", async (c) => {
     const payload = await c.req.json().catch(() => null);
     if (!payload || typeof payload !== "object") return c.json({ error: "Invalid thread request" }, 400);
-    const { projectId, text, requestId, engine = "codex", model, effort, reviewSource, desktopId } = payload;
+    const { projectId, text, requestId, engine = "codex", model, effort, runtimeMode, reviewSource, desktopId } = payload;
     if (
       typeof projectId !== "string" || !/^[a-f0-9]{64}$/.test(projectId) ||
       typeof requestId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId) ||
       !["codex", "claude", "antigravity", "gemini"].includes(engine) ||
+      (runtimeMode !== undefined && (engine === "gemini" ||
+        !["approval-required", "auto-accept-edits", "auto", "full-access"].includes(runtimeMode))) ||
       (reviewSource !== undefined && (typeof reviewSource !== "string" || reviewSource.length > 240)) ||
       (model !== undefined && (typeof model !== "string" || !model)) ||
       (effort !== undefined && (typeof effort !== "string" || !effort || !model)) ||
@@ -83,7 +86,7 @@ export function installThreadRoutes(app, host) {
     const bridge = engine === "gemini" ? gemini : engine === "antigravity" ? antigravity : claude;
     if (engine !== "codex" && !bridge) return c.json({ error: "Chat bridge is unavailable" }, 503);
     const signature = createHash("sha256")
-      .update(JSON.stringify([projectId, engine, text, model, effort, reviewSource, desktopId]))
+      .update(JSON.stringify([projectId, engine, text, model, effort, runtimeMode, reviewSource, desktopId]))
       .digest("hex");
     const previous = creations.get(requestId);
     if (previous && previous.signature !== signature)
@@ -94,10 +97,17 @@ export function installThreadRoutes(app, host) {
         const desktop = () => client ??= openDesktop();
         try {
           if (model !== undefined) {
-            const available = engine === "codex" ? await models(desktop()) : (await bridge.providerInfo()).models;
-            const chosen = available.find((entry) => entry.slug === model);
-            const reasoning = chosen?.capabilities?.optionDescriptors?.find((option) => option.role === "reasoning");
-            if (!chosen || (effort !== undefined && !reasoning?.options.some((option) => option.id === effort)))
+            const matches = (available) => {
+              const chosen = available.find(entry => entry.slug === model);
+              const reasoning = chosen?.capabilities?.optionDescriptors?.find(option => option.role === "reasoning");
+              return chosen && (effort === undefined || reasoning?.options?.some(option => option.id === effort));
+            };
+            const list = async refresh => {
+              if (engine === "codex") return models(desktop(), refresh);
+              if (refresh && engine === "claude") await bridge.refreshModels?.();
+              return (await bridge.providerInfo(refresh)).models;
+            };
+            if (!matches(await list(false)) && (engine === "gemini" || !matches(await list(true))))
               return { invalidSelection: true };
           }
           const findProject = (snapshot) => snapshot.projects.find((p) => p.id === projectId);
@@ -113,7 +123,7 @@ export function installThreadRoutes(app, host) {
             if (!cwd) throw Error("The source workspace is unavailable.");
           }
           if (engine !== "codex") {
-            const threadId = await bridge.create(cwd, requestId, { model, effort, ...(desktopId ? { desktopId } : {}) });
+            const threadId = await bridge.create(cwd, requestId, { model, effort, ...(runtimeMode ? { runtimeMode } : {}), ...(desktopId ? { desktopId } : {}) });
             if (desktopId && !text.trim()) return { threadId };
             try {
               await bridge.prompt(threadId, requestId, text);
@@ -125,6 +135,7 @@ export function installThreadRoutes(app, host) {
           }
           const { thread } = await desktop().call("thread/start", {
             cwd, ...(model === undefined ? {} : { model }),
+            ...(runtimeMode ? codexPermissions(runtimeMode) : {}),
           });
           try {
             await desktop().call("turn/start", {
@@ -160,7 +171,7 @@ export function installThreadRoutes(app, host) {
     try {
       const result = await (previous ?? creations.get(requestId)).operation;
       return result.invalidSelection
-        ? c.json({ error: "The selected model or reasoning effort is unavailable" }, 400)
+        ? c.json({ error: "The selected model or reasoning effort is unavailable: " + [model, effort].filter(Boolean).join(" / ") }, 400)
         : c.json(result);
     } catch (error) {
       return c.json({ error: error.message }, 503);

@@ -35,7 +35,6 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     : isAntigravityThread(id) ? antigravity
     : null;
   const isBridgeThread = (id) => isClaudeThread(id) || isAntigravityThread(id) || isGeminiThread(id);
-  const claudeProvider = claude?.providerInfo();
   const pins = state ? codexThreadPins(state) : null;
   const visits = state ? threadVisits(state) : null;
   const environment = {
@@ -50,6 +49,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
       shellThreadFamilies: false,
       shellOlderSettled: false,
       mobileCodexWorkspace: true,
+      threadRuntimeModes: true,
       vcsBranchStatus: true,
       ...(pins ? { threadPinning: true } : {}),
       ...(uploads ? { attachmentUploads: true, fileAttachments: { maxUploadBytes: 50 * 1024 * 1024 } } : {}),
@@ -145,7 +145,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     withUsageLimits: usage.withUsageLimits,
     models: codexModels.models, withCodexModelSettings: codexModels.withCodexModelSettings,
     invalidateModels: codexModels.invalidate,
-    pins, visits, configWatchers, requestSources, claudeProvider,
+    pins, visits, configWatchers, requestSources,
     catalog: catalogs.catalog, readCatalog: catalogs.readCatalog, knownWorkspace: catalogs.knownWorkspace,
     catalogWatchers: catalogs.catalogWatchers, refreshCatalogWatchers: catalogs.refreshCatalogWatchers,
     detailWatchers: catalogs.detailWatchers,

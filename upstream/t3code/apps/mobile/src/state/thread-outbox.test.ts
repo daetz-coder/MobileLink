@@ -1400,16 +1400,23 @@ describe("thread outbox", () => {
     ).toBe(true);
   });
 
-  it("retains queued messages when settings synchronization fails before startTurn", () => {
+  it("restores deterministic settings failures and retries transport interruptions", () => {
     const deterministicFailure = new Error("Thread no longer exists");
 
+    expect(
+      resolveThreadOutboxFailureAction({
+        stage: "settings-sync",
+        error: new EnvironmentRpcUnavailableError({ environmentId: "home", message: "Offline" }),
+        interrupted: false,
+      }),
+    ).toBe("retry");
     expect(
       resolveThreadOutboxFailureAction({
         stage: "settings-sync",
         error: deterministicFailure,
         interrupted: false,
       }),
-    ).toBe("retry");
+    ).toBe("restore");
     expect(
       resolveThreadOutboxFailureAction({
         stage: "start-turn",

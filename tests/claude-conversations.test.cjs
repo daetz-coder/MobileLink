@@ -69,7 +69,7 @@ test('Claude Code history, queued edits, resume and archive survive the mobile b
   assert.equal(shell.id, threadId);
   assert.equal(shell.title, 'Desktop chat');
   assert.equal(shell.providerInstanceId, 'claudeAgent');
-  assert.equal(shell.runtimeMode, 'full-access');
+  assert.equal(shell.runtimeMode, 'approval-required');
   assert.equal(shell.status, 'completed');
   assert.equal(shell.latestRunStartedAt, initial[0].timestamp);
   assert.equal(shell.latestRunCompletedAt, replyAt);
@@ -90,7 +90,7 @@ test('Claude Code history, queued edits, resume and archive survive the mobile b
   assert.equal(options.cwd, root);
   assert.equal(user.uuid, firstId);
   assert.equal(args.includes('--permission-prompt-tool=stdio'), true);
-  assert.equal(args[args.indexOf('--permission-mode') + 1], 'bypassPermissions');
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'manual');
 
   async function streamSubagent(event) {
     const changed = new Promise(resolve => {
@@ -242,7 +242,7 @@ test('Claude runtime modes persist and drive the permission flags', async (t) =>
   const bridge = await loadClaudeConversations(join(root, 'state'), {
     home, configuredBinary: process.execPath, launch,
   });
-  const id = await bridge.create(workspace, randomUUID(), {});
+  const id = await bridge.create(workspace, randomUUID(), { runtimeMode: 'full-access' });
   const modeOf = run => run.args[run.args.indexOf('--permission-mode') + 1];
   const settled = () => new Promise(resolve => {
     const follow = bridge.follow(id, async () => {
@@ -280,10 +280,12 @@ test('Claude runtime modes persist and drive the permission flags', async (t) =>
   const thirdLaunch = once(launches, 'run');
   await bridge.dispatch({
     threadId: id, type: 'message.dispatch', messageId: randomUUID(), text: 'Third', runtimeMode: 'auto',
+    modelSelection: { instanceId: 'claudeAgent', model: 'opus', options: [{ id: 'reasoningEffort', value: 'high' }] },
   });
   const third = (await thirdLaunch)[0];
   await third.started;
   assert.equal(modeOf(third), 'auto');
+  assert.deepEqual(third.args.slice(-4), ['--model', 'opus', '--effort', 'high']);
   assert.equal((await bridge.detail(id)).projection.thread.runtimeMode, 'auto');
   await finish(third);
 
@@ -333,7 +335,7 @@ test('Claude desktop sessions inherit the requested model and reasoning effort',
     { type: 'user', cwd: root, uuid: randomUUID(), sessionId, timestamp: at,
       message: { role: 'user', content: 'First question' } },
     { type: 'assistant', cwd: root, uuid: randomUUID(), sessionId, timestamp: at,
-      requestedModel: 'claude-sonnet-5', effort: 'high',
+      requestedModel: 'claude-sonnet-5', effort: 'high', permissionMode: 'manual',
       message: { role: 'assistant', model: 'deepseek-v4.1-flash', stop_reason: 'end_turn',
         content: [{ type: 'text', text: 'First answer' }] } },
   ];
@@ -371,6 +373,7 @@ test('Claude desktop sessions inherit the requested model and reasoning effort',
     home, configuredBinary: process.execPath, launch,
   });
   const [shell] = (await bridge.catalog()).threads;
+  assert.equal(shell.runtimeMode, 'approval-required');
   assert.deepEqual(shell.modelSelection, {
     instanceId: 'claudeAgent', model: 'sonnet',
     options: [{ id: 'reasoningEffort', value: 'high' }],
@@ -379,6 +382,7 @@ test('Claude desktop sessions inherit the requested model and reasoning effort',
   const firstRun = once(started, 'run');
   await bridge.prompt(threadId, randomUUID(), 'Continue');
   const [first] = await firstRun;
+  assert.equal(first.args[first.args.indexOf('--permission-mode') + 1], 'manual');
   assert.equal(first.args[first.args.indexOf('--model') + 1], 'sonnet');
   assert.equal(first.args[first.args.indexOf('--effort') + 1], 'high');
   first.child.stdout.end(JSON.stringify({ type: 'result', is_error: false }) + '\n');

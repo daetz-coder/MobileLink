@@ -17,6 +17,8 @@ vi.mock("../../state/entities", () => ({
     environment: {
       capabilities: {
         claudeChats: harness.claudeAvailable,
+        antigravityChats: true,
+        threadRuntimeModes: true,
       },
     },
     providers: harness.hasModels
@@ -105,6 +107,7 @@ vi.mock("../../components/ui/AppText", () => ({
 }));
 it.each([
   { engine: "codex", folderProjectKey: undefined, environmentId: "e" },
+  { engine: "antigravity", folderProjectKey: undefined, environmentId: "e" },
   { engine: "claude", folderProjectKey: "other-mac:p", environmentId: "other-mac" },
   {
     engine: "codex",
@@ -148,13 +151,15 @@ it.each([
         expect(
           el.querySelector(`[data-provider="${engine === "claude" ? "claudeAgent" : engine}"]`),
         ).not.toBeNull();
-        await click("Claude Code");
+        await click(engine === "claude" ? "Claude Code" : "Antigravity");
       }
       if (chooseModel) {
         await click("Model, Default Codex");
         await click("Other Codex");
         await click("Reasoning effort, Default");
         await click("High effort");
+        await click("Runtime, Default");
+        await click("Supervised, Ask before commands and file changes.");
       }
       const input = el.querySelector("textarea")!;
       await act(async () => {
@@ -167,7 +172,8 @@ it.each([
         requestId: "first-turn",
         text: "hello",
         ...(engine !== "codex" ? { engine } : {}),
-        ...(chooseModel ? { model: "other-codex", effort: "high" } : {}),
+        ...(engine === "antigravity" ? { runtimeMode: "approval-required" } : {}),
+        ...(chooseModel ? { model: "other-codex", effort: "high", runtimeMode: "approval-required" } : {}),
       });
       expect(harness.dispatch).toHaveBeenCalledWith({
         name: "Thread",

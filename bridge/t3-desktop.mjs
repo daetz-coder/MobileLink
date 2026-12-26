@@ -1,3 +1,4 @@
+import { applyCodexPermissions, codexMode, codexPermissions, observeCodexPermissions } from "./codex-permissions.mjs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -129,6 +130,8 @@ function createDesktopConnection(onEvent, onClosed) {
     }
     if (m?.method) {
       try {
+        if (m.method === "thread/settings/updated")
+          observeCodexPermissions(m.params.threadId, m.params.threadSettings);
         onEvent(m);
       } catch (error) {
         console.error("Desktop event handler failed:", error);
@@ -159,7 +162,12 @@ function createDesktopConnection(onEvent, onClosed) {
         if (error && typeof error === "object") error.deliveryUnsent = true;
         throw error;
       }
-      return send(method, params, options?.timeoutMs);
+      const result = await send(method, params, options?.timeoutMs);
+      if (method === "thread/list") applyCodexPermissions(result.data);
+      if (method === "thread/read" && result.thread) applyCodexPermissions([result.thread]);
+      if (method === "thread/resume" || method === "thread/start")
+        observeCodexPermissions(result.thread?.id, result);
+      return result;
     },
     close: () => socket.terminate(),
     respond: (id, result) => {
@@ -183,7 +191,8 @@ export function threadShell(t, archived = false, defaultModel = "default") {
       instanceId: providerInstanceId, model: t.model || defaultModel,
       ...(t.reasoningEffort ? { options: [{ id: "reasoningEffort", value: t.reasoningEffort }] } : {}),
     },
-    runtimeMode: t.runtimeMode || "approval-required",
+    runtimeMode: t.runtimeMode ?? codexMode(t) ?? "approval-required",
+    ...(t.runtimeModeInherited ? { runtimeModeInherited: true } : {}),
     interactionMode: "default",
     branch: t.gitInfo?.branch || null,
     worktreePath: t.cwd || null,
@@ -345,6 +354,7 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       const terminal = ["completed", "interrupted", "failed", "cancelled", "rolled_back"].includes(turn.status);
       const timing = {
         ...(active ? { status: "running" } : row.status === "idle" && terminal ? { status: turn.status } : {}),
+        ...(turn.status === "failed" && turn.error?.message ? { lastError: turn.error.message } : {}),
         latestRunId: turn.id,
         latestRunStartedAt: turn.startedAt == null ? null : iso(turn.startedAt),
         latestRunCompletedAt: active || turn.completedAt == null ? null : iso(turn.completedAt),
@@ -757,11 +767,16 @@ export async function dispatch(client, queue, c, attachments) {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(threadId))
     throw Error("Invalid thread ID");
   if (c.type === "thread.visit") return;
-  if (c.type === "thread.model-selection.set") {
+  if (c.type === "thread.model-selection.set" || c.type === "thread.runtime-mode.set") {
+    const permissions = c.type === "thread.runtime-mode.set" ? codexPermissions(c.runtimeMode) : null;
     const { thread } = await client.call("thread/read", { threadId, includeTurns: false });
     if (thread?.id !== threadId) throw Error("Conversation is unavailable.");
     if (thread.status?.type === "notLoaded") {
       await client.call("thread/resume", { threadId, excludeTurns: true });
+    }
+    if (permissions) {
+      await client.call("thread/settings/update", { threadId, ...permissions });
+      return;
     }
     const { model, options } = c.modelSelection;
     const effort = options?.find((option) => option.id === "reasoningEffort")?.value;

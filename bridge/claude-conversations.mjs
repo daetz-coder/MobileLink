@@ -1,5 +1,5 @@
 import { claudeGoCredential, claudeUsageReport } from './usage-accounts.mjs'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, constants, watch as watchFs } from 'node:fs'
 import { access, open, readFile, readdir, stat } from 'node:fs/promises'
@@ -21,7 +21,12 @@ const driver = 'claudeAgent'
 export const isClaudeThread = id => typeof id === 'string' && id.startsWith(prefix)
 const sessionId = id => id.slice(prefix.length)
 const runtimeModes = ['approval-required', 'auto-accept-edits', 'auto', 'full-access']
-const defaultRuntimeMode = 'full-access'
+function runtimeFromPermission(mode) {
+  if (mode === 'bypassPermissions') return 'full-access'
+  if (mode === 'acceptEdits') return 'auto-accept-edits'
+  if (mode === 'auto') return 'auto'
+  return 'approval-required'
+}
 const permissionMode = {
   'approval-required': 'manual',
   'auto-accept-edits': 'acceptEdits',
@@ -29,7 +34,7 @@ const permissionMode = {
   'full-access': 'bypassPermissions',
 }
 const model = { slug: 'default', name: 'Claude Code', isCustom: false, isDefault: true, capabilities: null }
-const models = [model, ...['sonnet', 'opus', 'haiku'].map(slug => ({
+const fallbackModels = [model, ...['sonnet', 'opus', 'haiku'].map(slug => ({
   slug, name: slug[0].toUpperCase() + slug.slice(1), isCustom: false, isDefault: false,
   capabilities: slug === 'haiku' ? null : { optionDescriptors: [{
     id: 'reasoningEffort', label: 'Reasoning', role: 'reasoning', type: 'select',
@@ -37,10 +42,44 @@ const models = [model, ...['sonnet', 'opus', 'haiku'].map(slug => ({
   }] },
 }))]
 
-const effortLevels = new Set(['low', 'medium', 'high'])
+const effortLevels = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
+
+async function discoverClaudeModels(binary, home) {
+  return new Promise(resolve => {
+    const child = execFile(binary, [
+      '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--permission-mode', 'manual',
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+    ], { cwd: homedir(), env: { ...process.env, CLAUDE_CONFIG_DIR: home }, timeout: 5000 },
+    (error, stdout) => {
+      if (error) return resolve(null)
+      const response = stdout.split('\n').map(parse).find(event =>
+        event?.type === 'control_response' && event.response?.request_id === 'models')
+      const entries = response?.response?.response?.models
+      if (!Array.isArray(entries)) return resolve(null)
+      const catalog = entries.flatMap(entry => {
+        const slug = entry?.value
+        if (typeof slug !== 'string' || !slug.trim() || slug.startsWith('-')) return []
+        const levels = Array.isArray(entry.supportedEffortLevels)
+          ? entry.supportedEffortLevels.filter(id => effortLevels.has(id)) : []
+        const label = typeof entry.displayName === 'string' ? entry.displayName.trim() : ''
+        const name = label && !label.toLowerCase().includes(slug.toLowerCase()) ? slug + ' · ' + label : label || slug
+        return [{ slug, name, isCustom: false, isDefault: slug === 'default',
+          capabilities: levels.length ? { optionDescriptors: [{
+            id: 'reasoningEffort', label: 'Reasoning', role: 'reasoning', type: 'select',
+            options: levels.map(id => ({ id, label: id })),
+          }] } : null }]
+      })
+      if (!catalog.some(entry => entry.isDefault)) catalog.unshift(model)
+      resolve(catalog.length > 1 ? catalog : null)
+    })
+    child.stdin.on('error', () => {})
+    child.stdin.end(JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n')
+  })
+}
 
 function transcriptModel(requested, actual) {
   const value = String(requested || actual || '').toLowerCase()
+  if (value.includes('fable')) return 'fable'
   if (value.includes('opus')) return 'opus'
   if (value.includes('haiku')) return 'haiku'
   if (value.includes('sonnet')) return 'sonnet'
@@ -50,10 +89,6 @@ function transcriptModel(requested, actual) {
 function transcriptEffort(row) {
   const value = row?.effort ?? row?.perTurnEffort ?? row?.message?.effort
   return effortLevels.has(value) ? value : null
-}
-
-function modelSupportsEffort(slug) {
-  return Boolean(models.find(entry => entry.slug === slug)?.capabilities?.optionDescriptors?.[0]?.options?.length)
 }
 
 // The desktop app resuming a session replays the previous transcript tail inside the
@@ -537,6 +572,20 @@ export async function loadClaudeConversations(state, {
   const binary = checks.find(Boolean)
   if (!binary) return null
 
+  let models = fallbackModels
+  let defaultPermissionMode = 'manual'
+  let refreshing
+  async function refreshModels() {
+    if (refreshing) return refreshing
+    refreshing = (async () => {
+      const settings = await readFile(join(home, 'settings.json'), 'utf8').then(parse, () => null)
+      defaultPermissionMode = settings?.permissions?.defaultMode ?? 'manual'
+      if (launch === spawn && binary !== process.execPath)
+        models = await discoverClaudeModels(binary, home) ?? models
+    })().finally(() => { refreshing = undefined })
+    return refreshing
+  }
+  await refreshModels()
   const directory = join(state, 'claude')
   let revision = 0
   const store = createSessionStore({
@@ -639,9 +688,16 @@ export async function loadClaudeConversations(state, {
       data = { ...data, last: { ...data.last, status: 'interrupted' } }
     if (!log && !data) return null
     const detectedModel = log?.detectedModel ?? null
-    const chosenModel = data?.model ?? detectedModel ?? model.slug
-    const reasoningEffort = data?.effort ??
-      (data?.model ? undefined : detectedModel && modelSupportsEffort(detectedModel) ? log?.detectedEffort : undefined)
+    const desktopTurn = log && log.latestUserMessageId !== data?.last?.id && !active.has(id)
+    const newerThan = at => desktopTurn && at && seconds(log.latestUserMessageAt) > seconds(at)
+    const selected = newerThan(data?.modelSelectedAt ?? data?.updatedAt) ? undefined : data
+    const chosenModel = selected?.model ?? detectedModel ?? model.slug
+    const options = models.find(entry => entry.slug === chosenModel)?.capabilities?.optionDescriptors?.[0]?.options
+    const effort = selected?.effort ?? (selected?.model ? undefined : log?.detectedEffort)
+    const reasoningEffort = options?.some(option => option.id === effort) ? effort : undefined
+    const override = newerThan(data?.runtimeModeSelectedAt ?? data?.updatedAt) ? undefined : data?.runtimeMode
+    const inheritedPermission = log?.permissionMode ?? defaultPermissionMode
+    const preserveNativeMode = !override && ['plan', 'dontAsk'].includes(inheritedPermission)
     const stoppedBackground = new Set(data?.stoppedBackgroundTasks ?? [])
     const pendingBackground = (log?.backgroundTasks ?? [])
       .filter(task => !stoppedBackground.has(task.taskId))
@@ -649,7 +705,8 @@ export async function loadClaudeConversations(state, {
       id, cwd: log?.cwd ?? data.cwd, path: log?.path,
       name: data?.title ?? log?.title ?? 'Claude Code',
       providerInstanceId: driver, model: chosenModel, reasoningEffort,
-      runtimeMode: data?.runtimeMode ?? defaultRuntimeMode,
+      runtimeMode: override ?? runtimeFromPermission(inheritedPermission),
+      nativePermissionMode: preserveNativeMode ? inheritedPermission : null,
       createdAt: log?.createdAt ?? seconds(data.createdAt),
       updatedAt: Math.max(log?.updatedAt ?? 0, data ? seconds(data.updatedAt) : 0),
       gitInfo: { branch: log?.branch },
@@ -676,7 +733,8 @@ export async function loadClaudeConversations(state, {
     return row
   }
   function applySummary(thread, row, liveBusy = false) {
-    thread.runtimeMode = row.runtimeMode ?? defaultRuntimeMode
+    thread.runtimeMode = row.runtimeMode
+    if (row.nativePermissionMode) thread.runtimeModeInherited = true
     thread.pendingBackgroundTasks = row.running || row.live ? (row.pendingBackgroundTasks ?? []) : []
     const activeSubagents = row.running?.activeSubagentCount ??
       ((row.live || liveBusy || followers.get(row.id)?.busy) ? (row.desktopActiveSubagentCount ?? 0) : 0)
@@ -743,12 +801,11 @@ export async function loadClaudeConversations(state, {
       ] : job.text
       const env = { ...process.env }
       if (home !== join(homedir(), '.claude')) env.CLAUDE_CONFIG_DIR = home
-      const runtimeMode = row.data?.runtimeMode ?? defaultRuntimeMode
-      const chosenModel = row.data?.model ?? null
-      const modelArg = chosenModel ?? (row.model !== model.slug ? row.model : null)
-      const effortArg = row.data?.effort ?? (chosenModel ? null : row.reasoningEffort)
+      const runtimeMode = row.runtimeMode
+      const modelArg = row.model !== model.slug ? row.model : null
+      const effortArg = row.reasoningEffort
       const child = launch(binary, [
-        '-p', '--permission-mode', permissionMode[runtimeMode] ?? 'manual', '--permission-prompt-tool=stdio',
+        '-p', '--permission-mode', row.nativePermissionMode ?? permissionMode[runtimeMode] ?? 'manual', '--permission-prompt-tool=stdio',
         '--input-format', 'stream-json', '--output-format', 'stream-json',
         '--verbose', '--include-partial-messages', row.path ? '--resume' : '--session-id', sessionId(id),
         ...(modelArg ? ['--model', modelArg] : []),
@@ -1072,6 +1129,7 @@ export async function loadClaudeConversations(state, {
     follow: followThread,
     usageReport: () => claudeUsageReport(binary, home),
     goCredential: () => claudeGoCredential(home),
+    refreshModels,
     providerInfo: () => ({
       instanceId: driver, driver, displayName: 'Claude Code', enabled: true, installed: true,
       version: null, status: 'ready', auth: { status: 'unknown' }, checkedAt: timestamp(), models,
@@ -1080,7 +1138,7 @@ export async function loadClaudeConversations(state, {
     async create(cwd, requestId, selection = {}) {
       return createBridgeThread({
         cwd, requestId, selection, prefix, label: 'Claude Code', session, save: store.save,
-        defaultSlug: model.slug, index,
+        defaultSlug: model.slug, index, extra: { modelSelectedAt: timestamp(), runtimeModeSelectedAt: timestamp() },
       })
     },
     prompt,
@@ -1228,19 +1286,21 @@ export async function loadClaudeConversations(state, {
         id, row, update, kick, label: 'Claude Code',
         touch: () => { revision++; notify(id, true) },
       })) return
+      const modelChange = () => {
+        const { chosen, effort } = selectBridgeModel({
+          models, selection: command.modelSelection, driver, label: 'Claude Code',
+        })
+        return { model: chosen.slug, effort: effort ?? null, modelSelectedAt: timestamp() }
+      }
       switch (command.type) {
         case 'thread.runtime-mode.set': {
           if (!runtimeModes.includes(command.runtimeMode))
             throw Error('That Claude Code runtime mode is unavailable')
           // A running turn keeps the mode it started with; the change lands on the next turn.
-          return update(id, row, { runtimeMode: command.runtimeMode })
+          return update(id, row, { runtimeMode: command.runtimeMode, runtimeModeSelectedAt: timestamp() })
         }
-        case 'thread.model-selection.set': {
-          const { chosen, effort } = selectBridgeModel({
-            models, selection: command.modelSelection, driver, label: 'Claude Code',
-          })
-          return update(id, row, { model: chosen.isDefault ? null : chosen.slug, effort: effort ?? null })
-        }
+        case 'thread.model-selection.set':
+          return update(id, row, modelChange())
         case 'message.dispatch':
           if ((command.attachments?.length && !attachments) || command.context?.records?.length || command.freshContext ||
               command.deliveryIntent === 'restart' || typeof command.text !== 'string' ||
@@ -1249,11 +1309,15 @@ export async function loadClaudeConversations(state, {
             throw Error('This Claude Code connection cannot send this message')
           if (command.deliveryIntent === 'steer' || command.dispatchMode?.type === 'steer_active')
             throw Error('Queue a follow-up to send it after the Claude Code turn')
+          if (row.data?.accepted?.includes(command.messageId)) return
+          const changes = command.modelSelection ? modelChange() : {}
           if (command.runtimeMode !== undefined) {
             if (!runtimeModes.includes(command.runtimeMode))
               throw Error('That Claude Code runtime mode is unavailable')
-            if (command.runtimeMode !== row.runtimeMode) update(id, row, { runtimeMode: command.runtimeMode })
+            changes.runtimeMode = command.runtimeMode
+            changes.runtimeModeSelectedAt = timestamp()
           }
+          if (Object.keys(changes).length) update(id, row, changes)
           return prompt(id, command.messageId, withAttachmentPaths(command.text, attachments?.files), attachments?.images)
       }
       throw Error('This operation is unavailable for Claude Code chats')
