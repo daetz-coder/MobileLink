@@ -49,6 +49,21 @@ extension AXUIElement {
     }
 }
 let command = CommandLine.arguments.dropFirst().first ?? "probe"
+func screenLocked() -> Bool {
+    guard let session = CGSessionCopyCurrentDictionary() as NSDictionary? else { return true }
+    return session["CGSSessionScreenIsLocked"] as? Bool == true ||
+           session[kCGSessionOnConsoleKey] as? Bool == false
+}
+// Only use before a prompt has been placed in the composer.
+func requireUnlocked() {
+    if screenLocked() {
+        if command == "send" {
+            emit("error", ["code": "GEMINI_LOCKED_BEFORE_SEND", "message": "正在等待 Mac 解锁，消息尚未发送"])
+            exit(1)
+        }
+        fail("Mac 已锁屏，请解锁后再操作 Gemini")
+    }
+}
 let bundle = "com.google.GeminiMacOS"
 var running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
 let trusted = AXIsProcessTrusted()
@@ -255,9 +270,10 @@ func windows() -> [AXUIElement] {
     mainWindows().filter { ($0.attr("AXMinimized") as? Bool) == false }
 }
 if command == "probe" {
-    emit("probe", ["trusted": trusted, "running": running != nil, "hidden": running?.isHidden ?? false,
+    let locked = screenLocked()
+    emit("probe", ["locked": locked, "trusted": trusted, "running": running != nil, "hidden": running?.isHidden ?? false,
                    "displayAvailable": displayName.isEmpty || isolatedScreen() != nil,
-                   "windows": trusted ? windows().count : 0])
+                   "windows": trusted && !locked ? windows().count : 0])
     exit(0)
 }
 if command == "self-test" {
@@ -305,10 +321,17 @@ if command == "self-test" {
     check("post-copy thinking blocked", seg.thinking?.summary == "思考中")
     check("dialog text cleaned", cleanDialogText("\u{FFFC}允许\u{FEFF}") == "允许")
     check("dialog banner dropped", cleanDialogText("Gemini 是一款 AI 工具，其回答未必正确无误。") == "")
+    check("deny never allows", DialogInfo.buttonIndex(["允许"], decision: "deny") == nil)
+    check("allow never cancels", DialogInfo.buttonIndex(["取消"], decision: "allow") == nil)
+    check("single use only", DialogInfo.buttonIndex(["Always allow", "Allow once", "Deny"], decision: "allow") == 1)
+    check("reject persistent grants", DialogInfo.buttonIndex(["始终允许", "取消"], decision: "allow") == nil)
+    check("ambiguous approval", DialogInfo.buttonIndex(["允许", "执行"], decision: "allow") == nil)
+    check("reject substring matches", DialogInfo.buttonIndex(["Disallow"], decision: "allow") == nil)
     if !failures.isEmpty { fail("self-test failed: " + failures.joined(separator: ", ")) }
     emit("self-test", ["ok": true, "checks": passed])
     exit(0)
 }
+requireUnlocked()
 guard trusted else { fail("请在 Mac 系统设置中授予辅助功能权限") }
 if command == "usage" {
     let input = readInitialJSON() ?? [:]
@@ -395,9 +418,7 @@ func openGeminiWindowFromMenu() -> Bool {
 }
 
 func wakeGemini() {
-    if (CGSessionCopyCurrentDictionary() as NSDictionary?)?["CGSSessionScreenIsLocked"] as? Bool == true {
-        fail("Mac 已锁屏，解锁后才能唤醒 Gemini")
-    }
+    requireUnlocked()
     if !displayName.isEmpty && isolatedScreen() == nil { fail("请连接指定的 Gemini 隔离显示器") }
     let candidates = mainWindows()
     if candidates.count > 1 { fail("请在 Mac 上只保留一个 Gemini 主窗口") }
@@ -419,6 +440,7 @@ func wakeGemini() {
     var openedFromMenu = false
     while ProcessInfo.processInfo.systemUptime < started + 8 {
         if cancelled { emit("interrupted"); exit(0) }
+        requireUnlocked()
         let current = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
         if current?.processIdentifier != running?.processIdentifier {
             running = current
@@ -435,6 +457,7 @@ func wakeGemini() {
     fail("无法唤醒 Gemini 主窗口，请在 Mac 上打开 Gemini 并确认已登录")
 }
 
+requireUnlocked()
 if mayWake && (running == nil || running?.isHidden == true || windows().isEmpty) {
     wakeGemini()
 }
@@ -486,8 +509,8 @@ struct DialogInfo {
     let title: String
     let detail: String
     let buttons: [(label: String, element: AXUIElement)]
-    static let allowLabels = ["允许", "始终允许", "允许一次", "允许本次", "仅允许这一次", "同意", "确认", "继续", "批准", "好", "好的", "执行", "运行",
-                              "allow", "always allow", "allow once", "allow this time", "approve", "confirm", "continue", "ok", "yes", "run", "accept"]
+    static let allowLabels = ["允许", "允许一次", "允许本次", "仅允许这一次", "同意", "确认", "继续", "批准", "好", "好的", "执行", "运行",
+                              "allow", "allow once", "allow this time", "approve", "confirm", "continue", "ok", "yes", "run", "accept"]
     static let denyLabels = ["拒绝", "不允许", "不同意", "不运行", "不执行", "取消", "跳过", "停止", "驳回",
                              "deny", "don't allow", "dont allow", "do not allow", "cancel", "decline", "reject", "no", "stop"]
     static let waitingMarkers = ["正在等待输入", "等待输入", "等待确认", "等待批准", "等待审批",
@@ -519,28 +542,20 @@ struct DialogInfo {
     var fingerprint: String {
         title + "\n" + detail + "\n" + buttons.map { $0.label }.joined(separator: "|")
     }
-    private func matchedButton(_ labels: [String], excluding excluded: [String] = []) -> AXUIElement? {
-        let filtered = buttons.filter { btn in
-            let lower = btn.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return !excluded.contains(where: { lower == $0 || lower.contains($0) })
+    static func buttonIndex(_ labels: [String], decision: String) -> Int? {
+        guard decision == "allow" || decision == "deny" else { return nil }
+        let names = labels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let once = ["允许一次", "允许本次", "仅允许这一次", "allow once", "allow this time"]
+        let preferred = decision == "allow" ? once : ["拒绝", "不允许", "deny", "decline", "reject"]
+        for group in [preferred, decision == "allow" ? allowLabels : denyLabels] {
+            let matches = names.indices.filter { group.contains(names[$0]) }
+            if !matches.isEmpty { return matches.count == 1 ? matches[0] : nil }
         }
-        if let exact = filtered.first(where: { labels.contains($0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }) {
-            return exact.element
-        }
-        return filtered.first(where: { btn in
-            let lower = btn.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return labels.contains(where: { lower.contains($0) })
-        })?.element
+        return nil
     }
     func button(for decision: String) -> AXUIElement? {
-        if decision == "allow" {
-            return matchedButton(DialogInfo.allowLabels, excluding: DialogInfo.denyLabels) ?? buttons.last?.element
-        }
-        return matchedButton(DialogInfo.denyLabels) ?? buttons.first?.element
-    }
-    // full-access only presses a button that actually reads as an approval, never a fallback.
-    func allowButton() -> AXUIElement? {
-        matchedButton(DialogInfo.allowLabels, excluding: DialogInfo.denyLabels)
+        guard let index = Self.buttonIndex(buttons.map { $0.label }, decision: decision) else { return nil }
+        return buttons[index].element
     }
 }
 func extractDialog(_ container: AXUIElement) -> DialogInfo {
@@ -702,7 +717,7 @@ struct View {
         }.joined(separator: "\n\n")
     }
     var cachedChats = [CachedChat]()
-    init(_ app: NSRunningApplication, _ window: AXUIElement, allowDialog: Bool = false, scope: ScanScope = .full) {
+    init(_ app: NSRunningApplication, _ window: AXUIElement, allowDialog: Bool = false, scope: ScanScope = .full, selectionRetries: Int = 2) {
         guard !app.isHidden, windows() == [window] else { fail("Gemini 窗口已变化") }
         let windowRect = frame(window)
         if !displayName.isEmpty {
@@ -833,8 +848,18 @@ struct View {
                 for child in rawChildren.reversed() { stack.append((child, depth + 1, childInTranscript)) }
             }
         }
-        if scope == .chrome && cachedChats.isEmpty && inputs.isEmpty && modelSelector == nil {
-            self = View(app, window, allowDialog: allowDialog, scope: .full)
+        // The empty chat screen nests the composer inside the main scroll area
+        // even with a fully populated sidebar.
+        if scope == .chrome && inputs.isEmpty && modelSelector == nil {
+            self = View(app, window, allowDialog: allowDialog, scope: .full, selectionRetries: selectionRetries)
+            return
+        }
+        // During sidebar virtualization AX can return half the rows and no selection.
+        // Re-read that snapshot only. Never substitute a previously selected ID.
+        if selectionRetries > 0, selected == nil, !cancelled,
+           command == "send" || command == "history" || command == "list" || command == "approve" {
+            usleep(140000)
+            self = View(app, window, allowDialog: allowDialog, scope: scope, selectionRetries: selectionRetries - 1)
             return
         }
         // Classify transcript segments: separate inline approval cards from real user/assistant turns.
@@ -1106,6 +1131,28 @@ func readInitialInput() -> [String: String]? {
     }
     return out
 }
+// Ownership and the dialog must still match immediately before the click.
+// Never retry a click when the desktop has not confirmed the transition.
+func applyDecision(_ decision: String, desktopId: String, fingerprint: String) -> String? {
+    guard !cancelled, !screenLocked() else { return "Mac 已锁屏或请求已取消" }
+    let fresh = View(app, window, allowDialog: true, scope: .poll)
+    guard fresh.selected == desktopId, let dialog = fresh.dialog, dialog.fingerprint == fingerprint else {
+        return "Gemini 会话或审批已变化，请刷新后重试"
+    }
+    guard let button = dialog.button(for: decision) else { return "无法唯一匹配审批按钮，请在 Mac 上处理" }
+    guard !cancelled, !screenLocked(),
+          AXUIElementPerformAction(button, "AXPress" as CFString) == .success else {
+        return "点击桌面端确认按钮失败，请在 Mac 上核对"
+    }
+    for _ in 0..<10 {
+        usleep(150000)
+        if cancelled || screenLocked() { break }
+        let after = View(app, window, allowDialog: true, scope: .poll)
+        guard after.selected == desktopId else { break }
+        if after.dialog?.fingerprint != fingerprint { return nil }
+    }
+    return "未确认审批结果，请在 Mac 上核对"
+}
 if command == "approve" {
     guard let input = readInitialInput(),
           let desktopId = input["desktopId"], !desktopId.isEmpty,
@@ -1126,11 +1173,10 @@ if command == "approve" {
     view = View(app, window, allowDialog: true, scope: .poll)
     guard !cancelled, view.selected == desktopId else { fail("Gemini 会话已切换") }
     guard let dialog = view.dialog else { fail("桌面端确认请求已关闭") }
-    if let expected = input["fingerprint"], !expected.isEmpty, dialog.fingerprint != expected {
+    guard let expected = input["fingerprint"], !expected.isEmpty, dialog.fingerprint == expected else {
         fail("桌面端确认请求已变化，请刷新后重试")
     }
-    guard let button = dialog.button(for: decision) else { fail("未找到可点击的确认按钮") }
-    guard AXUIElementPerformAction(button, "AXPress" as CFString) == .success else { fail("点击桌面端确认按钮失败") }
+    if let error = applyDecision(decision, desktopId: desktopId, fingerprint: expected) { fail(error) }
     emit("approve", ["desktopId": desktopId, "decision": decision, "title": dialog.title])
     exit(0)
 }
@@ -1242,6 +1288,7 @@ let workspaceRemove = view.workspacePillIndex.map { view.cachedButtons[$0].eleme
 let attachmentRemoves = view.matching(["移除", "Remove", "Remove attachment"]).filter { $0 != workspaceRemove }
 guard attachmentRemoves.isEmpty else { fail("请先移除 Gemini 输入框中的附件") }
 let composer = view.composer()
+requireUnlocked()
 guard AXUIElementSetAttributeValue(composer, "AXValue" as CFString, text as CFString) == .success else { fail("Gemini 后台输入失败") }
 usleep(250000)
 view = View(app, window, scope: .chrome)
@@ -1253,45 +1300,38 @@ guard send.count == 1 else {
     if composer.value == text { AXUIElementSetAttributeValue(composer, "AXValue" as CFString, "" as CFString) }
     fail("未能确认 Gemini 发送按钮")
 }
+guard !screenLocked() else { fail("输入后 Mac 已锁屏，未点击发送。请先检查 Gemini 草稿") }
 send[0].press()
 emit("submitted")
 var last = ""
 var stable = 0
 var lastStatus = ""
 var pendingApproval: (id: String, fingerprint: String)?
-var resolvedApproval: (fingerprint: String, ticksRemaining: Int)?
 var autoApproved = ""
 var selectionMismatch = 0
 let deadline = ProcessInfo.processInfo.systemUptime + 600
 while ProcessInfo.processInfo.systemUptime < deadline {
     usleep(400000)
+    if screenLocked() {
+        if let old = pendingApproval {
+            emit("approval_closed", ["requestId": old.id, "message": "Mac 已锁屏，请解锁后重新确认"])
+            pendingApproval = nil
+        }
+        if cancelled { fail("Mac 已锁屏，无法确认中断结果") }
+        continue
+    }
     view = View(app, window, allowDialog: true, scope: .poll)
-    if let dialog = view.dialog {
-        if cancelled {
-            if let old = pendingApproval {
-                emit("approval_resolved", ["requestId": old.id])
-                pendingApproval = nil
-            }
-            emit("interrupted")
-            exit(0)
-        }
-        if let recently = resolvedApproval {
-            if recently.fingerprint == dialog.fingerprint && recently.ticksRemaining > 0 {
-                resolvedApproval = (recently.fingerprint, recently.ticksRemaining - 1)
-                continue
-            }
-            resolvedApproval = nil
-        }
-        if autoApprove, let allow = dialog.allowButton() {
-            if autoApproved != dialog.fingerprint {
-                autoApproved = dialog.fingerprint
-                AXUIElementPerformAction(allow, "AXPress" as CFString)
-            }
+    if let dialog = view.dialog, let id = target {
+        if cancelled { emit("interrupted"); exit(0) }
+        guard view.selected == id else { fail("审批目标会话已变化，请在 Mac 上核对") }
+        if autoApprove, autoApproved != dialog.fingerprint, dialog.button(for: "allow") != nil {
+            autoApproved = dialog.fingerprint
+            // Re-read the desktop on the next tick. Never automatically repeat an uncertain click.
+            _ = applyDecision("allow", desktopId: id, fingerprint: dialog.fingerprint)
             continue
         }
-        autoApproved = ""
         if pendingApproval?.fingerprint != dialog.fingerprint {
-            if let old = pendingApproval { emit("approval_resolved", ["requestId": old.id]) }
+            if let old = pendingApproval { emit("approval_closed", ["requestId": old.id]) }
             let reqId = UUID().uuidString
             pendingApproval = (reqId, dialog.fingerprint)
             emit("approval", [
@@ -1301,20 +1341,19 @@ while ProcessInfo.processInfo.systemUptime < deadline {
                 "buttons": dialog.buttons.map { $0.label },
             ])
         }
-        if let activeApproval = pendingApproval, let decision = approvalInbox.take(activeApproval.id) {
-            if let button = dialog.button(for: decision) {
-                AXUIElementPerformAction(button, "AXPress" as CFString)
+        if let request = pendingApproval, let decision = approvalInbox.take(request.id) {
+            if let error = applyDecision(decision, desktopId: id, fingerprint: request.fingerprint) {
+                emit("approval_error", ["requestId": request.id, "message": error])
+            } else {
+                emit("approval_resolved", ["requestId": request.id])
+                pendingApproval = nil
             }
-            resolvedApproval = (dialog.fingerprint, 8)
-            emit("approval_resolved", ["requestId": activeApproval.id])
-            pendingApproval = nil
         }
         continue
     } else {
         autoApproved = ""
-        resolvedApproval = nil
         if let old = pendingApproval {
-            emit("approval_resolved", ["requestId": old.id])
+            emit("approval_closed", ["requestId": old.id])
             pendingApproval = nil
         }
     }
@@ -1342,6 +1381,8 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         if cancelled || deadline - ProcessInfo.processInfo.systemUptime < 570 { fail("未能绑定新会话，请在 Mac 确认发送状态") }
         continue
     }
+    // A new chat can present a dialog before the first verified sidebar binding.
+    if view.dialog != nil { continue }
     if let currentSelection = view.selected, currentSelection != id {
         selectionMismatch += 1
         guard selectionMismatch < 3 else { fail("Gemini 会话已切换，已暂停") }
@@ -1365,6 +1406,7 @@ while ProcessInfo.processInfo.systemUptime < deadline {
         AXUIElementSetAttributeValue(scrollBar, "AXValue" as CFString, 1.0 as NSNumber)
     }
     if cancelled {
+        guard view.selected == id, !screenLocked() else { fail("无法验证中断目标") }
         if view.stops.count == 1 {
             AXUIElementPerformAction(view.stops[0], "AXPress" as CFString)
             usleep(500000)

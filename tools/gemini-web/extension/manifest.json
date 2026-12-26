@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "MobileLink Gemini",
+  "description": "Continue a verified Gemini conversation from MobileLink while your Mac is locked.",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9K6eCPyy/477q5iidjmiMVc9Ald0w0S1jxYGxFXLdgf9jcxTe1SV3IB0dDOhQsRCcTK5fAOBltsVtDxraVeBHLG4GB3biydD6KvLOEe2896dyk/51ZHdplY9r6H14wFTBUJ1YTyJAPNYxJzxXvr3Cy9MUxzrZ7RB9zRY+/uNgGc+avfC91ET3V8SBK3tmSjdzNOy7ZhxoNfRnsa+6DFOtyVCIgggAzFJ/tBGdiXmxFbKsj0AkG6UmLM/KLeYMqVNqWDnlCWHHHdfWGS+MqLPH6IXp0hsVEed/NmgEd4zw8AlRuMUlwjUviZXvEfFC5iV8JN5gg95ctEiOU0o+3HIBwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://gemini.google.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

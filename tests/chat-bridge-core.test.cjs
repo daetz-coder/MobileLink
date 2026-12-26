@@ -119,11 +119,14 @@ test("dispatchBridgeCommand promotes queued messages to steer immediately", asyn
   assert.equal(kicked, 0);
 
   row.running = null;
+  assert.throws(() => dispatchBridgeCommand(
+    { type: "queued-message.promote-to-steer", queuedRunId: queueRunId(first), targetRunId: "turn-1" },
+    { id: "thread", row, update, kick: () => { kicked++; }, label: "Test" },
+  ), /turn changed/);
   const handledIdle = dispatchBridgeCommand(
     {
-      type: "queued-message.promote-to-steer",
-      queuedRunId: queueRunId(first),
-      targetRunId: "turn-1",
+      type: "queued-run.start",
+      runId: queueRunId(first),
     },
     { id: "thread", row, update, kick: () => { kicked++; }, touch: () => {}, label: "Test" },
   );
@@ -174,4 +177,18 @@ test("queuePrompt starts immediately via startNow when idle without flashing int
   assert.equal(kicks, 1);
   assert.equal(data.queue.length, 1);
   assert.equal(data.queue[0].text, "second while busy");
+});
+
+test("a metadata-only write migrates legacy inline turns before removing them", async (t) => {
+  const { createSessionStore } = await import("../bridge/chat-bridge-core.mjs");
+  const directory = mkdtempSync(join(tmpdir(), "mc-legacy-turns-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const key = randomUUID();
+  const id = "antigravity:" + key;
+  const turns = [{ id: "mobile-only", items: [] }];
+  writeFileSync(join(directory, key + ".json"), JSON.stringify({ cwd: directory, queue: [], turns }));
+  const open = () => createSessionStore({ directory, prefix: "antigravity:", isId: k => k === key });
+  const store = open();
+  store.save(id, { ...store.overrides.get(id), pinnedAt: new Date().toISOString() });
+  assert.deepEqual(open().overrides.get(id).turns, turns);
 });

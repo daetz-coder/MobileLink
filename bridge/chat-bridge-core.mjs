@@ -60,15 +60,14 @@ export function createSessionStore({ directory, prefix, isId, onSave }) {
     const data = parseLine(readFileSync(join(directory, file.name), 'utf8'))
     if (data && typeof data.cwd === 'string' && isAbsolute(data.cwd) && Array.isArray(data.queue)) {
       const turnsFile = join(directory, id + '.turns.json')
-      let turns = data.turns
+      // Only a successfully read companion file can be skipped on the next save.
       try {
         const externalTurns = parseLine(readFileSync(turnsFile, 'utf8'))
-        if (Array.isArray(externalTurns)) turns = externalTurns
+        if (Array.isArray(externalTurns)) {
+          data.turns = externalTurns
+          savedTurns.set(prefix + id, externalTurns)
+        }
       } catch {}
-      if (Array.isArray(turns)) {
-        data.turns = turns
-        savedTurns.set(prefix + id, turns)
-      }
       overrides.set(prefix + id, data)
     }
   }
@@ -280,16 +279,12 @@ export function dispatchBridgeCommand(command, { id, row, update, kick, touch, l
         return true
       }
       if (command.type === 'queued-message.promote-to-steer') {
-        const nextQueue = [queued, ...queue.filter(job => job !== queued)]
-        if (row.running) {
-          update(id, row, { held: false, queue: nextQueue })
-          row.running.promoteQueued = true
-          row.running.stopping = true
-          row.running.terminate?.()
-        } else {
-          update(id, row, { held: false, last: interruptedJob(row), queue: nextQueue })
-          kick(id)
-        }
+        if (!row.running || row.running.stopping || !command.targetRunId || command.targetRunId !== row.running.turn.id)
+          throw Error(`The active ${label} turn changed. Refresh the queue before sending.`)
+        update(id, row, { held: false, queue: [queued, ...queue.filter(job => job !== queued)] })
+        row.running.promoteQueued = true
+        row.running.stopping = true
+        row.running.terminate?.()
         return true
       }
       const editing = command.type === 'queued-run.edit'

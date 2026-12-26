@@ -2,9 +2,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { geminiWeb } from './gemini-web.mjs'
 import { geminiDesktop } from './gemini-desktop.mjs'
 import { geminiPermissionRequests } from './gemini-permissions.mjs'
-import { threadShell } from './t3-desktop.mjs'
+import { queueRunId, threadShell } from './t3-desktop.mjs'
 import { withAttachmentPaths } from './thread-uploads.mjs'
 import {
   applyRunSummary, bridgeProject, chatSeconds, chatTimestamp, chatUuid,
@@ -38,10 +39,8 @@ function matchProjectRoot(workspaceName, projectRoots) {
   const uniqueRoots = [...new Set(projectRoots.filter(root => typeof root === 'string' && root.trim()))]
   const exactPath = uniqueRoots.find(root => root === target)
   if (exactPath) return exactPath
-  const exactBase = uniqueRoots.find(root => basename(root) === target)
-  if (exactBase) return exactBase
-  const lower = target.toLowerCase()
-  return uniqueRoots.find(root => basename(root).toLowerCase() === lower) ?? null
+  const matches = uniqueRoots.filter(root => basename(root).toLowerCase() === target.toLowerCase())
+  return matches.length === 1 ? matches[0] : null
 }
 
 function createWorkspaceCache(filePath) {
@@ -173,6 +172,17 @@ function applyGeminiSummary(thread, row) {
   applyRunSummary(thread, row)
   if (!thread.pendingRuntimeRequest && row.desktopApproval) {
     thread.pendingRuntimeRequest = row.desktopApproval.summary()
+  }
+  const waiting = row.waitingForMacUnlock && row.data.queue[0]
+  if (waiting) {
+    thread.waitingForMacUnlock = true
+    thread.status = 'queued'
+    thread.latestRunId = queueRunId(waiting)
+    thread.latestRunRequestedAt = waiting.requestedAt
+    thread.latestRunStartedAt = null
+    thread.latestRunCompletedAt = null
+    thread.lastError = null
+    return
   }
   const last = row.data?.turns?.at(-1)
   if (!row.running && (row.desktopRunning || last?.status === 'inProgress' || thread.pendingRuntimeRequest)) {
@@ -306,10 +316,14 @@ function sanitizeTurn(turn) {
   return changed ? { turn: { ...turn, items }, changed: true } : { turn, changed: false }
 }
 
-function compactTurns(turns) {
+function compactTurns(turns, accepted = []) {
   if (!Array.isArray(turns) || turns.length === 0) {
     return { turns: [], removed: 0, cleaned: 0 }
   }
+  // Phone submissions have distinct identities even if both question and answer repeat.
+  const phoneIds = new Set(accepted)
+  const isPhone = turn => turn.origin === 'phone' ||
+    turn.items?.some(item => item.type === 'userMessage' && phoneIds.has(item.id))
   const result = []
   let removed = 0
   let cleaned = 0
@@ -317,6 +331,10 @@ function compactTurns(turns) {
     const sanitized = sanitizeTurn(rawTurn)
     const turn = sanitized.turn
     if (sanitized.changed) cleaned++
+    if (isPhone(turn)) {
+      result.push(turn)
+      continue
+    }
     const normText = normalizeText(turnPromptText(turn))
     const normAns = normalizeText(turnAnswerText(turn))
     const hasActivity = (turn?.items ?? []).some(item => item.type === 'reasoning' || item.type === 'claudeTool')
@@ -352,7 +370,7 @@ function compactTurns(turns) {
       const preferNext = (!prevText && Boolean(normText)) ||
         (normText === prevText && normAns.length > prevAns.length) ||
         (normText === prevText && prev.status === 'inProgress' && turn.status !== 'inProgress')
-      if (preferNext) result[matchedIdx] = turn
+      if (preferNext && !isPhone(prev)) result[matchedIdx] = turn
       removed++
       continue
     }
@@ -460,10 +478,30 @@ function mergeImportedTurns(id, existingTurns, desktopTurns) {
   return { turns: existing, added, updated }
 }
 
-export async function loadGeminiConversations(state, { run } = {}) {
+export async function loadGeminiConversations(state, { run, web = geminiWeb(state) } = {}) {
   if (!run && (process.platform !== 'darwin' || !existsSync('/Applications/Gemini.app'))) return
   run ??= geminiDesktop(state)
   let revision = 0, closed = false, importing = false, scanning = false, active, approving
+  let available = false, macLocked = false, unlockTimer, lockRevision = 0
+  // A blocked new chat must not starve an unrelated, already-bound conversation.
+  const deferredUntilUnlock = new Set()
+  function webAnchor(data) {
+    // Legacy locked sends never reached Gemini. Match the preceding real exchange,
+    // but never replay the failed message itself or skip a partial reply.
+    const last = data.turns?.findLast(turn => turn.status !== 'failed' || turnAnswerText(turn))
+    if (!data.desktopId || last?.status !== 'completed' || !web.connected() ||
+        (data.model && data.model !== defaultModelSlug) || process.env.MOBILELINK_GEMINI_MODEL) return null
+    const next = data.queue[0]
+    if (next?.images?.length || next?.text?.includes('Files attached from MobileLink:')) return null
+    const query = turnPromptText(last), answer = turnAnswerText(last)
+    if (!query || !answer) return null
+    const title = workspaceCache.entries.get(data.desktopId)?.title || data.title
+    if (!data.webPath && !title) return null
+    return { query, answer, title, path: data.webPath }
+  }
+  function needsUnlock(id, data) {
+    return macLocked && (deferredUntilUnlock.has(id) || !webAnchor(data))
+  }
   const discoveredModels = new Set()
   let lastDesktopInfo = null
   let lastDesktopInfoAt = 0
@@ -573,12 +611,12 @@ export async function loadGeminiConversations(state, { run } = {}) {
             const data = overrides.get(id)
             if (!data?.desktopId) continue
             const isPending = pendingHistorySync.has(id)
-            const isSelectedActive = data.desktopId === info.selected &&
-              (desktopRunning.has(data.desktopId) || data.turns?.at(-1)?.status === 'inProgress' || desktopApprovals.has(id))
+            if (data.desktopId !== info.selected) continue
+            const isSelectedActive = desktopRunning.has(data.desktopId) ||
+              data.turns?.at(-1)?.status === 'inProgress' || desktopApprovals.has(id)
             if (!isPending && !(isSelectedActive && Date.now() - (autoSyncedHistory.get(id) ?? 0) >= autoSyncIntervalMs)) continue
-            if (isPending && info.busy && data.desktopId !== info.selected) continue
             autoSyncedHistory.set(id, Date.now())
-            const synced = await syncHistory(id, { onlyIfSelected: isSelectedActive || Boolean(info.busy) }).catch(() => null)
+            const synced = await syncHistory(id, { onlyIfSelected: true }).catch(() => null)
             if (synced && !synced.skipped) pendingHistorySync.delete(id)
           }
         } finally {
@@ -627,6 +665,8 @@ export async function loadGeminiConversations(state, { run } = {}) {
       runtimeMode: data.runtimeMode ?? defaultRuntimeMode,
       desktopRunning: isDesktopRunning,
       desktopApproval,
+      waitingForMacUnlock: needsUnlock(id, data) && active?.id !== id && !data.held && !data.archivedAt &&
+        !desktopApproval && !isDesktopRunning && data.queue.length > 0,
       // Desktop runs imported into the thread keep it marked running until a sync
       // resolves the last in-progress turn.
       status: isDesktopRunning || lastTurn?.status === 'inProgress' || desktopApproval ? { type: 'active' } : { type: 'idle' },
@@ -649,7 +689,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     return { ...turn, items, status: 'inProgress', completedAt: null }
   }
   for (const [id, data] of overrides) {
-    const compacted = compactTurns(data.turns)
+    const compacted = compactTurns(data.turns, data.accepted)
     const changes = compacted.removed > 0 || compacted.cleaned > 0 ? { turns: compacted.turns } : null
     if (data.last?.status === 'running') {
       const endedAt = chatTimestamp()
@@ -662,7 +702,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
         continue
       }
       const last = { ...data.last, status: 'interrupted', endedAt, error: '请在 Mac 确认上次发送状态' }
-      const turn = conversationTurn(id, last.id, last.text, last.at)
+      const turn = { ...conversationTurn(id, last.id, last.text, last.at), origin: 'phone' }
       const baseTurns = compacted.turns
       update(id, session(id), { held: true, last, turns: [...baseTurns, { ...turn, status: last.status, completedAt: chatSeconds(endedAt) }] })
     } else if (changes) {
@@ -676,7 +716,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     clearDesktopApproval(id)
     abortBackground()
     const job = { ...next, at: chatTimestamp(), status: 'running' }
-    const turn = conversationTurn(id, job.id, job.text, job.at)
+    const turn = { ...conversationTurn(id, job.id, job.text, job.at), origin: 'phone' }
     const controller = new AbortController()
     const permissions = geminiPermissionRequests(id, turn.id)
     const current = active = { id, job, turn, permissions, terminate: () => controller.abort() }
@@ -691,19 +731,15 @@ export async function loadGeminiConversations(state, { run } = {}) {
       active = null
       throw cause
     }
-    let error = null
+    let error = null, submitted = false, deferUntilUnlock = false
     try {
       const imagePaths = (job.images ?? []).map(({ path }) => path).filter(Boolean)
       const promptText = imagePaths.length
         ? [job.text, ...imagePaths.map(path => `Attached image: ${path}`)].filter(Boolean).join('\n\n')
         : job.text
       const requestedModel = row.data.model && row.data.model !== defaultModelSlug ? row.data.model : undefined
-      const result = await run('send', {
-        text: promptText,
-        desktopId: row.data.desktopId,
-        mode: row.data.runtimeMode ?? defaultRuntimeMode,
-        ...(requestedModel ? { model: requestedModel } : {}),
-      }, (event, control) => {
+      const observe = (event, control) => {
+        if (event.type === 'submitted' || event.type === 'binding') submitted = true
         if (event.type === 'binding') update(id, row, { desktopId: event.desktopId })
         if (event.type === 'submitted') update(id, row, { submitted: true })
         if (permissions.observe(event, control?.write)) notify(id, true)
@@ -712,15 +748,45 @@ export async function loadGeminiConversations(state, { run } = {}) {
           current.partial = sanitizeGeminiText(event.text)
           notify(id, false)
         }
-      }, controller.signal)
+      }
+      let result
+      try {
+        result = await run('send', {
+          text: promptText,
+          desktopId: row.data.desktopId,
+          mode: row.data.runtimeMode ?? defaultRuntimeMode,
+          ...(requestedModel ? { model: requestedModel } : {}),
+        }, observe, controller.signal)
+      } catch (cause) {
+        if (submitted || cause.code !== 'GEMINI_LOCKED_BEFORE_SEND' || current.stopping ||
+            imagePaths.length || job.text.includes('Files attached from MobileLink:')) throw cause
+        const anchor = webAnchor(row.data)
+        if (!anchor) throw cause
+        setLocked(true)
+        current.web = true
+        notify(id, true)
+        result = await web.send(anchor, job.text, observe, controller.signal)
+        if (result.webPath) update(id, row, { webPath: result.webPath })
+      }
       const cleanedMarkdown = sanitizeGeminiText(result.markdown).trim()
       if (!overrides.get(id).desktopId || !cleanedMarkdown) throw Error('Gemini 未确认会话或回复')
       current.partial = cleanedMarkdown
     } catch (cause) {
-      if (!current.stopping) error = cause.message || 'Gemini Desktop unavailable'
+      // Only a pre-submit refusal from our helper is safe to replay. Never infer it
+      // from a timeout, loss of the window or the lack of a submitted event.
+      if (!current.stopping && !submitted && cause.code === 'GEMINI_LOCKED_BEFORE_SEND') deferUntilUnlock = true
+      else if (!current.stopping) error = cause.message || 'Gemini Desktop unavailable'
     } finally {
       permissions.clear()
       active = null
+    }
+    if (deferUntilUnlock) {
+      deferredUntilUnlock.add(id)
+      setLocked(true)
+      const latest = overrides.get(id)
+      update(id, row, { last: row.data.last ?? null, queue: [next, ...latest.queue] })
+      kick()
+      return
     }
     const endedAt = chatTimestamp()
     const status = current.stopping ? 'interrupted' : error ? 'failed' : 'completed'
@@ -741,10 +807,10 @@ export async function loadGeminiConversations(state, { run } = {}) {
     })
     kick()
   }
-  function nextQueuedThread() {
+  function nextQueuedThread(includeBlocked = false) {
     return [...overrides].filter(([id, data]) =>
-      data.queue.length &&
-      !data.held &&
+      data.queue.length && (includeBlocked || !needsUnlock(id, data)) &&
+      !data.archivedAt && !data.held &&
       !desktopApprovals.has(id) &&
       !(data.submitted && !data.desktopId) &&
       !(data.desktopId && desktopRunning.has(data.desktopId))
@@ -768,7 +834,19 @@ export async function loadGeminiConversations(state, { run } = {}) {
   function kick() {
     if (closed || active || approving) return
     const next = nextQueuedThread()
-    if (!next) return
+    if (!next) {
+      if (!macLocked || !nextQueuedThread(true)) {
+        clearTimeout(unlockTimer)
+        unlockTimer = undefined
+      } else if (!unlockTimer) {
+        unlockTimer = setTimeout(() => {
+          unlockTimer = undefined
+          void probe()
+        }, 5000)
+        unlockTimer.unref?.()
+      }
+      return
+    }
     if (importing || scanning || listInFlight) {
       // Preempt in-flight background list/history/scan so user messages never wait on locks.
       abortBackground()
@@ -777,7 +855,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     void start(next[0]).catch(error => suspendThread(next[0], error))
   }
   async function startNow(id, row, next, accepted) {
-    if (closed || active || approving || desktopApprovals.has(id)) return false
+    if (closed || needsUnlock(id, row.data) || active || approving || desktopApprovals.has(id)) return false
     if (row.data.submitted && !row.data.desktopId) return false
     if (row.data.desktopId && desktopRunning.has(row.data.desktopId)) return false
     if (importing || scanning || listInFlight) {
@@ -786,7 +864,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     }
     if (closed || active || approving || importing || scanning || listInFlight || desktopApprovals.has(id)) return false
     const fresh = session(id)
-    if (!fresh || fresh.data.held || fresh.data.queue.length > 0) return false
+    if (!fresh || needsUnlock(id, fresh.data) || fresh.data.archivedAt || fresh.data.held || fresh.data.queue.length > 0) return false
     if (fresh.data.desktopId && desktopRunning.has(fresh.data.desktopId)) return false
     void start(id, { row: fresh, next, accepted }).catch(error => suspendThread(id, error))
     return active?.id === id
@@ -800,10 +878,26 @@ export async function loadGeminiConversations(state, { run } = {}) {
     if (data.submitted && !data.desktopId) throw Error('请先确认 Mac 上未绑定的 Gemini 对话')
     return queuePrompt({ lookup, session, update, kick, startNow }, id, requestId, text, images)
   }
-  let available = false
+  function setLocked(value) {
+    lockRevision++
+    if (value) available = false
+    if (macLocked === value) return
+    macLocked = value
+    if (!value) {
+      deferredUntilUnlock.clear()
+      clearTimeout(unlockTimer)
+      unlockTimer = undefined
+    }
+    revision++
+    for (const [id, data] of overrides) if (data.queue.length) notify(id, true)
+  }
   async function probe() {
+    const before = lockRevision
     const state = await run('probe').catch(() => null)
-    available = Boolean(state?.trusted && state.running && !state.hidden && state.windows === 1 && state.displayAvailable)
+    if (closed || before !== lockRevision) return
+    if (typeof state?.locked === 'boolean') setLocked(state.locked)
+    available = Boolean(!macLocked && state?.trusted && state.running && !state.hidden && state.windows === 1 && state.displayAvailable)
+    kick()
   }
   async function desktopInfo({ includeUsage = false } = {}) {
     if (approving) throw Error('请等待 Gemini 审批完成')
@@ -1018,9 +1112,9 @@ export async function loadGeminiConversations(state, { run } = {}) {
               pendingHistorySync.delete(id)
               continue
             }
-            if (info.busy && data.desktopId !== info.selected) continue
+            if (data.desktopId !== info.selected) continue
             autoSyncedHistory.set(id, Date.now())
-            const synced = await syncHistory(id, { onlyIfSelected: Boolean(info.busy) }).catch(() => null)
+            const synced = await syncHistory(id, { onlyIfSelected: true }).catch(() => null)
             if (synced && !synced.skipped) pendingHistorySync.delete(id)
           }
         }
@@ -1051,6 +1145,7 @@ export async function loadGeminiConversations(state, { run } = {}) {
     follow, onCatalogChange, prompt, syncHistory, syncSidebarWorkspaces, revision: () => revision,
     close() {
       closed = true
+      clearTimeout(unlockTimer)
       syncDetailPolling()
       abortBackground()
       for (const id of [...desktopApprovals.keys()]) clearDesktopApproval(id)
@@ -1185,12 +1280,19 @@ export async function loadGeminiConversations(state, { run } = {}) {
       }
       const snapshot = paginateDetail({ id, row, turns, running: row.running, job: row.data.last,
         modelSlug: defaultModelSlug, bounded, cursor, label, applySummary: applyGeminiSummary })
+      for (const run of snapshot.projection.runs) {
+        if (run.status === 'queued') run.queueCanSteer = Boolean(row.running && !row.running.stopping && !row.running.web)
+      }
       return !cursor && !row.running && row.desktopApproval ? row.desktopApproval.project(snapshot) : snapshot
     },
     async dispatch(command, attachments) {
       const id = command.threadId
       const row = lookup(id)
-      if (command.type === 'runtime-request.respond' && !row.running?.permissions && desktopApprovals.has(id)) {
+      if (command.type === 'runtime-request.respond' && row.running?.permissions) {
+        await row.running.permissions.respond(command)
+        return true
+      }
+      if (command.type === 'runtime-request.respond' && desktopApprovals.has(id)) {
         const entry = desktopApprovals.get(id)
         if (!entry || entry.requestId !== command.requestId) {
           throw Error('This Gemini Desktop request has already closed.')
@@ -1216,6 +1318,8 @@ export async function loadGeminiConversations(state, { run } = {}) {
         }
         return true
       }
+      if (command.type === 'queued-message.promote-to-steer' && row.running?.web)
+        throw Error('请等待 Gemini 网页回复，无法中断网页端任务')
       if (command.type === 'message.dispatch') {
         if ((command.attachments?.length && !attachments) || command.context?.records?.length || command.freshContext ||
             command.deliveryIntent === 'restart' || typeof command.text !== 'string' ||
@@ -1246,7 +1350,11 @@ export async function loadGeminiConversations(state, { run } = {}) {
         })
         return update(id, row, { model: chosen.isDefault ? null : chosen.slug })
       }
-      if (dispatchBridgeCommand(command, { id, row, update, kick, label, touch: () => notify(id, true) })) return
+      if (dispatchBridgeCommand(command, { id, row, update, kick, label, touch: () => notify(id, true) })) {
+        if (command.type === 'queued-run.cancel' && !overrides.get(id)?.queue.length) deferredUntilUnlock.delete(id)
+        if (['thread.unarchive', 'thread.archive', 'queued-run.cancel'].includes(command.type)) kick()
+        return
+      }
       throw Error('Gemini Desktop 不支持此操作')
     },
   }

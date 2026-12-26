@@ -125,7 +125,7 @@ export function geminiDesktop(state) {
         let parsed
         try { parsed = JSON.parse(line) } catch { continue }
         last = parsed
-        if (last.type === 'error') throw Error(last.message)
+        if (last.type === 'error') throw Object.assign(Error(last.message), { code: last.code })
         onEvent(last, control)
       }
       if (last?.type === 'interrupted') throw Error('Gemini 已中断')

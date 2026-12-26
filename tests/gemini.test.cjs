@@ -227,6 +227,7 @@ test('Gemini supports model selection, promote-to-steer, attachments and usage l
     type: 'queued-message.promote-to-steer',
     threadId: id,
     queuedRunId: queuedRun.id,
+    targetRunId: detailBefore.projection.thread.activeRunId,
   })
   await tick()
   await tick()
@@ -1127,3 +1128,172 @@ test('Gemini Swift helper self-test covers AX cleaning, banner filtering, and ha
 
 
 
+test('locked Gemini keeps the original queue, edits and attachments across restart and unlock', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let locked = true, checks = 0
+  const sent = []
+  const desktopId = 'sidebar.conversation.recover'
+  const { engine, id, load } = await setup(t, async (command, input, emit) => {
+    if (command === 'probe') {
+      checks++
+      if (checks === 1) throw Error('probe unavailable')
+      return { locked, trusted: true, running: true, windows: 1, displayAvailable: true }
+    }
+    if (command === 'history') return { desktopId, turns: [] }
+    assert.equal(command, 'send')
+    if (locked) throw Object.assign(Error('locked'), { code: 'GEMINI_LOCKED_BEFORE_SEND' })
+    sent.push(input)
+    emit({ type: 'submitted' })
+    emit({ type: 'binding', desktopId })
+    return { markdown: 'ok' }
+  })
+  const first = randomUUID()
+  await engine.prompt(id, first, 'first', [{ path: '/example/image.png' }])
+  await tick()
+  await engine.prompt(id, first, 'first')
+  await engine.prompt(id, randomUUID(), 'second')
+  await engine.prompt(id, randomUUID(), 'cancel')
+  const { projection } = await engine.detail(id)
+  assert.equal(projection.thread.status, 'queued')
+  assert.equal(projection.thread.waitingForMacUnlock, true)
+  assert.deepEqual(projection.runs.map(r => r.status), ['queued','queued','queued'])
+  assert.equal(projection.thread.latestRunId, projection.runs[0].id)
+  await engine.dispatch({ threadId: id, type: 'queued-run.edit', runId: projection.runs[1].id, text: 'edited' })
+  await engine.dispatch({ threadId: id, type: 'queued-run.cancel', runId: projection.runs[2].id })
+  await engine.close()
+  const next = await load()
+  t.after(() => next.close())
+  await tick()
+  for (let i = 0; i < 2; i++) {
+    t.mock.timers.tick(5000)
+    await tick()
+    assert.equal(next.providerInfo().status, 'warning')
+    assert.equal((await next.detail(id)).projection.thread.queuedMessageCount, 2)
+  }
+  assert.equal(checks, 2)
+  locked = false
+  t.mock.timers.tick(5000)
+  await tick()
+  assert.equal(next.providerInfo().status, 'ready')
+  assert.deepEqual(sent.map(x => x.text), ['first\n\nAttached image: /example/image.png', 'edited'])
+  assert.equal(sent[1].desktopId, desktopId)
+  assert.equal((await next.detail(id)).projection.thread.queuedMessageCount, 0)
+  await next.prompt(id, first, 'first')
+  assert.equal(sent.length, 2)
+})
+
+test('Gemini probe prevents dispatch while locked, and cancellation prevents replay', async t => {
+  let locked = true, sends = 0
+  const { engine, id } = await setup(t, async command => {
+    if (command === 'probe') return { locked, trusted: true, running: true, windows: 1, displayAvailable: true }
+    sends++
+    throw Error('must not send')
+  })
+  await engine.probe()
+  assert.equal(engine.providerInfo().status, 'warning')
+  await engine.prompt(id, randomUUID(), 'do not send')
+  const { projection } = await engine.detail(id)
+  assert.equal(projection.thread.waitingForMacUnlock, true)
+  await engine.dispatch({ threadId: id, type: 'queued-run.cancel', runId: projection.runs[0].id })
+  locked = false
+  await engine.probe()
+  assert.equal(sends, 0)
+  assert.equal((await engine.catalog()).threads[0].waitingForMacUnlock, undefined)
+})
+
+test('Gemini will not replay a submitted message after a lock error', async t => {
+  let sends = 0
+  const { engine, id } = await setup(t, async (command, input, emit) => {
+    if (command === 'probe') return { locked: false }
+    sends++
+    emit({ type: 'submitted' })
+    throw Object.assign(Error('lost'), { code: 'GEMINI_LOCKED_BEFORE_SEND' })
+  })
+  await engine.prompt(id, randomUUID(), 'already sent')
+  await tick()
+  await engine.probe()
+  const { projection } = await engine.detail(id)
+  assert.equal(projection.thread.status, 'failed')
+  assert.equal(projection.thread.queuedMessageCount, 0)
+  assert.equal(sends, 1)
+})
+
+test('Gemini keeps separate phone requests with identical replies on reload', async t => {
+  const desktopId = 'sidebar.conversation.repeat'
+  const { engine, id, load } = await setup(t, async (command, input, emit) => {
+    if (command === 'history') return { desktopId, turns: [{ text:'repeat', answer:'ok' }] }
+    emit({ type: 'binding', desktopId })
+    return { markdown: 'ok' }
+  })
+  for (const request of [randomUUID(), randomUUID()]) {
+    await engine.prompt(id, request, 'repeat')
+    await tick()
+  }
+  const reopened = await load()
+  t.after(() => reopened.close())
+  await reopened.syncHistory(id)
+  assert.equal((await reopened.detail(id)).projection.runs.length, 2)
+})
+
+test('Gemini rejects a stale promotion while exposing steer for the current run', async t => {
+  const finish = Promise.withResolvers()
+  let stopped = false
+  const { engine, id } = await setup(t, async (command, input, emit, signal) => {
+    if (command === 'history') return { desktopId: input.desktopId, turns: [] }
+    emit({ type:'binding', desktopId:'sidebar.conversation.queued' })
+    signal.addEventListener('abort', () => { stopped = true })
+    await finish.promise
+    return { markdown:'ok' }
+  })
+  await engine.prompt(id, randomUUID(), 'current')
+  await engine.prompt(id, randomUUID(), 'pending')
+  const { projection } = await engine.detail(id)
+  const queued = projection.runs.find(r => r.status === 'queued')
+  assert.equal(queued.queueCanSteer, true)
+  await assert.rejects(engine.dispatch({ type:'queued-message.promote-to-steer', threadId:id,
+    queuedRunId:queued.id, targetRunId:'old' }), /turn changed/)
+  assert.equal(stopped, false)
+  finish.resolve()
+  await tick()
+})
+
+test('Gemini retains an unanswered request until the desktop confirms the action', async () => {
+  const { geminiPermissionRequests } = await import('../bridge/gemini-permissions.mjs')
+  const permissions = geminiPermissionRequests('t', 'turn')
+  const command = { threadId: 't', requestId: 'r', decision: 'decline' }
+  permissions.observe({type:'approval', requestId:'r'}, () => {})
+  const response = permissions.respond(command)
+  assert.equal(permissions.summary().id, 'r')
+  await assert.rejects(permissions.respond(command), /等待/)
+  permissions.observe({type:'approval_error', requestId:'r', message:'click failed'})
+  await assert.rejects(response, /click failed/)
+  assert.equal(permissions.summary().id, 'r')
+  const again = permissions.respond(command)
+  permissions.observe({type:'approval_resolved', requestId:'r'})
+  await again
+  assert.equal(permissions.summary(), null)
+})
+
+test('Gemini does not auto-bind ambiguous folder names or reselect a completed chat', async t => {
+  const desktopId = 'sidebar.conversation.a'
+  let running = false, selected = desktopId
+  const history = []
+  const { engine, dir } = await setup(t, async (command, input) => {
+    if (command === 'list') return { chats:[{ id:desktopId, title:'A', running }], selected, workspace:'demo' }
+    history.push(input)
+    return { desktopId, turns:[{ text:'one', answer:'done' }] }
+  })
+  const roots = ['/one/demo','/two/demo']
+  await engine.syncSidebarWorkspaces(roots, { force:true, scan:false })
+  assert.equal((await engine.catalog()).threads.length, 1) // only setup's unbound chat
+  await engine.create(dir, randomUUID(), { desktopId })
+  running = true
+  await engine.desktopInfo()
+  running = false
+  selected = 'sidebar.conversation.b'
+  await engine.syncSidebarWorkspaces(roots, { force:true, scan:false })
+  assert.equal(history.length, 1)
+  selected = desktopId
+  await engine.syncSidebarWorkspaces(roots, { force:true, scan:false })
+  assert.equal(history.at(-1).onlyIfSelected, '1')
+})
