@@ -37,7 +37,7 @@ async function exchange(socketPath, expected, signal, handle, idleMs) {
   signal.addEventListener('abort', stop, { once: true })
   try {
     const write = payload => socket.write(JSON.stringify(payload) + '\n')
-    write({ type: 'verify', title: expected.title, path: expected.path })
+    write(expected.usageOnly ? { type: 'usage' } : { type: 'verify', title: expected.title, path: expected.path })
     for await (const line of lines) {
       signal.throwIfAborted()
       const result = handle(JSON.parse(line), write, socket)
@@ -48,6 +48,30 @@ async function exchange(socketPath, expected, signal, handle, idleMs) {
     lines.close()
     socket.destroy()
   }
+}
+
+// The extension only returns the two labelled rows from the official zh-CN
+// usage page. Resolve the local clock and year rollover on the same Mac.
+export function parseGeminiUsageRows(rows, now = new Date()) {
+  const usage = {}
+  for (const name of ['session', 'weekly']) {
+    const text = rows?.[name]
+    if (typeof text !== 'string') continue
+    const used = /已使用\s*(\d{1,3}(?:\.\d+)?)\s*%/.exec(text)
+    if (!used || Number(used[1]) > 100) continue
+    usage[name] = Number(used[1])
+    const reset = /重置时间[：:]\s*(?:(\d{1,2})月\s*(\d{1,2})日\s*)?(\d{1,2}):(\d{2})/.exec(text)
+    if (!reset || +reset[3] > 23 || +reset[4] > 59) continue
+    const at = new Date(now)
+    at.setHours(+reset[3], +reset[4], 0, 0)
+    if (reset[1]) {
+      at.setMonth(+reset[1] - 1, +reset[2])
+      if (at.getMonth() !== +reset[1] - 1 || at.getDate() !== +reset[2]) continue
+      if (at < now - 30 * 86400000) at.setFullYear(at.getFullYear() + 1)
+    } else if (at < now - 300000) at.setDate(at.getDate() + 1)
+    usage[name + 'ResetsAt'] = at.toISOString()
+  }
+  return usage
 }
 
 export function geminiWeb(state, { readbackDelay = 12000, pollDelay = 2500 } = {}) {
@@ -64,6 +88,11 @@ export function geminiWeb(state, { readbackDelay = 12000, pollDelay = 2500 } = {
 
   return {
     connected: () => existsSync(path),
+    async usage(signal) {
+      const until = AbortSignal.any([signal, AbortSignal.timeout(12000)])
+      const response = await exchange(path, { usageOnly: true }, until, msg => msg, 12000)
+      return { usage: response?.type === 'usage' ? parseGeminiUsageRows(response.rows) : {} }
+    },
     readback,
     async send(expected, text, onEvent, signal) {
       const timeout = AbortSignal.timeout(540000)

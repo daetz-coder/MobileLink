@@ -351,7 +351,7 @@ export function createRpcSocket(host) {
           case "server.refreshProviders": {
             const refreshing = tag === "server.refreshProviders";
             if (refreshing && payload?.limitsOnly) {
-              await refreshUsageAccounts(true);
+              await refreshUsageAccounts(payload.fresh !== false, payload.instanceId);
               if (payload.omitProviders) return result(id, { providers: [] });
             }
             let notify;

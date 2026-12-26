@@ -40,6 +40,7 @@ import {
   environmentIdsKey,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
+  shouldRefreshAccount,
 } from "./usageLimitsRefresh";
 
 const success: RefreshResult = AsyncResult.success(undefined);
@@ -112,4 +113,34 @@ it("skips an automatic refresh inside the throttle window without touching the o
   expect(failures([a])).toEqual([a]);
   await refreshEnvironmentLimits(registry, a);
   expect(failures([a])).toEqual([]);
+});
+
+it("retries a failed limits probe after five seconds even if its RPC succeeded", () => {
+  const last = { finishedAt: 100_000, failed: false, retries: 0 };
+  const stale = { checkedAt: new Date(98_000).toISOString(), windows: [],
+    unavailable: { reason: "probeFailed" as const } };
+  expect(shouldRefreshAccount(104_999, stale, last)).toBe(false);
+  expect(shouldRefreshAccount(105_000, stale, last)).toBe(true);
+  expect(shouldRefreshAccount(105_000, stale, { ...last, retries: 2 })).toBe(false);
+  expect(shouldRefreshAccount(160_000, stale, { ...last, retries: 2 })).toBe(true);
+  const healthy = { checkedAt: stale.checkedAt, windows: [] };
+  expect(shouldRefreshAccount(105_000, healthy, last)).toBe(false);
+  expect(shouldRefreshAccount(105_000, healthy, { ...last, failed: true })).toBe(true);
+  expect(shouldRefreshAccount(160_000, healthy, last)).toBe(true);
+});
+
+it("a failed limits command does not block automatic retries for five minutes", async () => {
+  vi.useFakeTimers();
+  try {
+    const a = EnvironmentId.make("mobile-limits-short-retry");
+    const { registry, failures } = setup(() => Promise.resolve(failure));
+    failures([a]);
+    await refreshEnvironmentLimits(registry, a);
+    state.refresh = () => Promise.resolve(success);
+    await vi.advanceTimersByTimeAsync(5_001);
+    await refreshEnvironmentLimits(registry, a, { automatic: true });
+    expect(failures([a])).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -110,3 +110,13 @@ test('Gemini web only runs after a locked preflight for a bound text thread; a n
   assert.equal(sent.length,2)
   assert.equal((await engine.detail(id)).projection.thread.waitingForMacUnlock,true)
 })
+
+test('usage probes request no conversation and have no send capability', async t => {
+  const requests = []
+  const client = await fakeChrome(t, (request, send) => {
+    requests.push(request)
+    send({ type: 'usage', rows: { session: '已使用 10%', weekly: '已使用 20%' } })
+  })
+  assert.deepEqual(await client.usage(new AbortController().signal), { usage: { session: 10, weekly: 20 } })
+  assert.deepEqual(requests, [{ type: 'usage' }])
+})

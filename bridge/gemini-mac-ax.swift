@@ -367,7 +367,8 @@ if command == "usage" {
             usleep(150_000)
             data = parseUsage(from: settingsWin)
         }
-    } else if reload && !openedByUs {
+    }
+    if reload && (data["session"] != nil || data["weekly"] != nil) {
         if pressReloadButton(in: settingsWin) {
             usleep(800_000)
             let refreshed = parseUsage(from: settingsWin)

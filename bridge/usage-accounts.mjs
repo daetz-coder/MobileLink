@@ -12,7 +12,7 @@ const goUsageLink = { label: 'OpenCode Go', url: 'https://opencode.ai/console' }
 
 function window(id, kind, label, used, reset, minutes) {
   if (!Number.isFinite(used)) return null
-  const resetMs = typeof reset === 'number' ? reset * 1000 : Date.parse(reset)
+  const resetMs = typeof reset === 'number' ? (reset >= 1e12 ? reset : reset * 1000) : Date.parse(reset)
   return { id, kind, label, usedPercent: Math.max(0, Math.min(used, 100)),
     ...(Number.isFinite(resetMs) && Math.abs(resetMs) <= 8.64e15 ? { resetsAt: new Date(resetMs).toISOString() } : {}),
     ...(Number.isSafeInteger(minutes) && minutes > 0 ? { windowDurationMins: minutes } : {}) }
@@ -52,8 +52,9 @@ export function antigravityLimits(report) {
     const period = bucket.window === '5h' ? '5h' : bucket.window === 'weekly' ? '7d' : (bucket.name || bucket.window || 'Usage')
     const label = group.name ? `${group.name} · ${period}` : period
     // Versions report "no reset" as 0, null, "" or the Unix epoch; all mean absent.
-    const resetMs = typeof bucket.reset_time === 'number' ? bucket.reset_time * 1000 : Date.parse(bucket.reset_time)
-    const reset = Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs).toISOString() : undefined
+    const rawReset = bucket.reset_time
+    const reset = typeof rawReset === 'number' ? (rawReset > 0 ? rawReset : undefined) :
+      typeof rawReset === 'string' && Date.parse(rawReset) > 0 ? rawReset : undefined
     const minutes = bucket.window === '5h' ? fiveHours : bucket.window === 'weekly' ? week : undefined
     const entry = window(bucket.id || `${group.name || 'antigravity'}:${period}:${index}`, kind, label, used, reset, minutes)
     return entry ? [entry] : []
@@ -181,85 +182,98 @@ async function openCodeGoLimits(key, providerIds) {
 export function usageAccountReader({
   openDesktop, claude, antigravity, gemini,
 }) {
-  let current = {}, updated = 0, pending
-  const listeners = new Set()
-  const unavailable = reason => ({ checkedAt: checkedAt(), windows: [], unavailable: { reason } })
+  let current = {}
+  const inflight = new Map()
+  const refreshedAt = new Map()
+  const groups = new Map()
+  const failed = message => ({ windows: [], unavailable: { reason: 'probeFailed', ...(message ? { message } : {}) } })
+  const probes = new Map()
+  probes.set('codex', async () => {
+    const client = openDesktop()
+    let timer
+    try {
+      const response = await Promise.race([
+        client.call('account/rateLimits/read', {}, { timeoutMs: 8000 }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error('Codex usage timed out')), 8000)
+          timer.unref?.()
+        }),
+      ])
+      const windows = codexLimits(response)
+      return windows.length ? { windows } : { windows, unavailable: { reason: 'unsupported' } }
+    } finally {
+      clearTimeout(timer)
+      client.close()
+    }
+  })
+  if (claude) probes.set('claudeAgent', async () => {
+    const credential = await claude.goCredential?.()
+    if (credential) return openCodeGoLimits(credential)
+    const windows = claudeLimits(await claude.usageReport?.())
+    return windows?.length ? { windows } : { windows: [], unavailable: { reason: 'unsupported' },
+      externalUsage: { label: 'Claude Code', url: 'https://claude.ai/settings/usage' } }
+  })
+  if (antigravity) probes.set('antigravity', async () => {
+    const windows = antigravityLimits(await antigravity.usageReport?.())
+    return windows?.length ? { windows } : failed()
+  })
+  if (gemini) probes.set('gemini', async force => {
+    const report = await gemini.usageReport?.({ force })
+    const windows = geminiLimits(report)
+    if (!windows || report?.stale) {
+      const unavailable = failed('Could not read Gemini Desktop usage limits. Check the signed-in Mac or Chrome extension.')
+      return windows && report?.checkedAt ? { ...unavailable, windows, checkedAt: report.checkedAt } : unavailable
+    }
+    return { windows, ...(report.checkedAt ? { checkedAt: report.checkedAt } : {}) }
+  })
+
+  function read(id, force, onUpdate) {
+    const running = inflight.get(id)
+    if (running) {
+      if (onUpdate) running.listeners.add(onUpdate)
+      // A passive Gemini probe may have used the desktop cooldown. An explicit
+      // refresh must issue a fresh probe after that one has finished.
+      if (id === 'gemini' && force && !running.force) {
+        return running.promise.then(() => read(id, true, onUpdate))
+      }
+      return running.promise
+    }
+    const last = current[id]
+    const ttl = last?.unavailable?.reason === 'probeFailed' ? 5000 : 60000
+    if (!force && last && Date.now() - refreshedAt.get(id) < ttl) return
+    const listeners = new Set(onUpdate ? [onUpdate] : [])
+    const promise = Promise.resolve().then(() => probes.get(id)(force)).catch(() => failed()).then(result => {
+      let limits = { checkedAt: checkedAt(), ...result }
+      if (limits.unavailable?.reason === 'probeFailed' && last?.windows.length &&
+          last.externalUsage?.label === limits.externalUsage?.label) {
+        // Never give old readings the time of a failed probe.
+        limits = { ...last, unavailable: limits.unavailable }
+      }
+      current = { ...current, [id]: limits }
+      refreshedAt.set(id, Date.now())
+      for (const notify of listeners) {
+        try { notify(id) }
+        catch (error) { console.error('Usage update notification failed:', error.message) }
+      }
+    }).finally(() => inflight.delete(id))
+    inflight.set(id, { force, promise, listeners })
+    return promise
+  }
   return {
     cached: () => current,
-    refresh({ force = false, onUpdate } = {}) {
+    refresh({ force = false, instanceId, onUpdate } = {}) {
+      if (instanceId != null && !probes.has(instanceId)) return Promise.reject(Error('Unknown usage provider'))
+      const ids = instanceId == null ? [...probes.keys()] : [instanceId]
+      const key = (instanceId ?? '*') + ':' + force
+      const pending = groups.get(key)
       if (pending) {
-        if (onUpdate) listeners.add(onUpdate)
+        if (onUpdate) for (const id of ids) inflight.get(id)?.listeners.add(onUpdate)
         return pending
       }
-      const ttl = current.codex?.unavailable?.reason === 'probeFailed' ? 5_000 : 60_000
-      if (!force && Date.now() - updated < ttl) return Promise.resolve(current)
-      if (onUpdate) listeners.add(onUpdate)
-      async function read(instance, probe) {
-        let limits
-        try { limits = { ...await probe(), checkedAt: checkedAt() } }
-        catch { limits = unavailable('probeFailed') }
-        current = { ...current, [instance]: limits }
-        for (const notify of listeners) {
-          try { notify() }
-          catch (error) { console.error('Usage update notification failed:', error.message) }
-        }
-      }
-      const goProbes = new Map()
-      // One key answers for both providers; probe once and tag each caller's windows.
-      const goLimits = (credential, providerIds) => {
-        if (!goProbes.has(credential)) goProbes.set(credential, openCodeGoLimits(credential))
-        return goProbes.get(credential).then(limits => providerIds
-          ? { ...limits, windows: limits.windows.map(item => ({ ...item, providerIds })) }
-          : limits)
-      }
-      pending = Promise.all([
-        read('codex', async () => {
-          const client = openDesktop()
-          let timer
-          try {
-            const response = await Promise.race([
-              client.call('account/rateLimits/read', {}, { timeoutMs: 8000 }),
-              new Promise((_, reject) => {
-                timer = setTimeout(() => reject(Error('Codex usage timed out')), 8000)
-                timer.unref?.()
-              }),
-            ])
-            const windows = codexLimits(response)
-            return windows.length ? { windows } : { windows, unavailable: { reason: 'unsupported' } }
-          } finally {
-            clearTimeout(timer)
-            client.close()
-          }
-        }),
-        ...(claude ? [read('claudeAgent', async () => {
-          const credential = await claude.goCredential?.()
-          if (credential) return goLimits(credential)
-          const windows = claudeLimits(await claude.usageReport?.())
-          return windows ? { windows } : { windows: [], unavailable: { reason: 'unsupported' },
-            externalUsage: { label: 'Claude Code', url: 'https://claude.ai/settings/usage' } }
-        })] : []),
-        ...(antigravity ? [read('antigravity', async () => {
-          const windows = antigravityLimits(await antigravity.usageReport?.())
-          return windows ? { windows } : { windows: [], unavailable: { reason: 'unsupported' } }
-        })] : []),
-        ...(gemini ? [read('gemini', async () => {
-          const windows = geminiLimits(await gemini.usageReport?.())
-          return windows ? { windows } : {
-            windows: [],
-            unavailable: {
-              reason: 'probeFailed',
-              message: 'Could not read Gemini Desktop usage limits. Make sure Gemini is running on Mac and try refreshing.',
-            },
-          }
-        })] : []),
-      ]).then(() => {
-        updated = Date.now()
-        return current
-      }).finally(() => {
-        listeners.clear()
-        pending = null
-      })
-      return pending
+      const result = Promise.all(ids.map(id => read(id, force, onUpdate)))
+        .then(() => current).finally(() => groups.delete(key))
+      groups.set(key, result)
+      return result
     },
   }
 }

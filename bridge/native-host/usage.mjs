@@ -4,8 +4,8 @@ export function installUsageRoutes(app, { readUsage, usageAccounts, onAccountsRe
     reason: error.usageReason ?? "scanFailed",
     detail: error.usageReason ? error.message : "Could not read usage on this Mac.",
   });
-  const refreshUsageAccounts = (force = false) =>
-    usageAccounts.refresh({ force, onUpdate: onAccountsRefreshed });
+  const refreshUsageAccounts = (force = false, instanceId) =>
+    usageAccounts.refresh({ force, instanceId, onUpdate: onAccountsRefreshed });
   const withUsageLimits = (providers) => {
     const accounts = usageAccounts.cached();
     return providers.map((provider) => {
@@ -34,7 +34,7 @@ export function installUsageRoutes(app, { readUsage, usageAccounts, onAccountsRe
       return c.json(cached);
     }
     try {
-      return c.json(await refreshUsageAccounts(c.req.query("refresh") === "1"));
+      return c.json(await refreshUsageAccounts(c.req.query("refresh") === "1", c.req.query("instanceId")));
     } catch (error) {
       const { reason, detail } = usageError(error);
       return c.json({ error: detail }, reason === "invalidWindow" ? 400 : 503);

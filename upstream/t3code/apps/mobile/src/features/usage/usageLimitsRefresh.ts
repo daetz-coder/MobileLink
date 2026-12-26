@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type ServerProvider } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { Atom, type AtomRegistry } from "effect/reactivity";
@@ -30,6 +30,7 @@ export async function refreshEnvironmentLimits(
         { reportFailure: false },
       ),
     options.automatic,
+    (outcome) => outcome._tag === "Failure",
   );
   if (result === undefined) return;
   registry.set(limitsRefreshFailedAtom(environmentId), result._tag === "Failure");
@@ -67,3 +68,37 @@ export const limitsRefreshFailuresAtom = Atom.family((environmentIds: string) =>
     ),
   ),
 );
+
+export type LimitTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly provider: ServerProvider;
+  readonly key: string;
+};
+
+export function refreshAccountLimits(
+  registry: AtomRegistry.AtomRegistry,
+  target: LimitTarget,
+  manual: boolean,
+) {
+  return runAtomCommand(
+    registry,
+    serverEnvironment.refreshProviders,
+    {
+      environmentId: target.environmentId,
+      input: { limitsOnly: true, instanceId: target.provider.instanceId, fresh: manual },
+    },
+    { reportFailure: false },
+  );
+}
+
+export function shouldRefreshAccount(
+  now: number,
+  limits: ServerProvider["usageLimits"],
+  previous: { readonly finishedAt: number; readonly failed: boolean; readonly retries: number } | undefined,
+) {
+  if (previous?.failed || limits?.unavailable?.reason === "probeFailed" || !limits) {
+    return !previous || now - previous.finishedAt >= (previous.retries < 2 ? 5_000 : 60_000);
+  }
+  const checkedAt = Date.parse(limits.checkedAt);
+  return now - Math.max(Number.isFinite(checkedAt) && checkedAt <= now ? checkedAt : 0, previous?.finishedAt ?? 0) >= 60_000;
+}

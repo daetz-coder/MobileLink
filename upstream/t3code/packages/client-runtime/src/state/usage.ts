@@ -41,6 +41,7 @@ export async function refreshUsageLimits<A>(
   environmentId: EnvironmentId,
   refresh: () => Promise<A>,
   automatic = false,
+  failed?: (value: A) => boolean,
 ): Promise<A | undefined> {
   const pending = limitsRefreshes.get(environmentId);
   if (pending !== undefined) {
@@ -49,12 +50,17 @@ export async function refreshUsageLimits<A>(
   const refreshAfter = limitsRefreshAfter.get(environmentId) ?? 0;
   // @effect-diagnostics-next-line globalDate:off
   if (automatic && Date.now() < refreshAfter) return;
+  let retrySoon = true;
   const current = Promise.resolve()
     .then(refresh)
+    .then((value) => {
+      retrySoon = failed?.(value) ?? false;
+      return value;
+    })
     .finally(() => {
       limitsRefreshes.delete(environmentId);
       // @effect-diagnostics-next-line globalDate:off
-      limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
+      limitsRefreshAfter.set(environmentId, Date.now() + (retrySoon ? 5_000 : 5 * 60_000));
     });
   limitsRefreshes.set(environmentId, current);
   return await current;

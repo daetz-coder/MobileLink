@@ -312,3 +312,88 @@ test('concurrent usage refresh callers share probes and receive updates', async 
   assert.equal(reads, 1)
   assert.deepEqual(notifications, ['first', 'second'])
 })
+
+test('refreshing one account finishes independently and keeps the last real reading on failure', async t => {
+  const { usageAccountReader } = await import('../bridge/usage-accounts.mjs')
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-26T05:00:00Z') })
+  const slow = Promise.withResolvers()
+  let codexReads = 0, agyReads = 0, offline = false
+  const reader = usageAccountReader({
+    openDesktop: () => ({
+      async call() {
+        codexReads++
+        if (offline) throw Error('offline')
+        return { rateLimits: { primary: { usedPercent: 21, windowDurationMins: 300 } } }
+      },
+      close() {},
+    }),
+    antigravity: { usageReport() { agyReads++; return slow.promise } },
+  })
+  const all = reader.refresh()
+  const codex = () => reader.refresh({ instanceId: 'codex', force: true })
+  const first = (await codex()).codex
+  assert.equal(codexReads, 1)
+  t.mock.timers.tick(10_000)
+  offline = true
+  const failure = (await codex()).codex
+  assert.equal(failure.checkedAt, first.checkedAt)
+  assert.deepEqual(failure.windows, first.windows)
+  assert.equal(failure.unavailable.reason, 'probeFailed')
+  offline = false
+  t.mock.timers.tick(5_000)
+  const recovered = await reader.refresh({ instanceId: 'codex' })
+  assert.equal(recovered.codex.unavailable, undefined)
+  assert.notEqual(recovered.codex.checkedAt, first.checkedAt)
+  assert.equal(agyReads, 1)
+  slow.resolve(null)
+  await all
+  await assert.rejects(reader.refresh({ instanceId: 'not-installed' }), /Unknown/)
+})
+
+test('manual Gemini refresh bypasses cache, reports stale data and recovers without cooldown', async t => {
+  const { loadGeminiConversations } = await import('../bridge/gemini-conversations.mjs')
+  const { usageAccountReader } = await import('../bridge/usage-accounts.mjs')
+  const dir = await mkdtemp(join(tmpdir(), 'mobilelink-usage-'))
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-26T05:00:00Z') })
+  let live = 20, web = false, calls = 0
+  const engine = await loadGeminiConversations(dir, {
+    async run(command, input) {
+      calls++
+      if (command !== 'usage' || !input.active || !live) throw Error('locked')
+      return { usage: { session: live } }
+    },
+    web: { connected: () => web, usage: async () => ({ usage: { session: 42 } }) },
+  })
+  t.after(async () => { await engine.close(); await rm(dir, { recursive: true, force: true }) })
+  const reader = usageAccountReader({ gemini: engine, openDesktop: () => assert.fail('unexpected Codex probe') })
+  const read = async () => (await reader.refresh({ instanceId: 'gemini', force: true })).gemini
+  assert.equal((await read()).windows[0].usedPercent, 20)
+  t.mock.timers.tick(1000)
+  live = 25
+  const latest = await read()
+  assert.equal(latest.windows[0].usedPercent, 25)
+  t.mock.timers.tick(600000)
+  live = null
+  const stale = await read()
+  assert.equal(stale.checkedAt, latest.checkedAt)
+  assert.equal(stale.unavailable.reason, 'probeFailed')
+  web = true
+  assert.equal((await read()).windows[0].usedPercent, 42)
+  live = 50
+  assert.equal((await read()).windows[0].usedPercent, 50)
+  assert.equal(calls, 5)
+})
+
+test('Gemini web usage reads only labelled percentages and rolls over midnight and New Year', async () => {
+  const { parseGeminiUsageRows } = await import('../bridge/gemini-web.mjs')
+  const now = new Date(2026, 11, 31, 23, 45)
+  assert.deepEqual(parseGeminiUsageRows({
+    session: '已使用 0% 重置时间：01:20',
+    weekly: '重置时间：1月1日13:55 已使用 22.5%',
+  }, now), {
+    session: 0, weekly: 22.5,
+    sessionResetsAt: new Date(2027, 0, 1, 1, 20).toISOString(),
+    weeklyResetsAt: new Date(2027, 0, 1, 13, 55).toISOString(),
+  })
+  assert.deepEqual(parseGeminiUsageRows({ session: '99% left', weekly: '已使用 101%' }), {})
+})

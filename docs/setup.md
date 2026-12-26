@@ -119,7 +119,9 @@ MOBILELINK_NODE_HEAP_MB=1536 npm run distribution
 
 ### 用量统计
 
-原生 App 的「设置 → 用量统计」可以查看这台 Mac 上 Codex、Claude Code 和 Antigravity 记录的 Token。账号额度取决于各引擎的登录方式。
+手机的「设置 → 用量统计」显示这台 Mac 上 Codex、Claude Code 和 Antigravity 记录的 Token。合计包括未缓存输入、输出、缓存读取和缓存写入，重复读取的缓存也计入总数，不能直接作为费用估算。Gemini Desktop 目前仅提供账号额度。
+
+日期范围只影响历史 Token 统计。下方的账号额度显示剩余百分比和最近一次成功读取的时间。下拉刷新会同时请求历史和各引擎额度，也可以单独点击某个引擎旁的「刷新」。页面在前台时定期检查额度，失败后短暂重试，连续失败会降低频率。读取失败时保留上次的额度和时间并标明失败。
 
 ### 锁屏任务通知
 

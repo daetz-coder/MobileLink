@@ -74,6 +74,36 @@ async function finish(t, type, extra) {
     if (tab && !tab.active && tab.url?.startsWith(origin+'/')) await chrome.tabs.remove(t.tab).catch(()=>{})
   }
 }
+// Read only the labelled quota rows. Never navigate or interact with a chat.
+function quotaRows() {
+  if (location.origin !== 'https://gemini.google.com' || location.pathname !== '/usage') return null
+  const text = (document.querySelector('main') || document.body).innerText.replace(/\s+/g,' ')
+  const start = text.indexOf('当前用量', text.indexOf('用量限额'))
+  const weekly = text.indexOf('每周限额', start)
+  if (start < 0 || weekly < start) return null
+  const fields = str => {
+    const percent = str.match(/已使用\s*\d{1,3}(?:\.\d+)?\s*%/)?.[0]
+    const reset = str.match(/重置时间[：:]\s*(?:\d{1,2}月\s*\d{1,2}日\s*)?\d{1,2}:\d{2}/)?.[0]
+    return percent ? [percent,reset].filter(Boolean).join(' ') : ''
+  }
+  const rows = {session:fields(text.slice(start,weekly)),weekly:fields(text.slice(weekly,weekly+140))}
+  return rows.session && rows.weekly ? rows : null
+}
+async function readUsage(t) {
+  const tab = await chrome.tabs.create({url:origin+'/usage?hl=zh-CN',active:false})
+  if (task !== t) { await chrome.tabs.remove(tab.id); return }
+  t.tab = tab.id
+  for(let i=0;i<30 && task===t;i++) {
+    const current = await chrome.tabs.get(t.tab)
+    if (current.active) break
+    if (current.status==='complete' && current.url?.startsWith(origin+'/usage')) {
+      const [frame] = await chrome.scripting.executeScript({target:{tabId:t.tab},func:quotaRows})
+      if (frame?.result) return finish(t,'usage',{rows:frame.result})
+    }
+    await sleep(350)
+  }
+  return finish(t,'blocked',{reason:'usage-unavailable'})
+}
 async function prepare(t, msg) {
   const known = route.test(msg.path) ? msg.path : null
   const tab = await chrome.tabs.create({url: origin+(known || '/app'), active:false})
@@ -142,7 +172,10 @@ function connect() {
   })
   p.onMessage.addListener(msg=>{
     if(msg.type==='cancel' && msg.id===task?.id) { void finish(task); return }
-    if(msg.type==='verify' && !task) {
+    if(msg.type==='usage' && !task) {
+      const t=task={port:p,id:msg.id}
+      void readUsage(t).catch(()=>finish(t,'blocked',{reason:'usage-unavailable'}))
+    } else if(msg.type==='verify' && !task) {
       const t=task={port:p,id:msg.id}
       void prepare(t,msg).catch(()=>finish(t,'blocked',{reason:'verification'}))
     } else if(msg.type==='send' && task?.id===msg.id) {

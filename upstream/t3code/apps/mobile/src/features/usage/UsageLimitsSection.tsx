@@ -191,7 +191,8 @@ export function AccountLimits(props: {
   const locale = useLocale();
   if (!limits) return null;
   const balances = limits.balances ?? [];
-  const notice = balances.length ? null : limitsNotice(limits, m);
+  const notice = balances.length || (limits.windows.length && limits.unavailable?.reason === "probeFailed")
+    ? null : limitsNotice(limits, m);
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (

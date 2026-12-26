@@ -1161,38 +1161,38 @@ export async function loadGeminiConversations(state, { run, web = geminiWeb(stat
       models: currentModels(),
     }),
     desktopInfo,
-    async usageReport() {
-      if (lastUsage && Date.now() - lastUsageAt < 30_000) return { usage: lastUsage }
+    async usageReport({ force = false } = {}) {
+      const cached = stale => ({
+        usage: lastUsage ?? {}, stale,
+        ...(lastUsage ? { checkedAt: new Date(lastUsageAt).toISOString() } : {}),
+      })
+      if (!force && lastUsage && Date.now() - lastUsageAt < 30_000) return cached(false)
       if (usageInFlight) return await usageInFlight
-      if (active || approving || importing || scanning) return { usage: lastUsage ?? {} }
-      const allowActive = Date.now() - lastActiveUsageAt >= 120_000
+      if (active || approving || importing || scanning) return cached(true)
       const bg = startBackground()
       usageInFlight = (async () => {
+        const allowActive = force || Date.now() - lastActiveUsageAt >= 60_000
+        let result
         try {
           if (allowActive) lastActiveUsageAt = Date.now()
-          const result = await run('usage', { active: allowActive, reload: true }, () => {}, bg.signal)
-          if (hasUsageValues(result?.usage)) {
-            lastUsage = result.usage
-            lastUsageAt = Date.now()
-            return { usage: lastUsage }
-          }
-          if (result && typeof result === 'object' && 'usage' in result) {
-            return { usage: lastUsage ?? {} }
-          }
-        } catch {
-          // Fall back to passive list snapshot (e.g. older helper or mocked test runner).
-        } finally {
-          bg.done()
-        }
-        try {
-          const info = await desktopInfo({ includeUsage: true })
-          if (hasUsageValues(info?.usage)) return { usage: info.usage }
+          result = await run('usage', { active: allowActive, reload: true }, () => {}, bg.signal)
         } catch {}
-        return { usage: lastUsage ?? {} }
+        // A locked desktop cannot read Settings. Only the installed local
+        // extension can query the signed-in Gemini usage page in that case.
+        if (!hasUsageValues(result?.usage) && !bg.signal.aborted && web.connected() && web.usage) {
+          try { result = await web.usage(bg.signal) } catch {}
+        }
+        if (!bg.signal.aborted && hasUsageValues(result?.usage)) {
+          lastUsage = result.usage
+          lastUsageAt = Date.now()
+          return cached(false)
+        }
+        return cached(true)
       })()
       try {
         return await usageInFlight
       } finally {
+        bg.done()
         usageInFlight = null
       }
     },
