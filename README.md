@@ -21,6 +21,16 @@
 
 MobileLink bridges your Mac's local coding agents to a native mobile client. Your source code, model credentials, and tool execution stay on your Mac; your phone connects directly over an encrypted route you control to monitor progress, edit queued instructions, approve actions, and review diffs on the go.
 
+## What's new in 2.6.1
+
+Update the Mac bridge first, then install the mobile update over your existing app to keep your pairing. In **New chat**, select **Codex, Claude Code, or Antigravity**, open **Runtime** to choose permissions, then pick a model and reasoning effort. You can also change permissions in an existing chat.
+
+- **Codex** now accepts permission changes from the phone. **Claude Code** reads models and reasoning levels from the CLI on your Mac.
+- **Antigravity** starts new mobile chats in Supervised mode. Existing IDE chats follow the desktop until you choose a mode, which routes subsequent turns through ACP.
+- **Full access** lets an agent run commands and edit files without asking each time. Choose **Supervised** to review approval requests yourself.
+
+[Compare permissions (Chinese)](docs/setup.md#模型与权限) · [Changelog (Chinese)](CHANGELOG.md#2026-12-26)
+
 ## Screenshots
 
 | Chats | Recent | Settings |
@@ -48,7 +58,7 @@ MobileLink bridges your Mac's local coding agents to a native mobile client. You
 
 | Agent on Mac | Mobile Capabilities | Requirements |
 | --- | --- | --- |
-| **Codex** | Read history & tool outputs, send text/attachments, stop active turns, edit or cancel desktop-queued prompts | Signed-in Codex desktop shared daemon |
+| **Codex** | Read history and tool output, change permissions and models, send attachments, stop turns, and edit or cancel queued prompts | Signed-in Codex desktop shared daemon |
 | **Claude Code** | Read local history, resume desktop/CLI sessions with attachments, handle interactive approvals, switch permission modes | Claude Code installed & configured on Mac |
 | **Antigravity** | Read IDE & CLI history, start or resume chats, switch models & reasoning effort, handle tool approvals, view usage | Antigravity installed & signed in on Mac |
 | **Gemini Desktop** | Background send/receive without stealing focus, sync sidebar chats by mounted folder, promote queue, switch models, relay approvals | Gemini.app signed in on Mac with Accessibility permission and unminimized window ([details](docs/gemini-desktop.md)) |
@@ -87,7 +97,7 @@ For Tailscale Serve, reverse proxy, push notifications, service restart/uninstal
 ### Mac Bridge
 
 ```sh
-npm ci
+npm run deps
 npm test      # Run bridge unit tests
 npm start     # Start local bridge (set PUBLIC_ORIGIN if behind a reverse proxy)
 ```
@@ -102,15 +112,15 @@ To build all release artifacts (bridge tarball, Android ARM64 APK, `SHA256SUMS`,
 
 ```sh
 npm run deps
-npm run distribution
+MOBILELINK_BUMP_VERSION_CODE=1 npm run distribution
+npm run android:stop
 ```
 
 ### Mobile Client
 
 ```sh
-cd upstream/t3code
-corepack pnpm install --frozen-lockfile --child-concurrency=2 --network-concurrency=4
-cd apps/mobile
+npm run deps
+cd upstream/t3code/apps/mobile
 corepack pnpm test
 corepack pnpm exec effect-tsgo tsrs --noEmit --noUnusedLocals --noUnusedParameters
 ```

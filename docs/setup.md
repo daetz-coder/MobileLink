@@ -8,7 +8,7 @@
 
 手机 App 源码在 `upstream/t3code/apps/mobile`，移动端源码裁自上游版本 `4c89cd59b3faef4d5a1038cbeb0329e4e142793e`。手机端保留原生会话列表、时间线、编辑器和队列面板，主导航提供会话、最近和设置。新建对话时选择 Mac 上已有的项目并发送首条消息。添加环境时，填入你的公网中转、私网 HTTPS（如 Tailscale Serve）或 SSH 隧道地址，配对码从 Mac 的 `~/.mobilelink/pairing-key` 取得（旧版仍使用 `~/.mobilecodex`）。配对码仅输入 App，不写入源码或安装包。
 
-Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列操作转换为 Codex 桌面接口。会话标识来自 Mac。展开已发送的用户消息，点铅笔，在编辑器里修改并发送更正。队列面板的编辑会更新原队列项，Mac 已经改动或开始执行的条目会拒绝过期编辑。历史消息分批读取。
+Mac Bridge 负责环境发现、配对和 WebSocket 订阅，并将消息、权限与队列操作交给对应引擎。会话标识来自 Mac。展开已发送的用户消息，点铅笔，在编辑器里修改并发送更正。队列面板的编辑会更新原队列项，Mac 已经改动或开始执行的条目会拒绝过期编辑。历史消息分批读取。
 
 「最近」按活动时间展示最近的 15 个会话。其中待审批、待回答或最近一轮失败的会话会出现在「需要我处理」里。在「会话」搜索可以匹配已加载项目中未归档会话的历史正文。打开会话标题栏的分支图标，可以查看当前分支、逐文件差异和工作区目录。Git 变更审阅提供暂存、未暂存和未跟踪文件的差异。
 
@@ -24,15 +24,47 @@ Mac 服务将 T3 的环境发现、配对、WebSocket 订阅、消息和队列�
 curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/install.sh | bash
 ```
 
-离线使用或想先检查脚本时，解压 `MobileLink-bridge-macos.tar.gz` 后运行 `bash install-mac.sh`。从源码安装使用 `bash tools/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从 `upstream/t3code` 执行 `corepack pnpm install --frozen-lockfile` 后，可从 `apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
+离线使用或想先检查脚本时，解压 `MobileLink-bridge-macos.tar.gz` 后运行 `bash install-mac.sh`。从源码安装使用 `bash tools/install-mac.sh`。原生客户端的构建命令在 `upstream/t3code/apps/mobile/README.md`。从仓库根目录执行 `npm run deps` 后，可从 `upstream/t3code/apps/mobile` 执行 `APP_VARIANT=development corepack pnpm exec expo run:ios`。这套工程需要原生开发客户端。
 
 安装移动端依赖后，设置 `CHECK_HOST` 为已部署服务地址，运行 `node upstream/t3code/apps/mobile/scripts/check-mobilecodex-host.mjs` 可验证 T3 原版数据格式和分页。运行 `node tools/native-roundtrip.mjs` 会创建临时目录和隔离的桌面会话，验证追加更正、编辑队列及版本冲突，并归档该测试会话。
 
-## Claude Code 原生对话
+## 模型与权限
 
-在 Mac 安装 Claude Code 并完成登录或配置模型后，更新 Mac 服务与原生 App。在「新建对话」选好项目和 **Claude Code** 即可发首条消息。项目列表与「最近」也会显示 Mac 的 Claude Code 本地会话，可打开历史、继续对话、停止当前轮，以及编辑或撤回排队中的文本。归档、置顶与重命名保存在 MobileLink。
+**升级到 2.6.1** 时，等正在执行的任务结束，先更新 Mac Bridge，再覆盖安装手机 App。保留原有配对和状态目录。新建页只有在 Bridge 声明支持权限设置后才显示「运行环境」。如果看不到该选项，先确认手机连接的是已更新的 Mac，重新连接后再打开新建页。
 
-服务默认使用 Mac 上的 Claude Code 配置和模型，从 `~/.claude/projects` 读取会话。有自定义配置目录或安装位置时，可给服务设置 `CLAUDE_CONFIG_DIR` 或 `MOBILELINK_CLAUDE_BIN`（兼容旧名 `MOBILECODEX_CLAUDE_BIN`）。手机发起的轮次默认使用 Claude Code 的完全访问（`bypassPermissions`）模式，不逐条询问命令；在对话设置的权限模式里可以切回监督（`manual`）、自动接受编辑（`acceptEdits`）或自动（`auto`），此时待审批工具和提问会出现在原生会话里。桌面 App 或终端里正在运行的同一会话会实时接收手机消息：会话空闲时，消息直接送入该会话执行，桌面端显示为来自 MobileLink 的跨会话消息；会话正在执行时，手机会先排队，等这一轮结束后再送入。只有对话设置里选「监督」（`approval-required`）的会话仍按独立进程续聊，以便在手机上逐条审批；其余模式的桌面会话（包括 `default`、`plan`）都直接接收消息，产生的审批提示出现在桌面端。
+1. 在「会话」点项目右侧的新建按钮，选择 Codex、Claude Code 或 Antigravity。
+2. 打开「运行环境」（Runtime）选择权限。首次使用陌生项目时建议选择「需审批」。Codex 和 Claude Code 可选「默认」沿用 Mac 设置，**默认不保证每次都询问**。
+3. 选择「模型」，再从该模型支持的档位中选择推理强度。部分模型不提供推理强度。切换引擎会清空之前的选择。
+4. 已有对话可在对话设置中切换权限。新设置用于后续轮次，不改变正在执行的操作。没有单独指定权限的排队消息会沿用投递时的会话设置。
+
+| 手机选项 | Codex | Claude Code | Antigravity 的 ACP 工具请求 |
+| --- | --- | --- | --- |
+| 需审批 · Supervised | 只读沙箱，提权请求交给用户 | `manual` | 将审批请求交给手机 |
+| 自动接受编辑 · Auto-accept edits | 允许写入工作区，越界请求交给用户 | `acceptEdits` | 自动批准读取和编辑 |
+| 自动 · Auto | 允许写入工作区，由自动审查器处理提权请求 | `auto` | 自动批准非执行类请求，执行命令仍询问 |
+| 完全访问 · Full access | 关闭沙箱，不请求审批 | `bypassPermissions` | 跳过工具权限提示 |
+
+各引擎仍受本机及组织策略约束。**完全访问允许 Agent 在 Mac 上修改文件、运行命令而无需逐次确认。** 只在信任项目和指令时使用。Gemini Desktop 的[桌面审批与锁屏续聊](gemini-desktop.md)另有设置。
+
+### Codex
+
+Bridge 优先使用桌面实时设置，并只读查询本机索引以显示历史会话的沙箱范围。历史索引不包含审批人，单凭索引无法区分「自动」和「自动接受编辑」。如需指定审批人，在对话中明确选择一次权限模式。
+
+### Claude Code
+
+Bridge 通过 Mac 上的 Claude Code CLI 续聊，从 `~/.claude/projects` 读取历史。自定义目录或可执行文件可设置 `CLAUDE_CONFIG_DIR` 或 `MOBILELINK_CLAUDE_BIN`（兼容 `MOBILECODEX_CLAUDE_BIN`）。手机可使用本机 CLI 提供的模型别名和推理档位，实际可用性取决于当前账号和配置。
+
+未明确选择权限时，Bridge 先参考会话记录，再读取 Claude 的 `settings.json` 中的 `permissions.defaultMode`。没有可识别的配置时使用「需审批」。原生 `plan` 和 `dontAsk` 会显示为「默认」，保留原行为。
+
+### Antigravity
+
+手机新建对话预选「需审批」。已有 IDE 会话显示「默认」时，Bridge 优先交给正在运行的桌面 Hub 处理。Hub 无法逐条接收手机指定的权限，因此明确选择权限后，Bridge 会通过 ACP 继续同一会话。若无法恢复会话，请先确认 Mac 上能打开原对话，再重试。
+
+### 发送失败时
+
+- **模型或推理强度不可用**。检查 Mac 上的当前账号，刷新模型列表，重新选择模型和推理强度。模型目录里有该选项，并不代表账号一定有可用额度。
+- **设置被拒绝**。检查草稿中的原消息，修正权限或模型后再发送。暂时断网时，待发消息会自动重试。
+- **会话已创建，首条消息未确认**。检查手机或 Mac 上的原会话，确认消息确实未送达再重发，以免重复执行任务。
 
 ## 手机连接同一台 Mac
 
@@ -76,15 +108,15 @@ curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/un
 
 ## 构建与运行
 
-使用 Node 22.15+（推荐 Node 24）和 npm。执行 `npm ci` 和 `npm test`。在已配置旧项目的 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support 并启动登录服务；使用桥接包时在解压目录运行 `bash install-mac.sh`。开发时可设置 PORT、PUBLIC_ORIGIN 和 `MOBILELINK_STATE` 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
+使用 Node 22.15+（推荐 Node 24）和 npm。执行 `npm run deps` 和 `npm test`。在 Mac 上运行 `bash tools/install-mac.sh`，将运行副本安装至用户 Application Support 并启动登录服务；使用桥接包时在解压目录运行 `bash install-mac.sh`。开发时可设置 PORT、PUBLIC_ORIGIN 和 `MOBILELINK_STATE` 后执行 `npm start`。PUBLIC_ORIGIN 必须与手机连接使用的来源完全一致。
 
-## 来源
+### 来源
 
 桌面队列来自本机旧项目。WebSocket 入口直接连接 Codex 桌面共享后台的私有 socket。手机端使用 T3 Code 的 WorkLog 组件、消息 Markdown 样式及适配过的时间线分隔显示，上游版本为 4c89cd59b3faef4d5a1038cbeb0329e4e142793e。
 
 ### Android 测试版
 
-MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。维护者在仓库根目录运行 `npm run distribution` 生成桥接包、APK、`SHA256SUMS` 和源码归档，再把 `output/` 下的文件上传到 GitHub Releases。仓库内的 `MobileLink release artifacts` 和 `Test` 工作流默认停用，需要时可手动启用。Android 产物内含 APK 和 `SHA256SUMS`；APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，未上架应用商店。
+MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。维护者在仓库根目录运行 `MOBILELINK_BUMP_VERSION_CODE=1 npm run distribution` 生成桥接包、APK、`SHA256SUMS` 和源码归档，再把 `output/` 下的文件上传到 GitHub Releases。Android 产物内含 APK 和 `SHA256SUMS`；APK 包含应用本身的 JavaScript，安装后可直接打开并配对 Mac。该构建面向 ARM64 手机，采用 Expo 模板的测试签名，未上架应用商店。
 
 ### Android 本机构建与调试
 
@@ -92,14 +124,15 @@ MobileLink 的 Android 包名为 `io.github.daetzcoder.mobilelink`。维护者�
 
 ```sh
 npm run android:debug    # 日常迭代：增量构建，约 40 秒
-npm run android:stop     # 回收后台 Gradle daemon
-npm run distribution     # 只有出包时才构建 Release（R8 + Hermes + 签名 APK）
+npm run distribution     # 出包或 USB 真机验证时构建 Release
+npm run android:stop     # 本批构建结束后回收后台 Gradle daemon
 ```
 
 Debug 包不内嵌 JavaScript，真机调试前先做端口反向并启动 Metro：
 
 ```sh
-adb -s <序列号> reverse tcp:8081 tcp:8081
+adb devices -l             # 确认 USB 真机已授权且状态为 device
+adb -s "$ANDROID_SERIAL" reverse tcp:8081 tcp:8081  # ANDROID_SERIAL 设为该设备的序列号
 (cd upstream/t3code/apps/mobile && NODE_OPTIONS=--max-old-space-size=2048 pnpm exec expo start --dev-client --scheme mobilelink-dev)
 ```
 
@@ -121,7 +154,7 @@ MOBILELINK_NODE_HEAP_MB=1536 npm run distribution
 
 手机的「设置 → 用量统计」显示这台 Mac 上 Codex、Claude Code 和 Antigravity 记录的 Token。合计包括未缓存输入、输出、缓存读取和缓存写入，重复读取的缓存也计入总数，不能直接作为费用估算。Gemini Desktop 目前仅提供账号额度。
 
-日期范围只影响历史 Token 统计。下方的账号额度显示剩余百分比和最近一次成功读取的时间。下拉刷新会同时请求历史和各引擎额度，也可以单独点击某个引擎旁的「刷新」。页面在前台时定期检查额度，失败后短暂重试，连续失败会降低频率。读取失败时保留上次的额度和时间并标明失败。
+点击「显示精确值」可查看完整数字，点击「显示简写」可切回紧凑显示。日期范围只影响历史 Token 统计。下方的账号额度显示剩余百分比和最近一次成功读取的时间。下拉刷新会同时请求历史和各引擎额度，也可以单独点击某个引擎旁的「刷新」。页面在前台时定期检查额度，失败后短暂重试，连续失败会降低频率。读取失败时保留上次的额度和时间并标明失败。
 
 ### 锁屏任务通知
 

@@ -21,6 +21,16 @@
 
 MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生手机客户端。源码、模型登录态与工具执行全部保留在你的 Mac 上；手机通过你可控的加密链路直连 Mac，随时查看进度、编辑排队指令、处理审批并审阅代码差异。
 
+## 2.6.1 更新
+
+先升级 Mac Bridge，再覆盖安装手机 App，可沿用原有配对。在「新建对话」选择 **Codex、Claude Code 或 Antigravity**，打开「运行环境」设置权限，再选择模型和推理强度。已有对话也可在对话设置中切换权限。
+
+- **Codex** 修复了切换权限时直接报错的问题。**Claude Code** 从本机 CLI 获取模型与推理档位。
+- **Antigravity** 新建对话默认「需审批」。已有 IDE 对话可沿用桌面设置，明确选择权限后通过 ACP 续聊。
+- **完全访问** 允许 Agent 不经逐次确认执行命令和修改文件。若需要逐次处理审批，请主动选择「需审批」。
+
+[对照四档权限](docs/setup.md#模型与权限) · [完整更新记录](CHANGELOG.md#2026-12-26)
+
 ## 界面预览
 
 | 会话列表（Chats） | 最近任务（Recent） | 设置（Settings） |
@@ -48,7 +58,7 @@ MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生手机客户端。
 
 | Mac 上的引擎 | 手机端能力 | 使用条件 |
 | --- | --- | --- |
-| **Codex** | 读取历史与工具输出、发送文本/附件、停止当前轮、编辑或撤回桌面已排队指令 | 已登录的 Codex 桌面共享后台 |
+| **Codex** | 读取桌面历史与工具输出、切换权限和模型、发送附件、停止当前轮、编辑或撤回排队指令 | 已登录的 Codex 桌面共享后台 |
 | **Claude Code** | 读取本地历史、实时续聊桌面/终端会话并附带文件、处理交互审批、切换权限模式 | Mac 已安装并配置 Claude Code |
 | **Antigravity** | 读取 IDE 与 CLI 双目录历史、新建或续聊、切换模型与推理强度、工具审批与用量查看 | Mac 已安装并登录 Antigravity |
 | **Gemini Desktop** | 后台无抢焦点收发文本/附件、按挂载文件夹同步侧栏会话、队列插队、切换模型与审批转发 | Mac 已登录 Gemini.app、授予辅助功能权限且窗口未最小化（[详细说明](docs/gemini-desktop.md)） |
@@ -87,7 +97,7 @@ MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生手机客户端。
 ### Mac 桥接开发
 
 ```sh
-npm ci
+npm run deps
 npm test      # 运行桥接单元测试
 npm start     # 启动本地开发服务（若经反向代理访问请设置 PUBLIC_ORIGIN）
 ```
@@ -102,15 +112,15 @@ npm run bridge:dist
 
 ```sh
 npm run deps
-npm run distribution
+MOBILELINK_BUMP_VERSION_CODE=1 npm run distribution
+npm run android:stop
 ```
 
 ### 移动端开发
 
 ```sh
-cd upstream/t3code
-corepack pnpm install --frozen-lockfile --child-concurrency=2 --network-concurrency=4
-cd apps/mobile
+npm run deps
+cd upstream/t3code/apps/mobile
 corepack pnpm test
 corepack pnpm exec effect-tsgo tsrs --noEmit --noUnusedLocals --noUnusedParameters
 ```
