@@ -1907,3 +1907,365 @@ test('antigravity hub resolves a base model to its default effort and compacts e
   assert.equal(item.arguments.mediaData.inlineData, '[truncated]')
   assert.ok(JSON.stringify(item.arguments).length < 500)
 })
+
+test('antigravity hub completes turn waiting on background task and reconciles wakeup results', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const { buildTurnsFromHubSteps, collectActiveBackgroundTasks } = await import('../bridge/antigravity-hub.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-hub-bgtask-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const convId = 'd0000006-0000-4000-8000-000000000006'
+  const threadId = `antigravity:${convId}`
+  const { home, daemonDir, stateDir, binary } = setupDesktopConversation(root, convId)
+  const hubFile = join(daemonDir, 'hub_55706.json')
+  writeFileSync(hubFile, JSON.stringify({
+    pid: process.pid, httpPort: 55706, csrfToken: 'live-token', subclientType: 'hub',
+  }))
+
+  const taskId = `${convId}/task-165`
+  const t0 = new Date().toISOString()
+  const steps = []
+  let trajStatus = 'CASCADE_RUN_STATUS_IDLE'
+  const { requestImpl } = createMockHubRequest((call) => {
+    if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+    if (call.method === 'GetConversationMetadata') return { body: { numSteps: 0 } }
+    if (call.method === 'SendUserCascadeMessage') {
+      steps.push(
+        {
+          type: 'CORTEX_STEP_TYPE_USER_INPUT',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: t0 },
+          userInput: { items: [{ text: 'Run full test suite' }] },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_GENERIC',
+          status: 'CORTEX_STEP_STATUS_RUNNING',
+          metadata: { createdAt: t0 },
+          taskDetails: {
+            id: taskId,
+            summary: 'Run Godot test runner',
+            logUri: `file:///tmp/${convId}/task-165.log`,
+            progress: 'Running suite...',
+          },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: t0, completedAt: t0 },
+          plannerResponse: { response: 'Waiting for background tests to finish.' },
+        },
+      )
+      trajStatus = 'CASCADE_RUN_STATUS_IDLE'
+      return { body: {} }
+    }
+    if (call.method === 'GetCascadeTrajectorySteps') {
+      return { body: { steps } }
+    }
+    if (call.method === 'GetAllCascadeTrajectories') {
+      return { body: { trajectorySummaries: { [convId]: { status: trajStatus } } } }
+    }
+    return { body: {} }
+  })
+
+  const bridge = await loadAntigravityConversations(stateDir, {
+    home,
+    configuredBinary: binary,
+    launch: () => { throw Error('ACP should not be spawned') },
+    hubDaemonDirs: [daemonDir],
+    hubRequestImpl: requestImpl,
+    hubPidAlive: pid => pid === process.pid,
+    hubPollIntervalMs: 15,
+    hubDeliveryTimeoutMs: 500,
+    hubTurnIdleTimeoutMs: 150,
+  })
+  t.after(() => bridge.close())
+
+  const msgId = 'd6666666-6662-4666-8666-666666666666'
+  await bridge.prompt(threadId, msgId, 'Run full test suite')
+
+  let detail
+  for (let i = 0; i < 60; i++) {
+    detail = await bridge.detail(threadId)
+    if (detail.projection.thread.status === 'completed') break
+    await new Promise(r => setTimeout(r, 15))
+  }
+  assert.equal(detail.projection.thread.status, 'completed')
+  assert.deepEqual(detail.projection.thread.pendingBackgroundTasks, [
+    { taskId, kind: 'background_task', description: 'Run Godot test runner' },
+  ])
+  assert.ok(detail.projection.turnItems.some(item => item.text === 'Waiting for background tests to finish.'))
+  assert.deepEqual((await bridge.catalog()).threads.find(t => t.id === threadId).pendingBackgroundTasks,
+    detail.projection.thread.pendingBackgroundTasks)
+
+  // A Hub can update a step in place without adding a step or advancing its timestamp.
+  steps[1].status = 'CORTEX_STEP_STATUS_DONE'
+  steps[2].plannerResponse.response = 'Suite just finished.'
+  const inPlace = await bridge.detail(threadId)
+  assert.deepEqual(inPlace.projection.thread.pendingBackgroundTasks, [])
+  assert.ok(inPlace.projection.turnItems.some(item => item.text === 'Suite just finished.'))
+  assert.equal(inPlace.projection.runs[0].userMessageId, msgId)
+  steps[1].status = 'CORTEX_STEP_STATUS_RUNNING'
+
+  // Background task finishes and wakes the model; subsequent detail() must show the wakeup reply.
+  const t1 = new Date(Date.now() + 5_000).toISOString()
+  steps.push(
+    {
+      type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: { createdAt: t1, completedAt: t1 },
+      systemMessage: {
+        message: `[Message] timestamp=${t1} sender=${taskId} priority=MESSAGE_PRIORITY_HIGH content=Task id "${taskId}" finished with result:\nCommand exited with code 0.`,
+      },
+    },
+    {
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: { createdAt: t1, completedAt: t1 },
+      plannerResponse: { response: 'All 22 tests passed.' },
+    },
+  )
+
+  const after = await bridge.detail(threadId)
+  assert.equal(after.projection.thread.status, 'completed')
+  assert.deepEqual(after.projection.thread.pendingBackgroundTasks, [])
+  assert.ok(after.projection.turnItems.some(item => item.text === 'All 22 tests passed.'))
+  assert.equal(after.projection.runs[0].userMessageId, msgId)
+  const taskItem = after.projection.turnItems.find(item => item.id === `${threadId}:ls-tool:1`)
+  assert.equal(taskItem?.status, 'completed')
+
+  // Verify canceled background tasks transition to interrupted and drop from active list.
+  const cancelSteps = [
+    {
+      type: 'CORTEX_STEP_TYPE_USER_INPUT',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: { createdAt: t0 },
+      userInput: { items: [{ text: 'Start task' }] },
+    },
+    {
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_RUNNING',
+      metadata: { createdAt: t0 },
+      taskDetails: { id: `${convId}/task-cancel`, summary: 'Long command', progress: '' },
+    },
+    {
+      type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: { createdAt: t1 },
+      systemMessage: {
+        message: `Task id "${convId}/task-cancel" was canceled with result:\nTool execution was canceled`,
+      },
+    },
+  ]
+  assert.deepEqual(collectActiveBackgroundTasks(cancelSteps), [])
+  const cancelTurns = buildTurnsFromHubSteps(threadId, cancelSteps)
+  assert.equal(cancelTurns[0].items.find(item => item.id === `${threadId}:ls-tool:1`)?.status, 'interrupted')
+})
+
+test('antigravity catalog exposes only live unresolved SQLite background tasks from current Hub session', async t => {
+  const { DatabaseSync } = require('node:sqlite')
+  const { utimesSync } = require('node:fs')
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-sqlite-bgtask-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const convId = 'd0000007-0000-4000-8000-000000000007'
+  const { home, daemonDir, stateDir, binary } = setupDesktopConversation(root, convId)
+
+  const hubStartSec = Math.floor(Date.now() / 1000) - 60
+  const hubFile = join(daemonDir, 'hub_55706.json')
+  writeFileSync(hubFile, JSON.stringify({
+    pid: process.pid, httpPort: 55706, csrfToken: 'live-token', subclientType: 'hub',
+  }))
+  utimesSync(hubFile, hubStartSec, hubStartSec)
+
+  const varint = (value) => {
+    const bytes = []
+    while (value > 127) { bytes.push((value & 127) | 128); value = Math.floor(value / 128) }
+    bytes.push(value)
+    return Buffer.from(bytes)
+  }
+  const pbVarint = (field, value) => Buffer.concat([varint(field << 3), varint(value)])
+  const pbBytes = (field, data) => Buffer.concat([varint((field << 3) | 2), varint(data.length), data])
+  const taskDetails = (id, summary) => Buffer.concat([
+    pbBytes(1, Buffer.from(id)),
+    pbBytes(7, Buffer.from(summary)),
+  ])
+  const stepMeta = (sec) => pbBytes(1, pbVarint(1, sec))
+  const sysMsg = (text) => pbBytes(114, pbBytes(1, Buffer.from(text)))
+
+  const convDbPath = join(home, 'conversations', `${convId}.db`)
+  rmSync(convDbPath, { force: true })
+  const db = new DatabaseSync(convDbPath)
+  db.exec(`CREATE TABLE steps (
+    idx INTEGER PRIMARY KEY,
+    step_type INTEGER NOT NULL DEFAULT 0,
+    status INTEGER NOT NULL DEFAULT 0,
+    metadata BLOB,
+    task_details BLOB,
+    step_payload BLOB
+  );
+  CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);`)
+  // Stale task started before the current Hub session (must be excluded)
+  db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)').run(
+    1, 132, 6, stepMeta(hubStartSec - 120), taskDetails(`${convId}/task-stale`, 'Stale task'), null,
+  )
+  // Resolved task started after Hub start (must be excluded)
+  db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)').run(
+    2, 132, 6, stepMeta(hubStartSec + 5), taskDetails(`${convId}/task-done`, 'Finished task'), null,
+  )
+  db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)').run(
+    3, 101, 3, stepMeta(hubStartSec + 10), null,
+    sysMsg(`Task id "${convId}/task-done" finished with result:\nCommand exited with code 0.`),
+  )
+  // A previous invocation of the same ID finished before this one started.
+  db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)').run(
+    0, 101, 3, stepMeta(hubStartSec - 130), null,
+    sysMsg(`Task id "${convId}/task-live" finished with result: old`),
+  )
+  // Live unresolved task started after Hub start (must appear)
+  db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)').run(
+    4, 132, 6, stepMeta(hubStartSec + 15), taskDetails(`${convId}/task-live`, 'Active build'), null,
+  )
+  for (const [idx, status] of [[5, 6], [6, 3]]) {
+    db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)').run(
+      idx, 132, status, stepMeta(hubStartSec + 16), taskDetails(`${convId}/task-ended`, 'Already done'), null,
+    )
+  }
+  db.close()
+
+  const steps = []
+  const { requestImpl } = createMockHubRequest((call) => {
+    if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+    if (call.method === 'GetCascadeTrajectorySteps') return { body: { steps } }
+    return { body: {} }
+  })
+
+  const bridge = await loadAntigravityConversations(stateDir, {
+    home,
+    configuredBinary: binary,
+    launch: () => { throw Error('unexpected launch') },
+    hubDaemonDirs: [daemonDir],
+    hubRequestImpl: requestImpl,
+    hubPidAlive: pid => pid === process.pid,
+  })
+  t.after(() => bridge.close())
+
+  const { threads } = await bridge.catalog()
+  const thread = threads.find(item => item.id === `antigravity:${convId}`)
+  assert.ok(thread)
+  assert.deepEqual(thread.pendingBackgroundTasks, [
+    { taskId: `${convId}/task-live`, kind: 'background_task', description: 'Active build' },
+  ])
+
+  // The Hub has seen completion before the SQLite writer flushes the row.
+  steps.push({
+    type: 'SYSTEM_MESSAGE', status: 'DONE',
+    systemMessage: { message: `Task id "${convId}/task-live" finished with result: done` },
+  })
+  const detail = await bridge.detail(thread.id)
+  assert.deepEqual(detail.projection.thread.pendingBackgroundTasks, [])
+  assert.deepEqual((await bridge.catalog()).threads.find(t => t.id === thread.id).pendingBackgroundTasks, [])
+})
+
+test('antigravity hub extends delivery wait while cascade is actively running', async t => {
+  const { loadAntigravityConversations } = await import('../bridge/antigravity-conversations.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'mc-agy-hub-delivery-busy-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const convId = 'd0000008-0000-4000-8000-000000000008'
+  const threadId = `antigravity:${convId}`
+  const { home, daemonDir, stateDir, binary } = setupDesktopConversation(root, convId)
+  writeFileSync(join(daemonDir, 'hub_55706.json'), JSON.stringify({
+    pid: process.pid, httpPort: 55706, csrfToken: 'live-token', subclientType: 'hub',
+  }))
+
+  let sentAt = 0
+  let delivered = false
+  let trajStatus = 'CASCADE_RUN_STATUS_IDLE'
+  const { requestImpl } = createMockHubRequest((call) => {
+    if (call.method === 'GetWorkspaceInfos') return { body: { workspaceInfos: [] } }
+    if (call.method === 'GetConversationMetadata') return { body: { numSteps: 0 } }
+    if (call.method === 'SendUserCascadeMessage') {
+      sentAt = Date.now()
+      trajStatus = 'CASCADE_RUN_STATUS_RUNNING'
+      return { body: {} }
+    }
+    if (call.method === 'GetCascadeTrajectorySteps') {
+      if (sentAt > 0 && Date.now() - sentAt >= 90) {
+        delivered = true
+        trajStatus = 'CASCADE_RUN_STATUS_IDLE'
+        const at = new Date().toISOString()
+        return {
+          body: {
+            steps: [
+              {
+                type: 'CORTEX_STEP_TYPE_USER_INPUT',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                metadata: { createdAt: at },
+                userInput: { items: [{ text: 'Follow up' }] },
+              },
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                metadata: { createdAt: at, completedAt: at },
+                plannerResponse: { response: 'Handled after wakeup.' },
+              },
+            ],
+          },
+        }
+      }
+      return { body: { steps: [] } }
+    }
+    if (call.method === 'GetAllCascadeTrajectories') {
+      return { body: { trajectorySummaries: { [convId]: { status: trajStatus } } } }
+    }
+    return { body: {} }
+  })
+
+  const bridge = await loadAntigravityConversations(stateDir, {
+    home,
+    configuredBinary: binary,
+    launch: () => { throw Error('ACP should not be spawned') },
+    hubDaemonDirs: [daemonDir],
+    hubRequestImpl: requestImpl,
+    hubPidAlive: pid => pid === process.pid,
+    hubPollIntervalMs: 15,
+    hubDeliveryTimeoutMs: 50,
+    hubTurnIdleTimeoutMs: 2_000,
+  })
+  t.after(() => bridge.close())
+
+  await bridge.prompt(threadId, 'd8888888-8888-4888-8888-888888888888', 'Follow up')
+  let detail
+  for (let i = 0; i < 80; i++) {
+    detail = await bridge.detail(threadId)
+    if (detail.projection.thread.status !== 'running') break
+    await new Promise(r => setTimeout(r, 15))
+  }
+  assert.equal(delivered, true)
+  assert.equal(detail.projection.thread.status, 'completed')
+  assert.ok(detail.projection.turnItems.some(item => item.text === 'Handled after wakeup.'))
+})
+
+test('a pending or failed kill does not resolve a Hub task or change its tool status', async () => {
+  const { buildTurnsFromHubSteps, collectActiveBackgroundTasks } = await import('../bridge/antigravity-hub.mjs')
+  const run = { type: 'RUN_COMMAND', status: 'RUNNING', taskDetails: { id: 'task-123' } }
+  for (const status of ['PENDING', 'RUNNING', 'FAILED', 'CANCELED', 'DONE']) {
+    const steps = [run, { type: 'GENERIC', status, generic: { args: { Action: 'kill', TaskId: 'task-123' } } }]
+    const resolved = status === 'DONE'
+    assert.equal(collectActiveBackgroundTasks(steps).length, resolved ? 0 : 1, status)
+    const turn = buildTurnsFromHubSteps('chat', steps)[0]
+    assert.equal(turn.items[0].status, resolved ? 'interrupted' : 'inProgress', status)
+  }
+})
+
+test('an updated background step settles the earlier tool and never completes a running foreground turn', async () => {
+  const { buildTurnsFromHubSteps, collectActiveBackgroundTasks } = await import('../bridge/antigravity-hub.mjs')
+  const task = { type: 'RUN_COMMAND', taskDetails: { id: 'task-124' } }
+  const steps = [
+    { type: 'PLANNER_RESPONSE', status: 'GENERATING', plannerResponse: { response: 'working' } },
+    { ...task, status: 'RUNNING' }, { ...task, status: 'DONE' },
+  ]
+  assert.deepEqual(collectActiveBackgroundTasks(steps), [])
+  const [turn] = buildTurnsFromHubSteps('chat', steps)
+  assert.equal(turn.items[1].status, 'completed')
+  assert.equal(turn.status, 'inProgress')
+  assert.equal(turn.completedAt, null)
+})

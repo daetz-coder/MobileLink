@@ -85,22 +85,116 @@ function normalizeStepType(type) {
   return type.replace(/^CORTEX_STEP_TYPE_/i, '').toUpperCase()
 }
 
-function parseTimestamp(value, fallbackSec) {
+function parseTimestampMs(value) {
   if (typeof value === 'string' && value.trim()) {
     const ms = Date.parse(value)
-    if (Number.isFinite(ms)) return new Date(ms).toISOString()
+    if (Number.isFinite(ms)) return ms
   } else if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-    const ms = value > 1e12 ? value : value * 1000
-    return new Date(ms).toISOString()
+    return value > 1e12 ? value : value * 1000
   } else if (value && typeof value === 'object') {
     const secs = Number(value.seconds)
     const nanos = Number(value.nanos || 0)
-    if (Number.isFinite(secs) && secs > 0) {
-      return new Date(secs * 1000 + Math.floor(nanos / 1e6)).toISOString()
+    if (Number.isFinite(secs) && secs > 0 && Number.isFinite(nanos) && nanos >= 0 && nanos < 1e9) {
+      return secs * 1000 + Math.floor(nanos / 1e6)
     }
   }
+  return null
+}
+
+function parseTimestamp(value, fallbackSec) {
+  const ms = parseTimestampMs(value)
+  if (ms != null && Math.abs(ms) <= 8.64e15) return new Date(ms).toISOString()
   const sec = Number.isFinite(fallbackSec) && fallbackSec > 0 ? fallbackSec : Date.now() / 1000
   return new Date(sec * 1000).toISOString()
+}
+
+const STEP_METADATA_KEYS = new Set([
+  'type',
+  'status',
+  'metadata',
+  'taskDetails',
+  'errorDetails',
+  'permissions',
+  'renderInfo',
+])
+
+export function extractBackgroundTaskDetails(step) {
+  const details = step?.taskDetails
+  if (!details || typeof details !== 'object') return null
+  const taskId = typeof details.id === 'string' ? details.id.trim() : ''
+  if (!taskId) return null
+  const rawDesc = [details.summary, details.toolSummary, details.description, details.command]
+    .find(value => typeof value === 'string' && value.trim())
+  const description = rawDesc ? rawDesc.trim().replace(/\s+/g, ' ').slice(0, 200) : ''
+  const progress = typeof details.progress === 'string' ? details.progress : ''
+  const createdAtMs = parseTimestampMs(step.metadata?.createdAt ?? step.metadata?.completedAt)
+  return { taskId, description, progress, createdAtMs }
+}
+
+export function isBackgroundTaskStep(step) {
+  const id = step?.taskDetails?.id
+  return typeof id === 'string' && id.trim().length > 0
+}
+
+function taskResolutionStatus(text) {
+  if (/was cancel(?:ed|led)\b/i.test(text)) return 'interrupted'
+  if (/failed\b/i.test(text)) return 'failed'
+  return 'completed'
+}
+
+export function extractResolvedBackgroundTask(step) {
+  const type = normalizeStepType(step?.type)
+  if (type === 'SYSTEM_MESSAGE') {
+    const msg = typeof step.systemMessage?.message === 'string' ? step.systemMessage.message
+      : typeof step.message === 'string' ? step.message : ''
+    if (!msg) return null
+    const match = /Task id "([^"]+)" (finished|was canceled|was cancelled|failed)\b/i.exec(msg)
+    if (match) {
+      return { taskId: match[1].trim(), status: taskResolutionStatus(match[2]) }
+    }
+    const senderMatch = /sender=([^\s]+\/task-\d+)/i.exec(msg)
+    if (senderMatch) {
+      const outcome = /(finished with result:|was canceled|was cancelled|failed with)/i.exec(msg)
+      if (outcome) {
+        return { taskId: senderMatch[1].trim(), status: taskResolutionStatus(outcome[1]) }
+      }
+    }
+    return null
+  }
+  if (type === 'GENERIC' && /^(?:CORTEX_STEP_STATUS_)?(?:DONE|COMPLETED|SUCCEEDED)$/i.test(step.status)) {
+    const args = step.generic?.args
+    if (args?.Action === 'kill' && typeof args?.TaskId === 'string' && args.TaskId.trim()) {
+      return { taskId: args.TaskId.trim(), status: 'interrupted' }
+    }
+  }
+  return null
+}
+
+export function collectActiveBackgroundTasks(steps, { minCreatedAtMs = null, initialTasks = [] } = {}) {
+  // Replay Hub evidence over the SQLite snapshot in order. A completion can
+  // arrive in the Hub before the IDE has flushed its local database.
+  const active = new Map(initialTasks.map(task => [task.taskId, task]))
+  if (!Array.isArray(steps)) return [...active.values()]
+  for (const step of steps) {
+    if (!step || typeof step !== 'object') continue
+    const details = extractBackgroundTaskDetails(step)
+    if (details) {
+      if (isGeneratingStepStatus(step.status)) {
+        if (minCreatedAtMs == null || details.createdAtMs == null || details.createdAtMs >= minCreatedAtMs) {
+          active.set(details.taskId, {
+            taskId: details.taskId,
+            kind: 'background_task',
+            ...(details.description ? { description: details.description } : {}),
+          })
+        }
+      } else {
+        active.delete(details.taskId)
+      }
+    }
+    const resolved = extractResolvedBackgroundTask(step)
+    if (resolved) active.delete(resolved.taskId)
+  }
+  return [...active.values()]
 }
 
 export function extractStepUserText(step) {
@@ -202,6 +296,29 @@ function normalizeModelCatalog(raw) {
 export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() / 1000) {
   if (!Array.isArray(steps) || steps.length === 0) return []
   const turns = []
+  const taskItems = new Map()
+  function settleTask(taskId, status) {
+    const pending = taskItems.get(taskId)
+    if (!pending) return
+    for (const item of pending) item.status = status
+    taskItems.delete(taskId)
+  }
+  function appendTool(turn, item, task, completedSec) {
+    turn.items.push(item)
+    if (task && item.status === 'inProgress') {
+      const pending = taskItems.get(task.taskId) ?? []
+      pending.push(item)
+      taskItems.set(task.taskId, pending)
+    } else if (task) {
+      settleTask(task.taskId, item.status)
+    } else if (item.status === 'inProgress') {
+      turn.status = 'inProgress'
+      turn.completedAt = null
+    }
+    if (turn.status !== 'inProgress' && Number.isFinite(completedSec)) {
+      turn.completedAt = Math.max(turn.completedAt ?? turn.startedAt, completedSec)
+    }
+  }
   let currentTurn = null
 
   const ensureTurn = (idx, at) => {
@@ -285,13 +402,15 @@ export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() 
 
     if (type === 'RUN_COMMAND') {
       const turn = ensureTurn(idx, at)
+      const bgTask = extractBackgroundTaskDetails(step)
       const cmd = step.runCommand ?? {}
       const command = typeof cmd.commandLine === 'string' ? cmd.commandLine
         : typeof cmd.command === 'string' ? cmd.command : ''
       const rawOut = typeof cmd.combinedOutput?.full === 'string' ? cmd.combinedOutput.full
-        : typeof cmd.output === 'string' ? cmd.output : ''
+        : typeof cmd.output === 'string' ? cmd.output
+          : bgTask?.progress ?? ''
       const status = failed ? 'failed' : generating ? 'inProgress' : 'completed'
-      turn.items.push({
+      const item = {
         type: 'commandExecution',
         id: `${threadId}:ls-cmd:${idx}`,
         tool: 'run_command',
@@ -301,13 +420,8 @@ export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() 
         aggregatedOutput: compactText(rawOut, 1600, failed),
         status,
         at,
-      })
-      if (generating) {
-        turn.status = 'inProgress'
-        turn.completedAt = null
-      } else if (Number.isFinite(completedSec)) {
-        turn.completedAt = Math.max(turn.completedAt ?? turn.startedAt, completedSec)
       }
+      appendTool(turn, item, bgTask, generating ? atSec : completedSec)
       continue
     }
 
@@ -330,15 +444,19 @@ export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() 
     }
 
     if (type && type !== 'CHECKPOINT' && type !== 'EPHEMERAL_MESSAGE' && type !== 'CONVERSATION_HISTORY') {
+      const resolved = extractResolvedBackgroundTask(step)
+      if (resolved) settleTask(resolved.taskId, resolved.status)
       const turn = ensureTurn(idx, at)
+      const bgTask = extractBackgroundTaskDetails(step)
       const toolStatus = failed ? 'failed' : generating ? 'inProgress' : 'completed'
       const subagent = type.includes('SUBAGENT')
       const toolName = type.toLowerCase()
-      const payloadKey = Object.keys(step).find(k => k !== 'type' && k !== 'status' && k !== 'metadata')
-      const payload = payloadKey ? step[payloadKey] : {}
+      const payloadKey = Object.keys(step).find(k => !STEP_METADATA_KEYS.has(k))
+      const payload = payloadKey ? step[payloadKey] : (step.taskDetails ?? {})
       const rawOutput = typeof payload?.output === 'string' ? payload.output
-        : typeof payload?.result === 'string' ? payload.result : ''
-      turn.items.push({
+        : typeof payload?.result === 'string' ? payload.result
+          : bgTask?.progress ?? ''
+      const item = {
         type: subagent ? 'providerSubagent' : 'claudeTool',
         id: `${threadId}:ls-tool:${idx}`,
         tool: toolName,
@@ -353,16 +471,12 @@ export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() 
           prompt: typeof payload?.prompt === 'string' ? payload.prompt : '',
           startedAtMs: Date.parse(at) || Date.now(),
         } : {}),
-      })
-      if (generating) {
-        turn.status = 'inProgress'
-        turn.completedAt = null
-      } else if (Number.isFinite(completedSec)) {
-        turn.completedAt = Math.max(turn.completedAt ?? turn.startedAt, completedSec)
       }
+      appendTool(turn, item, bgTask, generating ? atSec : completedSec)
     }
   }
 
+  for (const turn of turns) if (turn.status === 'inProgress') turn.completedAt = null
   return turns
 }
 
@@ -552,6 +666,7 @@ export function createAntigravityHub({
       csrfToken: entry.csrfToken.trim(),
       lsVersion: typeof entry.lsVersion === 'string' ? entry.lsVersion : null,
       subclientType: typeof entry.subclientType === 'string' ? entry.subclientType : null,
+      startedAtMs: Number.isFinite(entry.startedAtMs) ? entry.startedAtMs : null,
       filePath: entry.filePath,
     }
     try {
@@ -594,7 +709,7 @@ export function createAntigravityHub({
         } catch {
           continue
         }
-        const verified = await probeCandidate({ ...parsed, filePath: candidate.filePath })
+        const verified = await probeCandidate({ ...parsed, startedAtMs: candidate.mtimeMs, filePath: candidate.filePath })
         if (verified) {
           cachedHub = verified
           discoveredAt = Date.now()
@@ -653,6 +768,7 @@ export function createAntigravityHub({
     ensureConnected: discoverHub,
     invalidate,
     isAvailable: () => Boolean(cachedHub && (!cachedHub.pid || pidAlive(cachedHub.pid))),
+    startedAtMs: () => (cachedHub && (!cachedHub.pid || pidAlive(cachedHub.pid)) ? (cachedHub.startedAtMs ?? null) : null),
     getAvailableModels,
     async resolveModelEnum(slug, effort) {
       const map = await getAvailableModels()

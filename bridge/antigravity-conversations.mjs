@@ -18,8 +18,8 @@ import {
   saveBridgeRow, selectBridgeModel, terminateChild, textOfBlocks as textOf,
 } from './chat-bridge-core.mjs'
 import {
-  buildTurnsFromHubSteps, createAntigravityHub, extractStepError, extractStepUserText,
-  isGeneratingStepStatus, isTerminalCascadeStatus,
+  buildTurnsFromHubSteps, collectActiveBackgroundTasks, createAntigravityHub, extractResolvedBackgroundTask, extractStepError,
+  extractStepUserText, isBackgroundTaskStep, isGeneratingStepStatus, isTerminalCascadeStatus,
 } from './antigravity-hub.mjs'
 
 const prefix = 'antigravity:'
@@ -307,8 +307,50 @@ function readConversationMeta(dbPath) {
         }
       }
     } catch {}
+    const backgroundTasks = []
+    try {
+      const first = db.prepare(
+        'SELECT idx FROM steps WHERE status = 6 AND length(task_details) > 0 ORDER BY idx LIMIT 1',
+      ).get()
+      if (first) {
+        // Replay in order, since IDs may be reused and a terminal step can
+        // replace a running task even without a separate wake-up message.
+        const activeTasks = new Map()
+        const rows = db.prepare(`
+          SELECT status, step_type, task_details, metadata,
+                 CASE WHEN step_type = 101 THEN step_payload END AS message
+          FROM steps WHERE idx >= ? AND (step_type = 101 OR length(task_details) > 0)
+          ORDER BY idx
+        `).iterate(first.idx)
+        for (const row of rows) {
+          if (row.step_type === 101) {
+            const payload = protoBytes(row.message, 114)
+            const message = protoString(protoBytes(payload, 1)) || protoString(payload)
+            const resolved = extractResolvedBackgroundTask({ type: 'SYSTEM_MESSAGE', message })
+            if (resolved) activeTasks.delete(resolved.taskId)
+            continue
+          }
+          const taskId = protoString(protoBytes(row.task_details, 1)).trim()
+          if (!taskId) continue
+          if (row.status !== 6) {
+            activeTasks.delete(taskId)
+            continue
+          }
+          const summary = protoString(protoBytes(row.task_details, 7)).trim()
+          const command = protoString(protoBytes(row.task_details, 4)).trim()
+          const description = (summary || command).replace(/\s+/g, ' ').slice(0, 200)
+          const atSec = protoNumber(protoBytes(row.metadata, 6), 1) ?? protoNumber(protoBytes(row.metadata, 1), 1)
+          activeTasks.set(taskId, {
+            taskId, kind: 'background_task',
+            ...(description ? { description } : {}),
+            createdAtMs: atSec > 0 ? atSec * 1000 : null,
+          })
+        }
+        for (const task of activeTasks.values()) backgroundTasks.push(task)
+      }
+    } catch {}
     const workerModel = isWorkerModel(model?.model)
-    return { model: workerModel ? null : model, workerModel, ask }
+    return { model: workerModel ? null : model, workerModel, ask, backgroundTasks }
   } catch {
     return null
   } finally {
@@ -952,7 +994,7 @@ export async function loadAntigravityConversations(state, {
   hubRequestImpl,
   hubPidAlive,
   hubPollIntervalMs = 150,
-  hubDeliveryTimeoutMs = 4_000,
+  hubDeliveryTimeoutMs = 15_000,
   hubTurnIdleTimeoutMs = 10 * 60_000,
 } = {}) {
   const paths = [
@@ -1232,6 +1274,35 @@ export async function loadAntigravityConversations(state, {
     return indexing
   }
 
+  // Share the task view across catalog and detail reads only for this Hub
+  // generation and this exact database snapshot. Never cache the step payloads.
+  const hubTasks = new Map()
+  function liveBackgroundTasks(convId, meta) {
+    const started = hub.startedAtMs()
+    if (!convId || started == null) return []
+    const cached = hubTasks.get(convId)
+    if (cached?.started === started && cached.meta === meta) return cached.tasks
+    return (meta?.backgroundTasks ?? [])
+      .filter(task => task.createdAtMs == null || task.createdAtMs >= started - 5_000)
+      .map(({ createdAtMs, ...task }) => task)
+  }
+  function rememberHubTasks(id, convId, meta, steps) {
+    const started = hub.startedAtMs()
+    if (started == null || !steps.length) return
+    const previous = liveBackgroundTasks(convId, meta)
+    const tasks = collectActiveBackgroundTasks(steps, {
+      minCreatedAtMs: started - 5_000, initialTasks: previous,
+    })
+    if (!previous.length && !tasks.length) return
+    hubTasks.delete(convId)
+    hubTasks.set(convId, { started, meta, tasks })
+    if (hubTasks.size > 128) hubTasks.delete(hubTasks.keys().next().value)
+    if (!active.has(id) && JSON.stringify(previous) !== JSON.stringify(tasks)) {
+      revision++
+      notify(id, true)
+    }
+  }
+
   function session(id, detailed = false) {
     if (!isAntigravityThread(id) || !uuid.test(sessionId(id))) return null
     const data = overrides.get(id)
@@ -1239,7 +1310,7 @@ export async function loadAntigravityConversations(state, {
     if (!data && !dbRow) return null
     const convId = data?.conversationId ?? dbRow?.conversationId ?? null
     const sessionModel = convId ? acpSessionModels.get(convId) : null
-    const meta = convId && (detailed || dbRow?.ideRunning || recentModelIds.has(prefix + convId))
+    const meta = convId && (detailed || dbRow?.ideRunning || hubTasks.has(convId) || recentModelIds.has(prefix + convId))
       ? conversationMeta(convId, dbRow?.appDataDir ?? 'antigravity-cli')
       : null
     const last = data?.last
@@ -1261,8 +1332,12 @@ export async function loadAntigravityConversations(state, {
       name: data?.title ?? dbRow?.title ?? data?.last?.text?.trim().replace(/\s+/g, ' ').slice(0, 120) ?? 'Antigravity',
       preview: dbRow?.preview ?? '',
       ideRunning: Boolean(liveDesktop?.ideRunning),
+      dbUpdatedAt: dbRow?.updatedAt ?? 0,
       activeSubagentCount: Math.max(active.get(id)?.activeSubagentCount ?? 0, liveDesktop?.activeSubagentCount ?? 0),
-      pendingBackgroundTasks: liveDesktop?.activeSubagentTasks ?? [],
+      pendingBackgroundTasks: [
+        ...(liveDesktop?.activeSubagentTasks ?? []),
+        ...(dbRow?.appDataDir === 'antigravity' ? liveBackgroundTasks(convId, meta) : []),
+      ],
       providerInstanceId: driver,
       model,
       reasoningEffort,
@@ -1354,6 +1429,9 @@ export async function loadAntigravityConversations(state, {
         thread.latestRunCompletedAt = desktop.at
         thread.status = 'completed'
       }
+    } else if (!row.running && row.data?.last?.endedAt && !row.ideRunning &&
+        row.data.last.status === 'completed' && row.dbUpdatedAt > seconds(row.data.last.endedAt)) {
+      thread.latestRunCompletedAt = new Date(row.dbUpdatedAt * 1000).toISOString()
     }
     const meta = row.meta
     // An IDE ask_question ends the turn but leaves the agent waiting for the user.
@@ -1369,6 +1447,17 @@ export async function loadAntigravityConversations(state, {
   }
   async function catalog(archived = false) {
     await index()
+    if (hub.startedAtMs() == null) {
+      const hasCandidateBgTask = [...recentModelIds].some((id) => {
+        const dbRow = dbSessions.get(id)
+        if (dbRow?.appDataDir !== 'antigravity' || dbRow.parentThreadId) return false
+        const meta = conversationMeta(dbRow.conversationId, dbRow.appDataDir)
+        return Boolean(meta?.backgroundTasks?.length)
+      })
+      if (hasCandidateBgTask) {
+        await hub.ensureConnected().catch(() => null)
+      }
+    }
     const linkedConversationIds = new Set()
     for (const data of overrides.values()) {
       if (typeof data.conversationId === 'string' && data.conversationId) {
@@ -1592,6 +1681,9 @@ export async function loadAntigravityConversations(state, {
                       const text = extractStepUserText(step).trim()
                       if (text && (text === expectedTrimmed || text === rawTextTrimmed)) {
                         userStepIndex = i
+                        // The status used for the delivery grace period predates
+                        // this turn. Re-check it before deciding the turn ended.
+                        trajStatus = ''
                         lastProgressAt = Date.now()
                         break
                       }
@@ -1606,11 +1698,25 @@ export async function loadAntigravityConversations(state, {
                       done = Promise.resolve(1)
                       break
                     }
-                    if (Date.now() - sentAt >= hubDeliveryTimeoutMs) {
-                      failed = true
-                      result = { is_error: true, result: 'Antigravity Hub did not confirm delivery of the message.' }
-                      done = Promise.resolve(1)
-                      break
+                    const elapsedMs = Date.now() - sentAt
+                    if (elapsedMs >= hubDeliveryTimeoutMs) {
+                      if (Date.now() - lastTrajectoryCheck >= 350 || !trajStatus) {
+                        lastTrajectoryCheck = Date.now()
+                        try {
+                          const status = await hub.getTrajectoryStatus(remoteConversationId)
+                          if (status) trajStatus = status
+                        } catch {}
+                      }
+                      const cascadeBusy = /^(?:CASCADE_RUN_STATUS_)?(?:RUNNING|GENERATING|IN_PROGRESS|PENDING)$/i.test(trajStatus)
+                      const maxDeliveryWaitMs = cascadeBusy
+                        ? Math.min(hubTurnIdleTimeoutMs, Math.max(hubDeliveryTimeoutMs * 4, 60_000))
+                        : hubDeliveryTimeoutMs
+                      if (elapsedMs >= maxDeliveryWaitMs) {
+                        failed = true
+                        result = { is_error: true, result: 'Antigravity Hub did not confirm delivery of the message.' }
+                        done = Promise.resolve(1)
+                        break
+                      }
                     }
                     await sleepPoll(hubPollIntervalMs)
                     continue
@@ -1620,6 +1726,14 @@ export async function loadAntigravityConversations(state, {
                 const turnSteps = steps.slice(userStepIndex + 1)
                 syncHubSteps(turnSteps, false)
                 const shellChanged = syncSubagentCount()
+                const activeBackgroundTasks = collectActiveBackgroundTasks(turnSteps)
+                const anyForegroundGenerating = turnSteps.some(
+                  step => isGeneratingStepStatus(step?.status) && !isBackgroundTaskStep(step),
+                )
+                const backgroundProgress = turnSteps.flatMap(step => {
+                  const progress = step?.taskDetails?.progress
+                  return typeof progress === 'string' ? [[progress.length, progress.slice(-128)]] : []
+                })
                 const signature = JSON.stringify([
                   turnSteps.length,
                   turn.items.length,
@@ -1627,6 +1741,8 @@ export async function loadAntigravityConversations(state, {
                   running.partial.length,
                   turnSteps.at(-1)?.status ?? '',
                   turnSteps.at(-1)?.plannerResponse?.response?.length ?? 0,
+                  activeBackgroundTasks.length,
+                  backgroundProgress,
                 ])
                 if (signature !== lastSignature) {
                   lastSignature = signature
@@ -1644,9 +1760,8 @@ export async function loadAntigravityConversations(state, {
                   break
                 }
 
-                const anyGenerating = turnSteps.some(step => isGeneratingStepStatus(step?.status))
                 const deliveryTimedOut = Date.now() - sentAt >= hubDeliveryTimeoutMs
-                if (!anyGenerating && (turnSteps.length > 0 || deliveryTimedOut) &&
+                if (!anyForegroundGenerating && (turnSteps.length > 0 || deliveryTimedOut) &&
                     (Date.now() - lastTrajectoryCheck >= 350 || !trajStatus)) {
                   lastTrajectoryCheck = Date.now()
                   try {
@@ -1657,8 +1772,9 @@ export async function loadAntigravityConversations(state, {
 
                 const statusUpper = trajStatus.toUpperCase()
                 const explicitAbort = statusUpper.includes('CANCEL') || statusUpper.includes('ERROR') || statusUpper.includes('FAILED')
-                if (isTerminalCascadeStatus(trajStatus) && !anyGenerating && (turnSteps.length > 0 || explicitAbort || deliveryTimedOut)) {
+                if (isTerminalCascadeStatus(trajStatus) && !anyForegroundGenerating && (turnSteps.length > 0 || explicitAbort || deliveryTimedOut)) {
                   syncHubSteps(turnSteps, true)
+                  rememberHubTasks(id, remoteConversationId, conversationMeta(remoteConversationId, row.appDataDir), turnSteps)
                   if (statusUpper.includes('CANCEL')) {
                     cancelled = true
                     result = { is_error: false }
@@ -2188,6 +2304,7 @@ export async function loadAntigravityConversations(state, {
     replayRetryTimers.clear()
     for (const entry of acpHistories.values()) entry.controller?.abort()
     acpHistories.clear()
+    hubTasks.clear()
     for (const running of active.values()) running.terminate?.()
   }
 
@@ -2234,6 +2351,10 @@ export async function loadAntigravityConversations(state, {
               turns = hubTurns
               loadedFromHub = true
             }
+            if (!active.has(id)) {
+              rememberHubTasks(id, current.conversationId, current.meta, steps)
+            }
+            current = session(id, true) ?? current
           } catch {}
         }
       }
@@ -2420,7 +2541,25 @@ export async function loadAntigravityConversations(state, {
         }
         if (match >= 0) {
           matchedTurns.add(match)
-          if (local) turns[match] = replacement
+          if (local) {
+            const replayed = turns[match]
+            // The Hub can update a background step and the reply in place.
+            // Keep local failures and never replace a full phone answer with
+            // an incomplete or text-only replay.
+            const replayedAdvanced = !running && loadedFromHub && local.status === 'completed' &&
+              replayed.items.length >= local.items.length &&
+              (!local.items.some(item => item.type === 'agentMessage') ||
+                replayed.items.some(item => item.type === 'agentMessage' && item.text?.trim()))
+            if (replayedAdvanced) {
+              const items = replayed.items.slice()
+              if (local.items?.[0]?.type === 'userMessage' && items[0]?.type === 'userMessage') {
+                items[0] = local.items[0]
+              }
+              turns[match] = { ...replayed, id: replacement.id, startedAt: replacement.startedAt, items }
+            } else {
+              turns[match] = replacement
+            }
+          }
         } else {
           localOnly.push(replacement)
         }
