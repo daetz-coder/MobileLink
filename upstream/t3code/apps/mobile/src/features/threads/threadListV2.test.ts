@@ -282,6 +282,37 @@ describe("resolveThreadListV2Status", () => {
     );
   });
 
+  it.each(["codex", "claudeAgent", "antigravity"])(
+    "shows live %s children as working even while the parent is parked",
+    (provider) => {
+      const runId = RunId.make("run-with-children");
+      const raw = makeRawThreadShell({
+        providerInstanceId: ProviderInstanceId.make(provider),
+        latestRunId: runId,
+        activeRunId: runId,
+        status: "running",
+        activeSubagentCount: 1,
+        pendingBackgroundTasks: [{ taskId: "child", kind: "subagent" }],
+      });
+      const parent = presentThreadShell(environmentId, decodeThreadShell(raw));
+      expect(resolveThreadListV2RowStatus(parent)).toBe("working");
+      expect(resolveThreadListV2Status({ ...parent, pendingSubagentRequest: "approval" })).toBe(
+        "approval",
+      );
+      expect(resolveThreadListV2Status({ ...parent, pendingSubagentRequest: "user_input" })).toBe(
+        "input",
+      );
+      expect(resolveThreadListV2Status({ ...parent, connectionPhase: "offline" })).toBe("offline");
+      const finished = { ...raw, activeRunId: null, status: "completed" as const };
+      const parked = presentThreadShell(environmentId, finished);
+      const status = resolveThreadListV2Status(parked);
+      expect(status).toBe("working");
+      expect(threadStatusBadge(status, parked, false)?.label).toBe("Running");
+      const settled = { ...finished, activeSubagentCount: 0, pendingBackgroundTasks: [] };
+      expect(resolveThreadListV2Status(presentThreadShell(environmentId, settled))).toBe("ready");
+    },
+  );
+
   it("settles a failure the user opened to ready in the row, keeping the raw status", () => {
     const failed = presentThreadShell(
       environmentId,
@@ -317,6 +348,7 @@ describe("resolveThreadListV2Status", () => {
     { roster: "dev server", task: { kind: "command" }, status: "ready" },
     { roster: "dev server watchdog", task: { kind: "monitor" }, status: "ready" },
     { roster: "awaited command", task: { kind: "command", awaited: true }, status: "waiting" },
+    { roster: "background subagent", task: { kind: "subagent" }, status: "working" },
   ] as const)(
     "presents an unseen completion with a $roster roster as $status",
     ({ task, status }) => {

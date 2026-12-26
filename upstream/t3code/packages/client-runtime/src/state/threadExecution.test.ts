@@ -1040,6 +1040,23 @@ describe("duration units follow the app language", () => {
 });
 
 describe("presentPendingBackgroundWork", () => {
+  it("describes executing children separately from a parent waiting on a command", () => {
+    const agent = { taskId: "a", kind: "subagent" } as const;
+    const command = { taskId: "c", kind: "command", awaited: true } as const;
+    expect(presentPendingBackgroundWork([agent])?.title).toBe("Running a subagent");
+    expect(presentPendingBackgroundWork([agent], undefined, true)?.title).toBe("Waiting on a subagent");
+    expect(presentPendingBackgroundWork([{ ...agent, description: "Audit" }])?.title).toBe(
+      "Running · Audit",
+    );
+    expect(presentPendingBackgroundWork([agent, { ...agent, taskId: "b" }])?.title).toBe(
+      "Running 2 subagents",
+    );
+    expect(presentPendingBackgroundWork([command, agent])?.title).toBe(
+      "Running 1 subagent and 1 command",
+    );
+    expect(presentPendingBackgroundWork([command])?.title).toBe("Waiting on a command");
+  });
+
   it("names a command by its script, not the shell that wraps it", () => {
     const presentation = presentPendingBackgroundWork([
       {

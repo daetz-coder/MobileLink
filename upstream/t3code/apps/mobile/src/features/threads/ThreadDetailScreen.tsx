@@ -705,6 +705,7 @@ function ThreadDetailBody(
   const pendingBackgroundWork = presentPendingBackgroundWork(
     props.selectedThread.pendingBackgroundTasks,
     messages,
+    props.selectedThread.pendingSubagentRequest != null,
   );
   const extensionStatus = props.extensionStatuses?.length
     ? {
@@ -717,7 +718,9 @@ function ThreadDetailBody(
     if (pendingBackgroundWork === null || contentPresentationKind !== "ready") return null;
     return {
       key: "background",
-      icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
+      icon: pendingBackgroundWork.items.some((item) => item.kind === "subagent")
+        ? "person.2"
+        : "terminal",
       label: pendingBackgroundWork.title,
       accessibilityLabel: `${pendingBackgroundWork.title}: ${pendingBackgroundWork.items
         .map((item) => item.label)

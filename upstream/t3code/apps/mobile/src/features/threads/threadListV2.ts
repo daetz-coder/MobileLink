@@ -315,6 +315,13 @@ export function resolveThreadListV2Status(
     return "working";
   }
   if (thread.runtime?.status === "idle") {
+    // The parent parks while its children run. Only the parent has gone idle.
+    if (
+      (thread.source?.activeSubagentCount ?? 0) > 0 ||
+      thread.pendingBackgroundTasks.some((task) => task.kind === "subagent")
+    ) {
+      return "working";
+    }
     return "waiting";
   }
   if (thread.runtime?.status === "failed") {

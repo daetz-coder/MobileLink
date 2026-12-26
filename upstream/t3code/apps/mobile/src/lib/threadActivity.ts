@@ -5,6 +5,7 @@ import type {
 import { linkRequestTargetName } from "@t3tools/client-runtime/link-request";
 import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { runningSubagentsLabel } from "@t3tools/client-runtime/state/thread-execution";
 import {
   isLiveSubagentTurnItem,
   waitingOnSubagentsLabel,
@@ -2007,16 +2008,12 @@ export function deriveThreadFeedPresentation(
           row.activities[0]?.projectedItem.item.status === "running"),
     )
   ) {
-    const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
+    const agents = activeRunId === null ? null : subagentLabelAtRunTail(feed, activeRunId, resolve);
     result.push(
       thinkingRow(
         activeWorkStartedAt,
         activeRunId,
-        waitingOn > 0
-          ? waitingOnSubagentsLabel(waitingOn, resolve)
-          : zen
-            ? liveAnswerPreview(feed)
-            : null,
+        agents ?? (zen ? liveAnswerPreview(feed) : null),
         latestRun?.providerStartingLabelMsg === undefined
           ? latestRun?.providerStartingLabel
           : resolve(latestRun.providerStartingLabelMsg),
@@ -2096,8 +2093,13 @@ function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
 export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
 /** Reads the feed before tool visibility filters it, so hidden newer parent work still counts. */
-function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: RunId): number {
+function subagentLabelAtRunTail(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  runId: RunId,
+  resolve: MessageResolver,
+): string | null {
   let running = 0;
+  let waiting = 0;
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
     // The run's own finished reply is the parent parking on the children, not new work.
@@ -2112,9 +2114,13 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
     if (entry.type !== "activity-group" || entry.runId !== runId) break;
     const items = entry.activities.map((activity) => activity.projectedItem.item);
     if (items.some((item) => item.type !== "subagent")) break;
-    running += items.filter(isLiveSubagentTurnItem).length;
+    for (const item of items) {
+      if (item.status === "waiting") waiting += 1;
+      else if (isLiveSubagentTurnItem(item)) running += 1;
+    }
   }
-  return running;
+  if (running > 0) return runningSubagentsLabel(running, resolve);
+  return waiting > 0 ? waitingOnSubagentsLabel(waiting, resolve) : null;
 }
 
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;

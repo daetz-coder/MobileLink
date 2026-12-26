@@ -807,12 +807,22 @@ export function isBackgroundWorkStopPending(
   return request.retryAt === null || tasks.some((task) => request.taskIds.includes(task.taskId));
 }
 
+export function runningSubagentsLabel(count: number, resolve: MFunctionType = mFallback): string {
+  if (count === 1) return resolve(msg("Running a subagent"));
+  const groups = resolve(BACKGROUND_WORK_KINDS.subagent.count, { count });
+  return resolve(msg("Running {groups}", { groups }));
+}
+
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   resolve: MFunctionType = mFallback,
+  hasPendingSubagentRequest = false,
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
-  const waiting = backgroundWorkHoldsCompletion(tasks);
+  // A child can hold completion of its parent while doing work itself.
+  const waiting = tasks.some((task) => task.kind === "subagent")
+    ? hasPendingSubagentRequest
+    : backgroundWorkHoldsCompletion(tasks);
   const items = tasks
     .map((task): PendingBackgroundWorkItem => {
       const description = task.description?.trim();

@@ -1416,16 +1416,16 @@ describe("buildThreadFeed", () => {
   });
 
   // regression: #40551 a finished status after the children is the parent parking, not new work
-  it("keeps waiting on running subagents after the parent's finished status", () => {
+  it("shows running children after the parent's finished status and respects explicit waits", () => {
     const child = (
       id: string,
       ordinal: number,
-      status: "running" | "completed",
+      status: "running" | "completed" | "waiting",
     ): OrchestrationV2TurnItem => ({
       ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
       status,
       completedAt:
-        status === "running" ? null : DateTime.makeUnsafe(`2026-06-20T00:00:0${ordinal}.000Z`),
+        status === "completed" ? DateTime.makeUnsafe(`2026-06-20T00:00:0${ordinal}.000Z`) : null,
       type: "subagent",
       subagentId: NodeId.make(id),
       origin: "provider_native",
@@ -1437,13 +1437,17 @@ describe("buildThreadFeed", () => {
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
     const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
-    const present = (tail: ReadonlyArray<OrchestrationV2TurnItem>) =>
+    const present = (
+      tail: ReadonlyArray<OrchestrationV2TurnItem>,
+      first: "running" | "waiting" = "running",
+      last: "running" | "waiting" = "running",
+    ) =>
       deriveThreadFeedPresentation(
         buildThreadFeed([
           projected(userMessage(), 0),
-          projected(child("a", 2, "running"), 1),
+          projected(child("a", 2, first), 1),
           projected(child("b", 3, "completed"), 2),
-          projected(child("c", 4, "running"), 3),
+          projected(child("c", 4, last), 3),
           ...tail.map((item, index) => projected(item, index + 4)),
         ]),
         latestRun,
@@ -1466,7 +1470,9 @@ describe("buildThreadFeed", () => {
           },
         ]),
       ),
-    ).toBe("Waiting on 2 subagents");
+    ).toBe("Running 2 subagents");
+    expect(thinkingLabel(present([], "running", "waiting"))).toBe("Running a subagent");
+    expect(thinkingLabel(present([], "waiting", "waiting"))).toBe("Waiting on 2 subagents");
     expect(
       thinkingLabel(
         present([

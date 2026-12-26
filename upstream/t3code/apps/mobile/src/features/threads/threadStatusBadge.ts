@@ -96,6 +96,10 @@ export function threadStatusDotClassName(status: ThreadListV2Status, thread: Env
 }
 
 export function threadStatusBadge(status: ThreadListV2Status, thread: EnvironmentThreadShell, unread: boolean) {
+  if (status === "working" && thread.runtime?.status === "idle") {
+    // A finished parent has no active timer to display next to the spinner.
+    return { ...STATUS_LABEL_BY_STATUS.working!, label: msg("Running") };
+  }
   let kind: BadgeStatus = status;
   if (status === "ready") {
     switch (thread.runtime?.status) {
