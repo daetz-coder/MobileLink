@@ -30,6 +30,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import { m } from "../../i18n/messages";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadStatusBadge } from "./threadStatusBadge";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
@@ -190,6 +191,22 @@ describe("layoutThreadListV2RowMenuActions", () => {
 });
 
 describe("resolveThreadListV2Status", () => {
+  it("distinguishes queued work from a running turn and a previous result", () => {
+    const raw = makeRawThreadShell({
+      latestRunId: RunId.make("queue"),
+      status: "queued",
+      queuedMessageCount: 1,
+    });
+    const queued = presentThreadShell(environmentId, raw);
+    expect(resolveThreadListV2Status(queued)).toBe("queued");
+    expect(m(threadStatusBadge("queued", queued, false)?.label ?? "")).toBe("Queued");
+    const statusFor = (status: "completed" | "running" | "failed") =>
+      resolveThreadListV2Status(presentThreadShell(environmentId, { ...raw, status }));
+    expect(statusFor("completed")).toBe("queued");
+    expect(statusFor("running")).toBe("working");
+    expect(statusFor("failed")).toBe("failed");
+  });
+
   it.each(["preparing", "queued", "starting", "running", "waiting"] as const)(
     "qualifies a cached %s runtime while reconnecting",
     (status) => {

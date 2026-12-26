@@ -9,6 +9,19 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = msg("Remove queued message");
 
+export function pendingQueueDelivery(input: {
+  readonly connected: boolean;
+  readonly acknowledged: boolean;
+  readonly dispatching: boolean;
+}) {
+  if (input.acknowledged) return { label: msg("Received by Mac"), editable: false };
+  if (input.dispatching) return { label: msg("Sending…"), editable: false };
+  return {
+    label: input.connected ? msg("Waiting to send") : msg("Waiting for connection"),
+    editable: true,
+  };
+}
+
 export interface ThreadQueueRowControls {
   readonly canDismiss: boolean;
   readonly canEdit: boolean;

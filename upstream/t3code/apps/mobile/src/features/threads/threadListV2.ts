@@ -62,6 +62,7 @@ export type ThreadListV2Status =
   | "approval"
   | "input"
   | "request"
+  | "queued"
   | "working"
   | "waiting"
   | "failed"
@@ -305,12 +306,19 @@ export function resolveThreadListV2Status(
   }
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
+  if (
+    thread.runtime?.status === "queued" ||
+    ((thread.runtime === null || thread.runtime.status === "completed") &&
+      (thread.source?.queuedMessageCount ?? 0) > 0)
+  ) {
+    return "queued";
+  }
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
   }
   if (
     thread.runtime !== null &&
-    ["preparing", "queued", "starting", "running", "waiting"].includes(thread.runtime.status)
+    ["preparing", "starting", "running", "waiting"].includes(thread.runtime.status)
   ) {
     return "working";
   }

@@ -61,6 +61,12 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<BadgeStatus, StatusLabel>> = {
     className: "text-adaptive-fuchsia-600-300",
     iconTintClassName: "accent-adaptive-fuchsia-600-300",
   },
+  queued: {
+    label: msg("Queued", { $context: "workflow run status: it waits for a free place" }),
+    icon: "clock",
+    className: "text-foreground-muted",
+    iconTintClassName: "accent-foreground-muted",
+  },
   working: {
     label: null,
     icon: "circle.dashed",

@@ -93,9 +93,10 @@ export function buildRecentChatSections(
       const attention = recentChatAttentionStatus(thread);
       const completedAt = threadRunResultAt(thread);
       const needsReview = thread.latestRun?.status === "completed" && completedAt > (reviewed[key] ?? 0);
-      const group = status === "working" || status === "waiting" || status === "request"
-        ? 0
-        : needsReview ? 1 : 2;
+      const inProgress =
+        status === "working" || status === "waiting" || status === "queued" ||
+        status === "request" || hasUnfinishedQueuedWork(thread);
+      const group = inProgress ? 0 : needsReview ? 1 : 2;
       return { key, thread, unread, attention, group };
     });
   const needsAttention = recentRows.filter((row) => row.attention !== null);

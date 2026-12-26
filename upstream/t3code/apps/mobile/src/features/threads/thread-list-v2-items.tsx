@@ -813,7 +813,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const listTitle = threadListV2Title(thread.title);
   // List items keep marked text so they stay the same objects across a language switch.
   const timeLabel = pendingSync ? gt("Waiting to sync") : props.timeLabel && m(props.timeLabel);
-  const finishedDurationMs = status === "working" ? null : lastTurnDurationMs(thread.latestRun);
+  const finishedDurationMs =
+    status === "working" || status === "queued" ? null : lastTurnDurationMs(thread.latestRun);
   const finishedDuration = formatThreadListRunDuration(finishedDurationMs, "finished", m);
   const snoozeWakeLabelText =
     props.snoozeWakeLabelText === undefined ? undefined : m(props.snoozeWakeLabelText);

@@ -174,7 +174,7 @@ function RecentChatRow({
   const running = status === "working";
   const start = running ? Date.parse(resolveThreadWorkingStartedAt(t) ?? "") : NaN;
   const liveElapsed = useVisibleThreadRunElapsed(t.environmentId, start, visible);
-  const elapsedMs = running ? liveElapsed : lastTurnDurationMs(t.latestRun);
+  const elapsedMs = running ? liveElapsed : status === "queued" ? null : lastTurnDurationMs(t.latestRun);
   const duration = formatThreadListRunDuration(elapsedMs, running ? "running" : "finished", messages);
   const updated = new Date(t.updatedAt);
   const today = updated.toDateString() === new Date(secondTick.getSnapshot()).toDateString();

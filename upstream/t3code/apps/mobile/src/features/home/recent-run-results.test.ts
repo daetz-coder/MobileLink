@@ -104,6 +104,17 @@ it("keeps a read result in review until that run is explicitly accepted", () => 
   expect(buildRecentChatSections([rerun], {}, reviewed).groups[2]).toHaveLength(1);
 });
 
+it("keeps a queued follow-up out of review until the queue drains", () => {
+  const queued = {
+    ...thread, environmentId: EnvironmentId.make("mac"), id: ThreadId.make("queued"),
+    createdAt: startedAt, updatedAt: completedAt, runtime: null,
+    source: { queuedMessageCount: 1 },
+  } as EnvironmentThreadShell;
+  const { groups } = buildRecentChatSections([queued], {});
+  expect(groups[2]).toHaveLength(0);
+  expect(groups[1]).toContainEqual(expect.objectContaining({ thread: queued, unread: false }));
+});
+
 it("suppresses unread results while queued messages or a follow-up run are still processing", () => {
   expect(
     unseenThreadRunResultAt({

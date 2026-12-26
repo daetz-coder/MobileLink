@@ -326,7 +326,7 @@ describe("MobileLink queue placement", () => {
     const key = "mobilecodex-test:thread";
     const before = { sequence: 2, messages: [] };
     expect(pendingQueueRows(key, [first], [], before)).toEqual([first]);
-    expect(pendingQueueRows(key, [first, second], [receipt], before)).toEqual([first, second]);
+    expect(pendingQueueRows(key, [first, second], [receipt], before)).toEqual([receipt, second]);
     expect(pendingQueueRows(key, [], [receipt], before)).toEqual([receipt]);
     expect(
       pendingQueueRows(key, [first, second], [], {
@@ -335,6 +335,7 @@ describe("MobileLink queue placement", () => {
       }),
     ).toEqual([second]);
     expect(pendingQueueRows(key, [], [receipt], { sequence: 3, messages: [] })).toEqual([]);
+    expect(pendingQueueRows(key, [first], [receipt], { sequence: 3, messages: [] })).toEqual([]);
     expect(pendingQueueRows(key, [], [], before)).toEqual([]);
     expect(pendingQueueRows("mobilecodex-test:other", [first], [receipt], before)).toEqual([]);
   });

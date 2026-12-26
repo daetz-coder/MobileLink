@@ -1819,6 +1819,7 @@ function ThreadDetailBody(
                         target={inlineQueueTarget}
                         inline
                         canOperate={props.canOperateThread}
+                        onEditPending={handleEditPendingMessage}
                         onOpenQueue={
                           props.selectedThread.id.startsWith("claude:")
                             ? () => {

@@ -47,6 +47,8 @@ import { useAssetUrl } from "../../state/assets";
 import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
 import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
 import { enqueueThreadOutboxMessage, threadOutboxManager } from "../../state/thread-outbox";
+import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { dispatchingQueuedMessageIdsAtom } from "../../state/use-thread-outbox";
 import { pendingQueueRows } from "./pending-thread-feed";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -60,6 +62,7 @@ import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
+  pendingQueueDelivery,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 
@@ -88,10 +91,18 @@ function usePendingQueue(target: QueueTarget | null) {
         const receipts = get(acknowledgedThreadMessagesAtom);
         if (!local.length && !receipts.length) return [];
         const state = get(environmentThreadDetails.stateAtom({ environmentId, threadId }));
-        return pendingQueueRows(key, local, receipts, {
+        const messages = pendingQueueRows(key, local, receipts, {
           sequence: state.sequence,
           messages: Option.getOrUndefined(state.data)?.messages,
         });
+        if (!messages.length) return [];
+        const dispatching = get(dispatchingQueuedMessageIdsAtom);
+        const received = new Set(receipts);
+        return messages.map((message) => ({
+          message,
+          acknowledged: received.has(message),
+          dispatching: dispatching[message.messageId] === true,
+        }));
       }),
     [environmentId, threadId],
   );
@@ -177,11 +188,13 @@ export function ThreadQueueControl({
   inline = false,
   canOperate = true,
   onOpenQueue,
+  onEditPending,
 }: {
   readonly target: QueueTarget;
   readonly inline?: boolean;
   readonly canOperate?: boolean;
   readonly onOpenQueue?: () => void;
+  readonly onEditPending?: (message: QueuedThreadMessage) => void;
 }) {
   const theme = useUniwindTheme();
   const navigation = useNavigation();
@@ -585,14 +598,31 @@ export function ThreadQueueControl({
           </View>
         );
       })}
-      {pending.map((message) => (
-        <View key={message.messageId} className="gap-1 border-b border-border py-2">
-          <Text numberOfLines={2} className="text-sm text-foreground">
-            {message.text || message.attachments.map((file) => file.name).join(", ")}
-          </Text>
-          <Text className="text-xs text-foreground-muted">{gt("Sending…")}</Text>
-        </View>
-      ))}
+      {pending.map(({ message, acknowledged, dispatching }) => {
+        const delivery = pendingQueueDelivery({
+          connected: shell?.connectionPhase === "connected", acknowledged, dispatching,
+        });
+        return (
+          <View key={message.messageId} className="flex-row items-center border-b border-border py-2">
+            <View className="min-w-0 flex-1 gap-1">
+              <Text numberOfLines={2} className="text-sm text-foreground">
+                {message.text || message.attachments.map((file) => file.name).join(", ")}
+              </Text>
+              <Text className="text-xs text-foreground-muted">{m(delivery.label)}</Text>
+            </View>
+            {delivery.editable && onEditPending && canChange && !editing && !editBlockedReason ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("Edit pending message")}
+                onPress={() => onEditPending(message)}
+                className="h-11 w-11 items-center justify-center rounded-full active:bg-border"
+              >
+                <SymbolView name="pencil" size={16} tintColorClassName="accent-foreground" />
+              </Pressable>
+            ) : null}
+          </View>
+        );
+      })}
     </ScrollView>
   );
 

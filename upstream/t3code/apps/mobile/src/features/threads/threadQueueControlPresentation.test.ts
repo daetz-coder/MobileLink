@@ -3,9 +3,23 @@ import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations"
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
+import { pendingQueueDelivery, resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
 
 describe("threadQueueControlPresentation", () => {
+  it("only offers editing before dispatch and gives a Mac receipt priority over connectivity", () => {
+    const waiting = { connected: true, acknowledged: false, dispatching: false };
+    expect(pendingQueueDelivery(waiting)).toEqual({ label: "Waiting to send", editable: true });
+    expect(pendingQueueDelivery({ ...waiting, connected: false })).toEqual({
+      label: "Waiting for connection", editable: true,
+    });
+    expect(pendingQueueDelivery({ ...waiting, dispatching: true })).toEqual({
+      label: "Sending…", editable: false,
+    });
+    expect(pendingQueueDelivery({ connected: false, acknowledged: true, dispatching: true })).toEqual({
+      label: "Received by Mac", editable: false,
+    });
+  });
+
   it.each([
     { busy: false, isEditing: false, expected: true },
     { busy: true, isEditing: false, expected: false },

@@ -149,17 +149,16 @@ export function pendingQueueRows(
   receipts: ReadonlyArray<AcknowledgedThreadMessage>,
   thread: Parameters<typeof threadHasCaughtUpTo>[1],
 ) {
-  const rows = new Map<string, QueuedThreadMessage>();
-  for (const message of [...receipts, ...outbox]) {
-    if (
-      belongsInQueue(message) &&
-      scopedThreadKey(message.environmentId, message.threadId) === threadKey &&
-      !threadHasCaughtUpTo(message, thread)
-    ) {
+  const rows = new Map<string, AcknowledgedThreadMessage>();
+  // Prefer the receipt's sequence even while the local write is still being removed.
+  for (const message of [...outbox, ...receipts]) {
+    if (belongsInQueue(message) && scopedThreadKey(message.environmentId, message.threadId) === threadKey) {
       rows.set(message.messageId, message);
     }
   }
-  return [...rows.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return [...rows.values()]
+    .filter((message) => !threadHasCaughtUpTo(message, thread))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export function appendPendingThreadMessages(
