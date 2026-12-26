@@ -14,7 +14,7 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
 import { threadRunResultAt } from "../home/recent-run-results";
 import { updateLocalThreadResultRead } from "../../state/thread-result-reads";
@@ -1197,10 +1197,11 @@ function ThreadDetailBody(
   };
   const showContent = props.showContent ?? true;
   const appActiveForVisit = useAppActive();
-  // Showing the thread counts as viewing it, before its live shell arrives too.
+  const focusedForVisit = useIsFocused();
+  // The native stack keeps a thread mounted underneath other pages.
   useAtomMount(
     threadVisitTracker(
-      showContent && appActiveForVisit && !props.draftMode
+      showContent && focusedForVisit && appActiveForVisit && !props.draftMode
         ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
         : null,
     ),

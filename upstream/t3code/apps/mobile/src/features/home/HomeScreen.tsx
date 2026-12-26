@@ -456,7 +456,7 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded: true,
     selectedThreadKey,
   });
-  const { items: threadListV2Items, toggle, groups } = useProjectThreadSections(
+  const { items: threadListV2Items, toggle, groups, revealThread } = useProjectThreadSections(
     flatItems,
     props.projects,
     Boolean(props.searchQuery.trim()),
@@ -494,16 +494,24 @@ export function HomeScreen(props: HomeScreenProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to and highlights the first unread thread on double-tap of Chats
   useEffect(() => {
     if (!props.visible || unreadJumpRequest <= lastHandledUnreadJumpRef.current) return;
-    lastHandledUnreadJumpRef.current = unreadJumpRequest;
-    const index = threadListV2Items.findIndex(
-      (item) =>
-        item.type === "v2-thread" &&
-        unseenThreadRunResultAt(
-          item.item.thread,
-          localReads[scopedThreadKey(item.item.thread.environmentId, item.item.thread.id)],
+    // Look in folder order, including rows behind "Show more". Scroll after expansion commits.
+    let targetKey: string | undefined;
+    for (const group of groups) {
+      targetKey = group.rows.find((row) =>
+        row.type === "v2-thread" && unseenThreadRunResultAt(
+          row.item.thread,
+          localReads[scopedThreadKey(row.item.thread.environmentId, row.item.thread.id)],
         ) > 0,
-    );
-    if (index === -1) return;
+      )?.key;
+      if (targetKey) break;
+    }
+    const index = threadListV2Items.findIndex((item) => item.key === targetKey);
+    if (targetKey && index < 0) {
+      revealThread(targetKey);
+      return;
+    }
+    lastHandledUnreadJumpRef.current = unreadJumpRequest;
+    if (index < 0) return;
     const target = threadListV2Items[index]!;
     void listRef.current?.scrollToIndex({
       index,
@@ -527,6 +535,8 @@ export function HomeScreen(props: HomeScreenProps) {
       }
     });
   }, [
+    groups,
+    revealThread,
     highlightOpacity,
     localReads,
     props.visible,

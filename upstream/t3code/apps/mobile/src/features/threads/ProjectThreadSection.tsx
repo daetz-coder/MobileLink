@@ -247,7 +247,13 @@ export function useProjectThreadSections(
     }));
   }
 
-  return { items, toggle, groups };
+  function revealThread(key: string) {
+    const group = groups.find((entry) => entry.rows.some((row) => row.key === key));
+    if (!group || items.some((row) => row.key === key)) return;
+    setModes((prev) => ({ ...prev, [group.key]: "all" }));
+  }
+
+  return { items, toggle, groups, revealThread };
 }
 
 export function ProjectThreadSection({

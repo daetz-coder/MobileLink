@@ -133,6 +133,11 @@ it("restores folded Chats groups after switching to Recent and back", async () =
     expect(visibleChats()).toEqual(keys);
     await showChats();
     expect(modes()).toEqual(["preview", "closed", "closed", "preview", "preview", "closed"]);
+    act(() => latest.revealThread(keys[4]!));
+    expect(visibleChats()).toEqual(keys);
+    expect(modes()).toEqual(["all", "closed", "closed", "preview", "preview", "closed"]);
+    act(() => latest.revealThread(threadListV2ThreadKey(chat("z"))));
+    expect(latest!.items.some((item) => item.key === threadListV2ThreadKey(chat("z")))).toBe(true);
   } finally {
     act(() => root.unmount());
     registry.dispose();
