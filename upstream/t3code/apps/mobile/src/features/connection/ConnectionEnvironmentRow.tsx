@@ -161,7 +161,6 @@ export function ConnectionEnvironmentRow(props: {
                 "text-xs",
                 hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
               )}
-
               selectable
             >
               {statusLabel}
@@ -181,31 +180,15 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
         </View>
 
-        <ThemedSwitch
-          accessibilityLabel={gt("Enable {environment}", {
-            environment: props.environment.environmentLabel,
-          })}
-          style={{ alignSelf: "center" }}
-          disabled={unsupported && !canRetry}
-          onValueChange={(next) => props.onSetEnabled(props.environment.environmentId, next)}
-          value={enabled}
-        />
-      </View>
-      <View className="gap-2 px-4 pb-3">
-        {diagnosis ? (
-          <ConnectionDiagnosisDetails
-            hostLabel={props.environment.environmentLabel}
-            diagnosis={diagnosis}
-          />
-        ) : null}
-        {props.environment.isRelayManaged ? (
-          <Text className="text-sm text-foreground-muted">
-            {gt("Managed by {product}. Tunnel details update automatically.", {
-              product: "T3 Connect",
+        <View className="shrink-0 items-center self-start gap-1">
+          <ThemedSwitch
+            accessibilityLabel={gt("Enable {environment}", {
+              environment: props.environment.environmentLabel,
             })}
-          </Text>
-        ) : null}
-        <View className="flex-row items-center justify-end gap-2">
+            disabled={unsupported && !canRetry}
+            onValueChange={(next) => props.onSetEnabled(props.environment.environmentId, next)}
+            value={enabled}
+          />
           <Menu
             title={gt("More actions")}
             actions={[
@@ -228,13 +211,30 @@ export function ConnectionEnvironmentRow(props: {
               accessible
               accessibilityRole="button"
               accessibilityLabel={gt("More actions")}
-              className="size-11 items-center justify-center rounded-full bg-secondary"
+              className="size-12 items-center justify-center"
             >
               <SymbolView name="ellipsis" size={19} tintColorClassName="accent-foreground" />
             </View>
           </Menu>
         </View>
       </View>
+      {diagnosis || props.environment.isRelayManaged ? (
+        <View className="gap-2 px-4 pb-3">
+          {diagnosis ? (
+            <ConnectionDiagnosisDetails
+              hostLabel={props.environment.environmentLabel}
+              diagnosis={diagnosis}
+            />
+          ) : null}
+          {props.environment.isRelayManaged ? (
+            <Text className="text-sm text-foreground-muted">
+              {gt("Managed by {product}. Tunnel details update automatically.", {
+                product: "T3 Connect",
+              })}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
