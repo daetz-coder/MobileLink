@@ -1,6 +1,7 @@
 import type { NotificationResponse } from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
 import {
@@ -23,6 +24,22 @@ function responseWithData(data: Record<string, unknown>, identifier = "notificat
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+it("shows completions quietly outside the thread and keeps approval alerts audible", () => {
+  const notice = (mobilelinkTaskKind: string) => {
+    const data = { environmentId: "env", threadId: "thread", mobilelinkTaskKind };
+    return (responseWithData(data) as NotificationResponse).notification;
+  };
+  expect(foregroundNotificationBehavior(notice("completed"), null)).toMatchObject({
+    shouldShowList: true,
+    shouldPlaySound: false,
+  });
+  expect(foregroundNotificationBehavior(notice("completed"), "/threads/env/thread")).toMatchObject({
+    shouldShowList: false,
+    shouldPlaySound: false,
+  });
+  expect(foregroundNotificationBehavior(notice("approval"), null).shouldPlaySound).toBe(true);
 });
 
 describe("consumeLastAgentNotificationResponse", () => {

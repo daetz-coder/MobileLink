@@ -24,5 +24,9 @@ export function foregroundNotificationBehavior(
   if (target !== null && target === deepLinkOnScreen) {
     return SUPPRESS;
   }
+  // Expo also gates Android vibration on shouldPlaySound, including pushes from older bridges.
+  if (notification.request.content.data?.mobilelinkTaskKind === "completed") {
+    return { ...SHOW, shouldPlaySound: false };
+  }
   return SHOW;
 }

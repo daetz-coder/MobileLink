@@ -28,7 +28,10 @@ it('pushes agent requests and failures without a phone socket, and only sends fo
     body: JSON.stringify({ token: 'ExpoPushToken[valid_test_token]', ...data }),
   })
   try {
-    assert.equal((await request({ threadId: 'watched', follow: true, zh: true })).status, 200)
+    const registration = await request({
+      threadId: 'watched', follow: true, zh: true, completionChannel: 'task-completions',
+    })
+    assert.equal(registration.status, 200)
     const now = new Date().toISOString()
     threads = [
       { id: 'watched', status: 'completed', latestRunId: '1', latestRunCompletedAt: now },
@@ -48,6 +51,15 @@ it('pushes agent requests and failures without a phone socket, and only sends fo
       ['approval', '需要审批'],
     ])
     assert.ok(delivered.every((entry) => entry.body === undefined && entry.data.environmentId === 'mac'))
+    assert.deepEqual(delivered.map((entry) => entry.channelId), [
+      'task-completions', 'agent-alerts', 'agent-alerts', 'agent-alerts',
+    ])
+    // A client downgrade must keep the follow and use the channel the client knows.
+    assert.equal((await request({})).status, 200)
+    threads = [{ ...threads[0], latestRunId: 'next' }]
+    await service.tick()
+    assert.equal(delivered.length, 5)
+    assert.equal(delivered[4].channelId, 'agent-alerts')
   } finally {
     service.close()
     await rm(state, { recursive: true, force: true })

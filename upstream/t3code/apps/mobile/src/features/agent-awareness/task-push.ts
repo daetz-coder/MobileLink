@@ -9,6 +9,7 @@ import { savedConnectionsByIdAtom } from "../../state/use-remote-environment-reg
 import type { SavedRemoteConnection } from "../../lib/connection";
 
 export const taskNotificationChannel = "agent-alerts";
+export const taskCompletionChannel = "task-completions";
 const PUSH_TOKEN_KEY = "mobilelink.taskPushToken";
 const projectId: unknown = Constants.expoConfig?.extra?.eas?.projectId;
 export const taskPushAvailable = typeof projectId === "string" && projectId.length > 0;
@@ -42,10 +43,32 @@ export function hasTaskPush(environmentId: string) {
   return registered.has(environmentId);
 }
 
-export async function taskPushPermission(prompt = false) {
-  if (Platform.OS === "android") await Notifications.setNotificationChannelAsync(taskNotificationChannel, {
-    name: m(msg("Task notifications")), importance: Notifications.AndroidImportance.HIGH,
+let channelsReady: Promise<void> | undefined;
+
+export function ensureTaskNotificationChannels() {
+  return (channelsReady ??= createTaskNotificationChannels().catch((error) => {
+    channelsReady = undefined;
+    throw error;
+  }));
+}
+
+async function createTaskNotificationChannels() {
+  if (Platform.OS !== "android") return;
+  await Notifications.setNotificationChannelAsync(taskNotificationChannel, {
+    name: m(msg("Task notifications")),
+    importance: Notifications.AndroidImportance.HIGH,
   });
+  // Android retains alert settings across upgrades. Keep completions on a separate channel.
+  await Notifications.setNotificationChannelAsync(taskCompletionChannel, {
+    name: m(msg("Project work completed")),
+    importance: Notifications.AndroidImportance.LOW,
+    enableVibrate: false,
+    sound: null,
+  });
+}
+
+export async function taskPushPermission(prompt = false) {
+  await ensureTaskNotificationChannels();
   const permission = prompt ? await Notifications.requestPermissionsAsync() :
     await Notifications.getPermissionsAsync();
   return permission.granted ||
@@ -64,7 +87,12 @@ export async function taskPushRequest(
   const response = await fetch(url.href, {
     method: "POST",
     headers: { Authorization: "Bearer " + connection.bearerToken, "Content-Type": "application/json" },
-    body: JSON.stringify({ token, zh: Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh"), ...options }),
+    body: JSON.stringify({
+      token,
+      zh: Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh"),
+      completionChannel: Platform.OS === "android" ? taskCompletionChannel : undefined,
+      ...options,
+    }),
     signal,
     redirect: "error",
   });

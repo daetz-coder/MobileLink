@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const endpoint = "https://exp.host/--/api/v2/push/send";
+const completionChannelId = "task-completions";
 const tokenPattern = /^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{10,100}\]$/;
 const threadPattern = /^[A-Za-z0-9:_-]{1,240}$/;
 const titles = {
@@ -113,7 +114,9 @@ export function installTaskPush(app, {
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessToken },
         signal: AbortSignal.timeout(8_000),
         body: JSON.stringify(batch.map(({ token, title, thread, notice }) => ({
-          to: token, title, channelId: "agent-alerts", priority: "high",
+          to: token, title, priority: "high",
+          channelId: notice.kind === "completed" && devices[token].completionChannel === completionChannelId
+            ? completionChannelId : "agent-alerts",
           data: { environmentId, threadId: thread.id, mobilelinkTaskKind: notice.kind },
         }))),
       });
@@ -173,10 +176,13 @@ export function installTaskPush(app, {
     if (follow === true) followed[threadId] ??= Date.now();
     if (follow === false) delete followed[threadId];
     const zh = typeof body.zh === "boolean" ? body.zh : device.zh;
+    // Older clients have only created agent-alerts. Expo drops pushes to unknown channels.
+    const completionChannel = body.completionChannel === completionChannelId ? completionChannelId : undefined;
     const prevFollowed = threadId && device.followed && Object.hasOwn(device.followed, threadId)
       ? device.followed[threadId] : undefined;
-    if (!devices[token] || device.zh !== zh || (threadId && prevFollowed !== followed[threadId])) {
-      save({ ...devices, [token]: { ...device, zh, followed: { ...followed } } });
+    if (!devices[token] || device.zh !== zh || device.completionChannel !== completionChannel ||
+        (threadId && prevFollowed !== followed[threadId])) {
+      save({ ...devices, [token]: { ...device, zh, completionChannel, followed: { ...followed } } });
     }
     void tick();
     return c.json({ registered: true, following: threadId ? Object.hasOwn(followed, threadId) : false });

@@ -8,8 +8,13 @@ import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
 import { agentNotificationThreadOnScreen } from "./notificationNavigation";
 import { createTaskNotificationTracker, type TaskNotice } from "./task-notification-policy";
+import {
+  ensureTaskNotificationChannels,
+  hasTaskPush,
+  taskCompletionChannel,
+  taskNotificationChannel,
+} from "./task-push";
 
-import { hasTaskPush, taskNotificationChannel as CHANNEL_ID } from "./task-push";
 const TITLES = {
   completed: msg("Project work completed"),
   failed: msg("Project work failed"),
@@ -24,16 +29,11 @@ export function installTaskNotifications(): () => void {
   const shells = environmentThreadShells.threadShellsAtom;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
-  let delivery: Promise<void> = Promise.resolve();
+  let delivery = ensureTaskNotificationChannels().catch(() => {});
   let prompted = false;
 
   async function deliver(notices: readonly TaskNotice[]) {
-    if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-        name: m(msg("Task notifications")),
-        importance: Notifications.AndroidImportance.HIGH,
-      });
-    }
+    await ensureTaskNotificationChannels();
     for (const { kind, thread } of notices) {
       if (disposed) return;
       const { environmentId, id: threadId, projectId } = thread;
@@ -54,13 +54,15 @@ export function installTaskNotifications(): () => void {
       const project = appAtomRegistry.get(
         environmentProjects.projectAtom({ environmentId, projectId }),
       );
+      const channelId = kind === "completed" ? taskCompletionChannel : taskNotificationChannel;
       await Notifications.scheduleNotificationAsync({
         content: {
           title: m(TITLES[kind]),
           body: [project?.title, thread.title].filter(Boolean).join(" · "),
-          data: { environmentId, threadId },
+          data: { environmentId, threadId, mobilelinkTaskKind: kind },
+          ...(kind === "completed" ? { sound: false } : {}),
         },
-        trigger: Platform.OS === "android" ? { channelId: CHANNEL_ID } : null,
+        trigger: Platform.OS === "android" ? { channelId } : null,
       });
     }
   }
