@@ -273,6 +273,11 @@ export function hasRelayRoute(
   );
 }
 
+export interface ReportedEndpoint {
+  readonly httpBaseUrl: string;
+  readonly kind?: string;
+}
+
 export function mergeLearnedRoutes(input: {
   readonly entry: ConnectionCatalogEntry;
   readonly activeRoute: ConnectionRoute;
