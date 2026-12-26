@@ -246,6 +246,11 @@ describe("percent formatting", () => {
 });
 
 describe("token formatting", () => {
+  it("uses compact units for the total and each token category", () => {
+    expect([0, 999, 379_720, 16_396_328, 98_181_837, 4_573_264_323, 4_688_222_208, 1e12].map(formatTokens))
+      .toEqual(["0", "999", "380K", "16.4M", "98.2M", "4.57B", "4.69B", "1T"]);
+  });
+
   it("moves to the next unit when rounding reaches it", () => {
     expect(formatTokens(999_999)).toBe("1M");
     expect(formatTokens(999_999_999)).toBe("1B");

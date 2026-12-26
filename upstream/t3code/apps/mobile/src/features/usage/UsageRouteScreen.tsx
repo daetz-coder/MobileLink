@@ -78,6 +78,8 @@ export function UsageRouteScreen({ route }: Props) {
   const insets = useSafeAreaInsets();
   const now = useNowMinuteMs();
   const [days, setDays] = useState<(typeof ranges)[number]>(7);
+  const [showExact, setShowExact] = useState(false);
+  const tokenCount = (value: number) => showExact ? formatCount(value, locale) : formatTokens(value);
   const [refreshing, setRefreshing] = useState(false);
   const usage = useUsage(makeWindow(days, new Date(now)), null, focused);
   const zh = locale.startsWith("zh");
@@ -206,10 +208,26 @@ export function UsageRouteScreen({ route }: Props) {
             </Pressable>
           ))}
         </View>
-        <SettingsSection title={gt("Token usage")}>
+        <SettingsSection
+          title={gt("Token usage")}
+          trailing={
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => setShowExact((current) => !current)}
+              className="px-4 py-1 active:opacity-60"
+            >
+              <Text className="text-xs font-t3-medium text-primary">
+                {showExact
+                  ? (zh ? "显示简写" : "Show compact")
+                  : (zh ? "显示精确值" : "Show exact")}
+              </Text>
+            </Pressable>
+          }
+        >
           <View className="gap-2 p-4">
             <Text accessibilityLiveRegion="polite" className="text-3xl font-t3-semibold tabular-nums text-foreground">
-              {loading ? "…" : !connected || (incomplete && usage.merged.records === 0) ? "—" : formatCount(usage.merged.totalTokens, locale)}
+              {loading ? "…" : !connected || (incomplete && usage.merged.records === 0) ? "—" : tokenCount(usage.merged.totalTokens)}
             </Text>
             {loading ? (
               <Text className="text-sm text-foreground-muted">{gt("Reading usage…")}</Text>
@@ -231,7 +249,7 @@ export function UsageRouteScreen({ route }: Props) {
                   ].map(([label, value]) => (
                     <View key={label} className="w-1/2">
                       <Text className="text-xs text-foreground-muted">{label}</Text>
-                      <Text className="text-sm font-t3-medium tabular-nums text-foreground">{formatCount(Number(value), locale)}</Text>
+                      <Text className="text-sm font-t3-medium tabular-nums text-foreground">{tokenCount(Number(value))}</Text>
                     </View>
                   ))}
                 </View>
@@ -272,7 +290,7 @@ export function UsageRouteScreen({ route }: Props) {
                 <ProviderIcon provider={kind === "claude" ? "claudeAgent" : kind} size={20} />
                 <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">{PROVIDER_LABEL[kind]}</Text>
                 <Text className="text-base font-t3-medium tabular-nums text-foreground">
-                  {row || canRead ? formatTokens(row?.totalTokens ?? 0)
+                  {row || canRead ? tokenCount(row?.totalTokens ?? 0)
                     : kind === "gemini" && connected && !loading ? (zh ? "仅提供额度" : "Limits only") : "—"}
                 </Text>
               </View>
