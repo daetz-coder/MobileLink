@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPublicFaviconHost } from "./hostClassification.ts";
+import { isHttpsIpAddress, isPublicFaviconHost } from "./hostClassification.ts";
 
 describe("isPublicFaviconHost", () => {
   it("treats public hosts as public", () => {
@@ -108,5 +108,22 @@ describe("isPublicFaviconHost", () => {
   it("rejects malformed IPv4 text as a public host", () => {
     expect(isPublicFaviconHost("10.0.0.999")).toBe(true);
     expect(isPublicFaviconHost("10.0.0")).toBe(true);
+  });
+});
+
+describe("isHttpsIpAddress", () => {
+  it("requires TLS and a literal host, including when a port is given", () => {
+    expect(isHttpsIpAddress("https://192.0.2.1:33080/")).toBe(true);
+    expect(isHttpsIpAddress("https://[2001:db8::1]:33080/")).toBe(true);
+    for (const address of [
+      "http://192.0.2.1:33080/",
+      "http://127.0.0.1:3773/",
+      "https://192.0.2.1.example.org/",
+      "https://user@192.0.2.1/",
+      "https://192.0.2.999/",
+      "",
+    ]) {
+      expect(isHttpsIpAddress(address), address).toBe(false);
+    }
   });
 });

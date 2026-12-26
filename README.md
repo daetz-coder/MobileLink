@@ -21,9 +21,9 @@
 
 MobileLink bridges your Mac's local coding agents to a native mobile client. Your source code, model credentials, and tool execution stay on your Mac; your mobile device connects directly over an encrypted route you control to monitor progress, edit queued instructions, approve actions, and review diffs on the go.
 
-## What's new in 2.6.2
+## What's new in 2.6.3
 
-Fixed a launch crash in iOS builds that lacked the React framework and refreshed the app icon and launch screen. Use Xcode on a Mac to build for iOS 18 or iPadOS 18 and later. Personal Team builds omit remote push and the share extension.
+Choose **IP HTTPS** to pair with a trusted IP address and port. The app saves the address on your device and reconnects to the same IP after an upgrade. The public APK includes no preset relay. If your saved route is a domain, use **Add route** in that environment, verify the IP connection to your Mac, then remove the old domain.
 
 [iPhone and iPad build guide](upstream/t3code/apps/mobile/README.md) · [Model permissions (Chinese)](docs/setup.md#模型与权限) · [Changelog (Chinese)](CHANGELOG.md#2026-12-26)
 
@@ -87,7 +87,7 @@ View projects beside a chat on iPad or read code in the chat on iPhone. These tw
 
 3. **Pair your phone with your Mac**
 
-   Open **Settings → Manage environments → +** in the app, enter your route URL (LAN HTTPS, Tailscale Serve, cloud relay, or SSH tunnel), and paste the pairing key from `~/.mobilelink/pairing-key` on your Mac.
+   Open **Settings → Manage environments → +** in the app, enter your route URL (IP HTTPS, private HTTPS, Tailscale Serve or an SSH tunnel), and paste the pairing key from `~/.mobilelink/pairing-key` on your Mac.
 
 For Tailscale Serve, reverse proxy, push notifications, service restart/uninstall, and troubleshooting, see the [Setup & Operations Guide (ZH)](docs/setup.md).
 

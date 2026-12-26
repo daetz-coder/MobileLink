@@ -21,9 +21,9 @@
 
 MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生移动客户端。源码、模型登录态与工具执行全部保留在你的 Mac 上；移动设备通过你可控的加密链路直连 Mac，随时查看进度、编辑排队指令、处理审批并审阅代码差异。
 
-## 2.6.2 更新
+## 2.6.3 更新
 
-修复部分 iOS 安装包缺少 React 动态库导致的启动闪退，更新应用图标与启动画面。iPhone 和 iPad 支持 iOS / iPadOS 18 及以上系统，需通过 Xcode 自行签名安装。免费个人签名不含远程推送和系统分享扩展。
+选择「IP 直连 HTTPS」，输入带端口的 IP 地址和配对码。设备保存地址，覆盖升级后仍连接同一 IP。公开版 APK 不预设中继地址。旧环境若保存的是域名，请在原环境添加 IP 线路，确认连上同一台 Mac 后移除域名。
 
 [构建与配对](docs/setup.md#iphone-和-ipad) · [模型与权限](docs/setup.md#模型与权限) · [更新记录](CHANGELOG.md#2026-12-26)
 
@@ -87,7 +87,7 @@ iPad 宽屏可并排查看项目和对话，iPhone 可在对话中查看代码�
 
 3. **配对连接**
 
-   在手机 App 打开「**设置 → 管理环境 → ＋**」，填写你的连接地址（局域网 HTTPS、Tailscale Serve、云服务器中转或 SSH 隧道），并输入 Mac 上 `~/.mobilelink/pairing-key` 中的配对码即可使用。
+   在手机 App 打开「**设置 → 管理环境 → ＋**」，填写你的连接地址（IP 直连 HTTPS、私网 HTTPS、Tailscale Serve 或 SSH 隧道），并输入 Mac 上 `~/.mobilelink/pairing-key` 中的配对码即可使用。
 
 关于 Tailscale Serve、反向代理、锁屏通知、服务重启/卸载以及常见问题排查，请查阅 [配置与运维指南](docs/setup.md)。
 

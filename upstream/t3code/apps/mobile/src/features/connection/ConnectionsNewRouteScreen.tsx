@@ -2,6 +2,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Haptics from "expo-haptics";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { isHttpsIpAddress } from "@t3tools/shared/hostClassification";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -22,10 +23,9 @@ import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 
-import { mobileCodexRelay as relayHost } from "./mobilecodex-routes";
 const localForward = "http://127.0.0.1:3773";
 const routeModes = {
-  relay: msg("Cloud relay"),
+  relay: msg("IP HTTPS"),
   private: msg("Private HTTPS"),
   ssh: msg("SSH tunnel"),
 } as const;
@@ -75,21 +75,15 @@ function PairingForm({
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl));
   const initialHost = linked?.host ?? initialPairing.host;
-  const [mode, setMode] = useState<RouteMode>(
+  const initialMode =
     initialHost === localForward
       ? "ssh"
-      : initialHost && initialHost !== relayHost
-        ? "private"
-        : relayHost
-          ? "relay"
-          : "private",
-  );
-  const [relayInput, setRelayInput] = useState(
-    relayHost || (initialHost && initialHost !== localForward ? initialHost : ""),
-  );
-  const [privateHost, setPrivateHost] = useState(
-    initialHost === relayHost || initialHost === localForward ? "" : initialHost,
-  );
+      : !initialHost || isHttpsIpAddress(initialHost)
+        ? "relay"
+        : "private";
+  const [mode, setMode] = useState<RouteMode>(initialMode);
+  const [relayInput, setRelayInput] = useState(initialMode === "relay" ? initialHost : "");
+  const [privateHost, setPrivateHost] = useState(initialMode === "private" ? initialHost : "");
   const hostInput = mode === "relay" ? relayInput : mode === "ssh" ? localForward : privateHost;
   const [codeInput, setCodeInput] = useState(
     initialHost === initialPairing.host ? initialPairing.code : "",
@@ -135,7 +129,11 @@ function PairingForm({
   const handleSubmit = async () => {
     const pairingUrl = buildPairingUrl(hostInput, codeInput);
     try {
-      safePairingTarget(pairingUrl);
+      const target = safePairingTarget(pairingUrl);
+      if (mode === "relay" && !isHttpsIpAddress(target.httpBaseUrl)) {
+        setSubmitError(gt("Use an HTTPS IP address for this route."));
+        return;
+      }
     } catch {
       setSubmitError(gt("Check the address. Use HTTPS, or the local address for an SSH tunnel."));
       return;
@@ -230,7 +228,7 @@ function PairingForm({
                 editable={mode !== "ssh" && !connecting}
                 placeholder={
                   mode === "relay"
-                    ? "https://relay.example.com"
+                    ? "https://192.0.2.1:33080"
                     : "https://mac.example.ts.net:8443"
                 }
                 value={hostInput}
@@ -267,7 +265,7 @@ function PairingForm({
                         "Enter the Mac’s private HTTPS address. With Tailscale, both devices must join the same tailnet. On the same Wi-Fi, an HTTPS proxy with a trusted certificate also works.",
                       )
                     : gt(
-                        "Enter your public HTTPS relay or reverse proxy address. Find the pairing code at ~/.mobilelink/pairing-key on the Mac.",
+                        "Enter the HTTPS IP address and port. The address is saved on this device. Find the code at ~/.mobilelink/pairing-key on the Mac.",
                       ))}
             </Text>
           </View>

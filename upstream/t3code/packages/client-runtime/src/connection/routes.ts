@@ -1,4 +1,5 @@
 import {
+  isHttpsIpAddress,
   isLocalLoopbackHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
@@ -282,6 +283,10 @@ export function mergeLearnedRoutes(input: {
   const { entry } = input;
   const active = input.activeRoute.target;
   const saved = connectionRoutes(entry);
+  if (hasMobileLinkIp(saved)) {
+    const explicit = saved.filter((route) => !isLearned(route));
+    return explicit.length === saved.length ? null : explicit;
+  }
   if (active._tag !== "RelayConnectionTarget" && active._tag !== "BearerConnectionTarget") {
     return null;
   }
@@ -396,6 +401,18 @@ function tokenAllowsPlainHttp(
   );
 }
 
+// A MobileLink IP pairing uses the saved origin. Do not share its credential with
+// discovered hostnames. Other environments and explicitly paired routes stay independent.
+function hasMobileLinkIp(routes: ReadonlyArray<ConnectionRoute>): boolean {
+  return routes.some((route) =>
+    route.target._tag === "BearerConnectionTarget" &&
+    route.target.environmentId.startsWith("mobilecodex-") &&
+    !isLearned(route) &&
+    connectionRouteKind(route) === "public" &&
+    isHttpsIpAddress(routeHttpBaseUrl(route) ?? ""),
+  );
+}
+
 /**
  * Whether connecting over `route` would send a paired token over plain HTTP
  * that it wasn't paired over. Checked against the token the route borrows,
@@ -422,54 +439,8 @@ export function sendsTokenInClear(
 /** Routes a connect may use: none sends a paired token over plain HTTP it wasn't paired over. */
 export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
   const routes = connectionRoutes(entry);
-  return withRelayAlternate(
-    routes.filter((route) => !sendsTokenInClear(routes, route)),
-    process.env.EXPO_PUBLIC_MOBILELINK_RELAY_URL,
-    process.env.EXPO_PUBLIC_MOBILELINK_RELAY_ALTERNATE,
-  );
-}
-
-// A deployment can give one paired relay two HTTPS origins. Keep the same
-// credential and logical route ID, without persisting a second pairing.
-export function withRelayAlternate(
-  routes: ReadonlyArray<ConnectionRoute>,
-  primary?: string,
-  alternate?: string,
-): ReadonlyArray<ConnectionRoute> {
-  if (!primary || !alternate) return routes;
-  let origins: string[];
-  try {
-    origins = [primary, alternate].map((value) => new URL(value.trim()).origin);
-  } catch {
-    return routes;
-  }
-  if (origins[0] === origins[1] || origins.some((origin) => !origin.startsWith("https://"))) {
-    return routes;
-  }
-  const matches = routes.filter((route) =>
-    origins.some((origin) => [origin, origin + "/"].includes(routeHttpBaseUrl(route) ?? "")),
-  );
-  const paired = matches[0];
-  if (matches.length !== 1 || !paired || paired.target._tag !== "BearerConnectionTarget") return routes;
-  const profile = Option.getOrNull(paired.profile);
-  if (profile?._tag !== "BearerConnectionProfile" || profile.learned || profile.authorization) {
-    return routes;
-  }
-  return routes.flatMap((route) =>
-    route !== paired ? [route] : origins.map((origin) => ({
-      target: paired.target,
-      profile: Option.some(new BearerConnectionProfile({
-        ...profile,
-        httpBaseUrl: origin + "/",
-        wsBaseUrl: origin.replace(/^https:/, "wss:") + "/",
-      })),
-    })),
-  );
-}
-
-export interface ReportedEndpoint {
-  readonly httpBaseUrl: string;
-  readonly kind?: string;
+  const ipOnly = hasMobileLinkIp(routes);
+  return routes.filter((route) => !(ipOnly && isLearned(route)) && !sendsTokenInClear(routes, route));
 }
 
 function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRoute {
