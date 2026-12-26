@@ -138,6 +138,7 @@ test("new Codex chat validates and sends the model and effort before running its
     }),
   });
   const descriptor = await (await app.request("/.well-known/t3/environment")).json();
+  assert.equal(descriptor.serverVersion, require("../package.json").version);
   assert.equal(descriptor.capabilities.shellThreadFamilies, false);
   assert.equal(descriptor.capabilities.shellOlderSettled, false);
   const requestId = randomUUID();

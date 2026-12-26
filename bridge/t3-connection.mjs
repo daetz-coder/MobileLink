@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { createHash } from "node:crypto";
 import { compress } from "hono/compress";
 import { hostname } from "node:os";
@@ -41,7 +42,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     environmentId: "mobilecodex-" + createHash("sha256").update(key).digest("hex").slice(0, 16),
     label: process.env.MOBILELINK_HOST_LABEL?.trim() || hostname().replace(/\.local$/i, "") || "Mac",
     platform: { os: process.platform, arch: process.arch },
-    serverVersion: "0.1.0",
+    serverVersion: manifest.version,
     orchestrationProtocolVersion: 2,
     capabilities: {
       connectionProbe: true,
