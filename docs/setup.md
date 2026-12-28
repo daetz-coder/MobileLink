@@ -30,7 +30,7 @@ curl -fsSL https://github.com/daetz-coder/MobileLink/releases/latest/download/in
 
 ## 模型与权限
 
-**从 2.6.0 或更早版本升级到 2.6.3** 时，等正在执行的任务结束，先更新 Mac Bridge，再覆盖安装手机 App。保留原有配对和状态目录。新建页只有在 Bridge 声明支持权限设置后才显示「运行环境」。如果看不到该选项，先确认手机连接的是已更新的 Mac，重新连接后再打开新建页。
+**从 2.6.0 或更早版本升级到 2.6.4** 时，等正在执行的任务结束，先更新 Mac Bridge，再覆盖安装手机 App。保留原有配对和状态目录。新建页只有在 Bridge 声明支持权限设置后才显示「运行环境」。如果看不到该选项，先确认手机连接的是已更新的 Mac，重新连接后再打开新建页。
 
 1. 在「会话」点项目右侧的新建按钮，选择 Codex、Claude Code 或 Antigravity。
 2. 打开「运行环境」（Runtime）选择权限。首次使用陌生项目时建议选择「需审批」。Codex 和 Claude Code 可选「默认」沿用 Mac 设置，**默认不保证每次都询问**。

@@ -21,11 +21,11 @@
 
 MobileLink 将 Mac 本地的多个开发 Agent 桥接到原生移动客户端。源码、模型登录态与工具执行全部保留在你的 Mac 上；移动设备通过你可控的加密链路直连 Mac，随时查看进度、编辑排队指令、处理审批并审阅代码差异。
 
-## 2.6.3 更新
+## 2.6.4 更新
 
-选择「IP 直连 HTTPS」，输入带端口的 IP 地址和配对码。设备保存地址，覆盖升级后仍连接同一 IP。公开版 APK 不预设中继地址。旧环境若保存的是域名，请在原环境添加 IP 线路，确认连上同一台 Mac 后移除域名。
+点击 Codex、Claude Code 或 Antigravity 子代理，即可查看已保存的对话和工具调用。Android 在回复结束后重新计算正文高度，减少时间戳上方的空白。请先升级 Mac Bridge，再覆盖安装 App，原有配对可继续使用。
 
-[构建与配对](docs/setup.md#iphone-和-ipad) · [模型与权限](docs/setup.md#模型与权限) · [更新记录](CHANGELOG.md#2026-12-26)
+[构建与配对](docs/setup.md#iphone-和-ipad) · [模型与权限](docs/setup.md#模型与权限) · [更新记录](CHANGELOG.md#2026-12-28)
 
 ## 界面预览
 

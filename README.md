@@ -21,11 +21,11 @@
 
 MobileLink bridges your Mac's local coding agents to a native mobile client. Your source code, model credentials, and tool execution stay on your Mac; your mobile device connects directly over an encrypted route you control to monitor progress, edit queued instructions, approve actions, and review diffs on the go.
 
-## What's new in 2.6.3
+## What's new in 2.6.4
 
-Choose **IP HTTPS** to pair with a trusted IP address and port. The app saves the address on your device and reconnects to the same IP after an upgrade. The public APK includes no preset relay. If your saved route is a domain, use **Add route** in that environment, verify the IP connection to your Mac, then remove the old domain.
+Open a Codex, Claude Code or Antigravity subagent to read its conversation and tool activity when the provider has saved a transcript. Android now recalculates reply height when streaming ends to reduce gaps above timestamps. Update Mac Bridge first, then update the app. Existing pairings are preserved.
 
-[iPhone and iPad build guide](upstream/t3code/apps/mobile/README.md) · [Model permissions (Chinese)](docs/setup.md#模型与权限) · [Changelog (Chinese)](CHANGELOG.md#2026-12-26)
+[iPhone and iPad build guide](upstream/t3code/apps/mobile/README.md) · [Model permissions (Chinese)](docs/setup.md#模型与权限) · [Changelog (Chinese)](CHANGELOG.md#2026-12-28)
 
 ## Screenshots
 
