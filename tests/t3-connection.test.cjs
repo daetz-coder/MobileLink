@@ -375,6 +375,18 @@ test("Claude remains available when Codex is offline and the native socket recon
   assert.equal(restored.value.thread.id, codexId);
 });
 
+test("bounded child interactions stay navigable and independent provider tasks never merge", async () => {
+  const { projectTurns } = await import("../bridge/t3-desktop.mjs");
+  const projection = projectTurns({ id: "parent", createdAt: 1, updatedAt: 3 }, [{
+    id: "turn", startedAt: 1, completedAt: 3, status: "completed", items: [
+      { id: "interaction", type: "subAgentActivity", kind: "interacted", agentThreadId: "child" },
+      { id: "first", type: "providerSubagent", status: "completed", prompt: "Review" },
+      { id: "second", type: "providerSubagent", status: "completed", prompt: "Review", childThreadId: "other" },
+    ],
+  }], []);
+  assert.deepEqual(projection.subagents.map(agent => agent.childThreadId), ["child", null, "other"]);
+});
+
 test("Codex projects child statuses and links from both app-server event formats", async () => {
   const { projectTurns, threadShell } = await import("../bridge/t3-desktop.mjs");
   const thread = { id: "parent", createdAt: 1, updatedAt: 3 };

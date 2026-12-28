@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { createReadStream, constants, watch as watchFs } from 'node:fs'
 import { access, open, readFile, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { threadShell } from './t3-desktop.mjs'
 import { withAttachmentPaths } from './thread-uploads.mjs'
@@ -264,6 +264,7 @@ function appendRow(turn, row, calls) {
         item.status = block.is_error ? 'failed' : 'completed'
         if (item.type === 'providerSubagent') {
           const result = row.toolUseResult ?? row.tool_use_result
+          if (typeof result?.agentId === 'string') item.agentId = result.agentId
           if (typeof result?.resolvedModel === 'string') item.model = result.resolvedModel
           if (!block.is_error && isAsyncSubagentLaunch(row, output, item.runInBackground)) {
             item.status = 'inProgress'
@@ -314,7 +315,48 @@ function applyQueueOperation(queue, row) {
   }
 }
 
+// Claude keeps each Agent transcript beside its parent log, outside the catalog.
+const childRef = id => /^(claude:[a-f0-9-]+):agent:([a-z0-9_-]{1,128})$/i.exec(id)
+function agentDirectory(parent) {
+  return join(dirname(parent.path), sessionId(parent.id), 'subagents')
+}
+async function linkAgentLogs(parent, turns, toolIds) {
+  if (!parent.path) return
+  if (!turns.some(turn => turn.items.some(item => item.type === 'providerSubagent'))) return
+  const directory = agentDirectory(parent)
+  const files = await readdir(directory, { withFileTypes: true }).catch(() => [])
+  const names = new Set(files.filter(file => file.isFile()).map(file => file.name))
+  const byCall = new Map()
+  for (const name of names) {
+    const match = /^agent-([a-z0-9_-]{1,128})\.meta\.json$/i.exec(name)
+    if (!match || !names.has('agent-' + match[1] + '.jsonl')) continue
+    // The Agent call ID is immutable even as the provider updates completion metadata.
+    const path = join(directory, name)
+    let call = toolIds.get(path)
+    if (!call) {
+      call = parse(await readFile(path, 'utf8').catch(() => ''))?.toolUseId
+      if (!call) continue
+      toolIds.set(path, call)
+      if (toolIds.size > 1024) toolIds.delete(toolIds.keys().next().value)
+    }
+    byCall.set(call, match[1])
+  }
+  for (const [index, turn] of turns.entries()) {
+    let changed = false
+    const items = turn.items.map(item => {
+      if (item.type !== 'providerSubagent') return item
+      const agent = byCall.get(item.toolUseId) ?? item.agentId
+      if (!agent || !/^[a-z0-9_-]{1,128}$/i.test(agent) || !names.has('agent-' + agent + '.jsonl')) return item
+      changed = true
+      return { ...item, childThreadId: parent.id + ':agent:' + agent }
+    })
+    if (changed) turns[index] = { ...turn, items }
+  }
+}
+
 async function readTurnsIncremental(path, id, info, previous = null) {
+  const child = childRef(id)
+  const expectedSession = sessionId(child?.[1] ?? id)
   if (!path) return { ino: 0, offset: 0, turns: [], calls: new Map(), desktopQueue: [] }
   const reuse = previous && previous.ino === info.ino && info.size >= previous.offset
   let offset = reuse ? previous.offset : 0
@@ -329,7 +371,11 @@ async function readTurnsIncremental(path, id, info, previous = null) {
     let position = offset
     const processLine = (line) => {
       const row = parse(line)
-      if (!row || row.sessionId !== sessionId(id) || row.isSidechain) return
+      if (!row || row.sessionId !== expectedSession) return
+      if (child) {
+        if (!row.isSidechain || row.agentId !== child[2]) return
+        row.isSidechain = false
+      } else if (row.isSidechain) return
       if (applyTaskNotification(row, calls)) return
       if (!Number.isFinite(Date.parse(row.timestamp))) return
       if (row.type === 'queue-operation') {
@@ -598,6 +644,7 @@ export async function loadClaudeConversations(state, {
   const watchRefs = new Map()
   const metadata = new Map()
   const histories = new Map()
+  const agentToolIds = new Map()
   let sessions = new Map(), indexedAt = -Infinity, indexing
 
   function processAlive(pid) {
@@ -1021,6 +1068,19 @@ export async function loadClaudeConversations(state, {
       }
       checking = true
       try {
+        const child = childRef(id)
+        if (child) {
+          const parent = await lookup(child[1]).catch(() => null)
+          if (!parent?.path || stopped) return
+          const path = join(agentDirectory(parent), 'agent-' + child[2] + '.jsonl')
+          ensureWatchers(path)
+          const info = await stat(path).catch(() => null)
+          if (!info || stopped) return
+          const next = info.mtimeMs + ':' + info.size + ':' + info.ino
+          if (version && next !== version) notify(id, false)
+          version = next
+          return
+        }
         let row = session(id)
         if (!row?.path) {
           await index(true).catch(() => {})
@@ -1110,6 +1170,48 @@ export async function loadClaudeConversations(state, {
     }
   }
 
+  function readHistory(path, id, info) {
+    const version = info.mtimeMs + ':' + info.size + ':' + info.ino
+    let entry = histories.get(path)
+    if (entry?.version !== version) {
+      const prior = entry
+      const next = { version, read: null }
+      next.read = (async () => {
+        const previousState = prior?.read ? await prior.read.catch(() => null) : null
+        let cloned = null
+        if (previousState && previousState.ino === info.ino && info.size >= previousState.offset) {
+          if (info.size === previousState.offset) return previousState
+          const calls = new Map()
+          const turns = previousState.turns.map(turn => {
+            const items = turn.items.map(item => {
+              const copy = { ...item }
+              if (copy.toolUseId && previousState.calls.get(copy.toolUseId) === item) {
+                calls.set(copy.toolUseId, copy)
+              }
+              return copy
+            })
+            return { ...turn, items }
+          })
+          cloned = {
+            ...previousState,
+            turns,
+            calls,
+            desktopQueue: [...(previousState.desktopQueue ?? [])],
+          }
+        }
+        return await readTurnsIncremental(path, id, info, cloned)
+      })().catch((error) => {
+        if (histories.get(path) === next) histories.delete(path)
+        throw error
+      })
+      entry = next
+      histories.delete(path)
+      histories.set(path, entry)
+      if (histories.size > 32) histories.delete(histories.keys().next().value)
+    }
+    return entry.read
+  }
+
   function close() {
     clearTimeout(sharedSessionsDebounce)
     sharedSessionsDebounce = null
@@ -1125,7 +1227,7 @@ export async function loadClaudeConversations(state, {
     close,
     revision: () => revision,
     onCatalogChange,
-    async workspaceForThread(id) { return (await lookup(id)).cwd },
+    async workspaceForThread(id) { return (await lookup(childRef(id)?.[1] ?? id)).cwd },
     follow: followThread,
     usageReport: () => claudeUsageReport(binary, home),
     goCredential: () => claudeGoCredential(home),
@@ -1143,6 +1245,22 @@ export async function loadClaudeConversations(state, {
     },
     prompt,
     async detail(id, { bounded, cursor } = {}) {
+      const child = childRef(id)
+      if (child) {
+        const parent = await lookup(child[1])
+        if (!parent.path) throw Error('Claude Code child transcript unavailable')
+        const path = join(agentDirectory(parent), 'agent-' + child[2] + '.jsonl')
+        const info = await stat(path)
+        const { turns } = await readHistory(path, id, info)
+        const row = {
+          id, parentThreadId: parent.id, cwd: parent.cwd, providerInstanceId: driver,
+          name: turns[0]?.items[0]?.content[0]?.text?.slice(0, 100) || 'Claude Code',
+          model: parent.model, runtimeMode: parent.runtimeMode,
+          createdAt: turns[0]?.startedAt ?? info.mtimeMs / 1000, updatedAt: info.mtimeMs / 1000,
+        }
+        return paginateDetail({ id, row, turns, modelSlug: model.slug, boundedTurns: 4,
+          bounded, cursor, label: 'Claude Code', applySummary })
+      }
       const row = await lookup(id)
       // A desktop session may have moved into a new log since the catalog was loaded.
       await index()
@@ -1161,46 +1279,8 @@ export async function loadClaudeConversations(state, {
           throw error
         })
         if (info) {
-          const version = info.mtimeMs + ':' + info.size + ':' + info.ino
-          let entry = histories.get(current.path)
-          if (entry?.version !== version) {
-            const prior = entry
-            const next = { version, read: null }
-            next.read = (async () => {
-              const previousState = prior?.read ? await prior.read.catch(() => null) : null
-              let cloned = null
-              if (previousState && previousState.ino === info.ino && info.size >= previousState.offset) {
-                if (info.size === previousState.offset) return previousState
-                const calls = new Map()
-                const turns = previousState.turns.map(turn => {
-                  const items = turn.items.map(item => {
-                    const copy = { ...item }
-                    if (copy.toolUseId && previousState.calls.get(copy.toolUseId) === item) {
-                      calls.set(copy.toolUseId, copy)
-                    }
-                    return copy
-                  })
-                  return { ...turn, items }
-                })
-                cloned = {
-                  ...previousState,
-                  turns,
-                  calls,
-                  desktopQueue: [...(previousState.desktopQueue ?? [])],
-                }
-              }
-              return await readTurnsIncremental(current.path, id, info, cloned)
-            })().catch((error) => {
-              if (histories.get(current.path) === next) histories.delete(current.path)
-              throw error
-            })
-            entry = next
-            histories.delete(current.path)
-            histories.set(current.path, entry)
-            if (histories.size > 32) histories.delete(histories.keys().next().value)
-          }
           try {
-            const state = await entry.read
+            const state = await readHistory(current.path, id, info)
             history = state?.turns ?? []
             desktopQueue = state?.desktopQueue ?? []
           } catch (error) { if (error.code !== 'ENOENT') throw error }
@@ -1256,6 +1336,7 @@ export async function loadClaudeConversations(state, {
           turns[turns.length - 1] = { ...lastTurn, status: 'inProgress', completedAt: null }
         }
       }
+      await linkAgentLogs(current, turns, agentToolIds)
       const rowForProjection = desktopQueue.length
         ? { ...current, data: { ...current.data, queue: [...(current.data?.queue ?? []), ...desktopQueue] } }
         : current

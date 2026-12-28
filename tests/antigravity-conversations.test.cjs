@@ -1029,7 +1029,7 @@ if [ "$1" = "acp" ]; then
   echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"${parentId}"}}'
   read -r req3
   echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"sub1","name":"invoke_subagent","status":"inProgress","rawInput":{"TypeName":"research","Role":"Backend Audit","Prompt":"Audit backend bugs"}}}}'
-  echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"sub1","name":"invoke_subagent","status":"completed","rawOutput":"Found 2 bugs"}}}'
+  echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"sub1","name":"invoke_subagent","status":"completed","rawOutput":{"output":"Found 2 bugs","childConversationId":"${child1}"}}}}'
   echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
   exit 0
 fi
@@ -1066,6 +1066,7 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   let catalogNotified = false
   const stopListen = bridge.onCatalogChange(() => { catalogNotified = true })
   const revBefore = bridge.revision()
+  db.prepare("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE', last_modified_time = ? WHERE conversation_id = ?").run(t1, child1)
   db.prepare(`UPDATE conversation_summaries SET status = ?, last_modified_time = ? WHERE conversation_id = ?`).run(
     'CASCADE_RUN_STATUS_RUNNING', t1, parentId,
   )
@@ -1079,6 +1080,10 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   const parent2 = list2.threads.find(item => item.id === `antigravity:${parentId}`)
   assert.equal(parent2?.status, 'running')
 
+  const linkedChildren = (await bridge.detail(`antigravity:${parentId}`)).projection.subagents
+  assert.equal(linkedChildren.find(child => child.childThreadId === `antigravity:${child1}`)?.status, 'completed')
+  assert.equal(linkedChildren.find(child => child.childThreadId === `antigravity:${child2}`)?.status, 'running')
+
   // Verify ACP invoke_subagent maps to providerSubagent -> projected subagents
   const id = `antigravity:${parentId}`
   const finished = Promise.withResolvers()
@@ -1086,7 +1091,7 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   const watch = bridge.follow(id, () => {
     if (stopped) return
     void bridge.detail(id).then(snapshot => {
-      if (snapshot.projection.subagents.some(item => item.status === 'completed')) {
+      if (snapshot.projection.subagents.some(item => item.title === 'Backend Audit' && item.status === 'completed')) {
         finished.resolve(snapshot)
       }
     }, finished.reject)
@@ -1099,6 +1104,7 @@ echo '{"id":2,"result":{"models":{"availableModels":[]}}}'
   clearTimeout(deadline)
   watch.stop()
   assert.equal(detail.projection.subagents.length, 1)
+  assert.equal(detail.projection.subagents[0].childThreadId, `antigravity:${child1}`)
   assert.equal(detail.projection.subagents[0].title, 'Backend Audit')
   assert.equal(detail.projection.subagents[0].prompt, 'Audit backend bugs')
   assert.equal(detail.projection.turnItems.some(item => item.type === 'subagent'), true)
@@ -2273,4 +2279,29 @@ test('an updated background step settles the earlier tool and never completes a 
   assert.equal(turn.items[1].status, 'completed')
   assert.equal(turn.status, 'inProgress')
   assert.equal(turn.completedAt, null)
+})
+
+test('Hub pairs each invocation with its child and reads the addressed assignment only', async () => {
+  const { buildTurnsFromHubSteps } = await import('../bridge/antigravity-hub.mjs')
+  const invoke = {
+    type: 'CORTEX_STEP_TYPE_INVOKE_SUBAGENT', status: 'CORTEX_STEP_STATUS_DONE',
+    invokeSubagent: {
+      subagents: [{ role: 'UI', initialPrompt: 'Check UI' }, { role: 'Engine', initialPrompt: 'Check code' }],
+      results: [{ conversationId: 'first' }, { conversationId: 'second' }],
+    },
+  }
+  const [turn] = buildTurnsFromHubSteps('antigravity:parent', [invoke])
+  assert.deepEqual(turn.items.map(item => [item.title, item.prompt, item.childConversationId]), [
+    ['UI', 'Check UI', 'first'], ['Engine', 'Check code', 'second'],
+  ])
+  assert.notEqual(turn.items[0].id, turn.items[1].id)
+  const assignment = {
+    type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+    systemMessage: { eventType: 'agent_message', message: 'Hidden wrapper',
+      agentMessage: { recipient: 'second', content: 'Check code' } },
+  }
+  const [child] = buildTurnsFromHubSteps('antigravity:second', [assignment])
+  assert.equal(child.items[0].type, 'userMessage')
+  assert.equal(child.items[0].content[0].text, 'Check code')
+  assert.equal(JSON.stringify(buildTurnsFromHubSteps('antigravity:first', [assignment])).includes('Check code'), false)
 })

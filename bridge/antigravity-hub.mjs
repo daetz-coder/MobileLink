@@ -347,8 +347,15 @@ export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() 
     const generating = isGeneratingStepStatus(step.status)
     const failed = isFailedStepStatus(step.status)
 
-    if (type === 'USER_INPUT') {
-      const text = extractStepUserText(step)
+    // A child trajectory starts with the parent's assignment, delivered as an agent
+    // message. Only render the addressed content, never the surrounding system text.
+    const assignment = idx === 0 && type === 'SYSTEM_MESSAGE' &&
+      step.systemMessage?.eventType === 'agent_message' ? step.systemMessage.agentMessage : null
+    const initialPrompt = assignment && threadId === 'antigravity:' + assignment.recipient &&
+      typeof assignment.content === 'string' ? assignment.content : ''
+    if (assignment && !initialPrompt.trim()) continue
+    if (type === 'USER_INPUT' || initialPrompt.trim()) {
+      const text = initialPrompt || extractStepUserText(step)
       if (!text.trim()) continue
       currentTurn = {
         id: `${threadId}:ls:${idx}`,
@@ -443,6 +450,28 @@ export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() 
       continue
     }
 
+    // The Hub returns parallel arrays, one result per requested role. Keep the
+    // same item IDs while the results arrive, including for multi-agent calls.
+    const invocation = step.invokeSubagent
+    if (type === 'INVOKE_SUBAGENT' && Array.isArray(invocation?.subagents) && invocation.subagents.length) {
+      const turn = ensureTurn(idx, at)
+      for (const [index, agent] of invocation.subagents.entries()) {
+        const result = invocation.results?.[index]
+        appendTool(turn, {
+          type: 'providerSubagent',
+          id: threadId + ':ls-tool:' + idx + (index ? ':' + index : ''),
+          tool: 'invoke_subagent',
+          title: [agent?.role, agent?.typeName].find(value => typeof value === 'string' && value.trim()) || 'Subagent',
+          prompt: typeof agent?.initialPrompt === 'string' ? agent.initialPrompt : '',
+          childConversationId: result?.conversationId,
+          output: typeof result?.output === 'string' ? compactText(result.output, 8000, failed) : '',
+          status: failed ? 'failed' : generating ? 'inProgress' : 'completed',
+          at, startedAtMs: atSec * 1000, completedAtMs: completedSec * 1000,
+        }, null, completedSec)
+      }
+      continue
+    }
+
     if (type && type !== 'CHECKPOINT' && type !== 'EPHEMERAL_MESSAGE' && type !== 'CONVERSATION_HISTORY') {
       const resolved = extractResolvedBackgroundTask(step)
       if (resolved) settleTask(resolved.taskId, resolved.status)
@@ -466,6 +495,7 @@ export function buildTurnsFromHubSteps(threadId, steps, fallbackTs = Date.now() 
         status: toolStatus,
         at,
         ...(subagent ? {
+          childConversationId: payload?.childConversationId ?? payload?.subagentConversationId ?? payload?.conversationId,
           title: (typeof payload?.role === 'string' && payload.role.trim()) ||
             (typeof payload?.title === 'string' && payload.title.trim()) || 'Subagent',
           prompt: typeof payload?.prompt === 'string' ? payload.prompt : '',

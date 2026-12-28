@@ -127,6 +127,9 @@ export function ThreadSubagentGroup(props: {
     return {
       ...item,
       item,
+      // The spawn item may predate the provider assigning the child thread.
+      childThreadId: live?.childThreadId ?? item.childThreadId,
+      prompt: live?.prompt || item.prompt,
       status: live?.status ?? item.status,
       startedAt: live?.startedAt ?? item.startedAt,
       completedAt: live?.completedAt ?? item.completedAt,

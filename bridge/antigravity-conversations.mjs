@@ -421,6 +421,9 @@ function applyAcpToolUpdate(turn, update, calls, at, itemId) {
       }
     }
   }
+  if (item.type === 'providerSubagent' && update.rawOutput && typeof update.rawOutput === 'object') {
+    item.childConversationId = update.rawOutput.childConversationId ?? update.rawOutput.conversationId ?? item.childConversationId
+  }
   if (typeof update.rawOutput === 'string') {
     setCompactOutput(item, update.rawOutput, item.status === 'failed')
   } else if (update.rawOutput && typeof update.rawOutput === 'object') {
@@ -665,13 +668,16 @@ function readDbRows(dbPath, base = dirname(dbPath), fileSets = null) {
       const cwd = parseWorkspaceCwd(row.workspace_uris)
       if (!cwd) continue
       const updatedAtMs = Date.parse(row.last_modified_time)
-      const userInputMs = Date.parse(row.last_user_input_time)
+      // Date.parse interprets Antigravity's year-one sentinel as 2001 on Node.
+      const userInputMs = /^0001-/.test(row.last_user_input_time) ? NaN : Date.parse(row.last_user_input_time)
       const createdAtMs = Number.isFinite(userInputMs) && userInputMs > 0 ? userInputMs : updatedAtMs
       if (!Number.isFinite(updatedAtMs)) continue
       map.set(prefix + cid, {
         id: prefix + cid,
         conversationId: cid,
         parentThreadId: pid,
+        childStatus: /ERROR|FAILED/i.test(row.status) ? 'failed'
+          : /CANCEL/i.test(row.status) ? 'interrupted' : 'completed',
         appDataDir: resolveAppDataDir(base, cid,
           (typeof row.app_data_dir === 'string' && row.app_data_dir.trim()) || 'antigravity', fileSets),
         cwd,
@@ -2594,11 +2600,51 @@ export async function loadAntigravityConversations(state, {
           ...(current.ideRunning ? { status: 'inProgress', completedAt: null } : {}),
         }
       }
+      // The running-task list drops finished children. Keep their links from the IDE's
+      // parent relationship, without treating arbitrary IDs in tool output as navigable.
+      if (current.conversationId && turns.length) {
+        const parent = prefix + current.conversationId
+        const children = [...dbSessions.values()].filter(child => child.parentThreadId === parent)
+        const agents = turns.flatMap(turn => turn.items.filter(item => item.type === 'providerSubagent'))
+        const linked = new Set(agents.map(item => item.childThreadId))
+        for (const agent of agents) {
+          if (agent.childThreadId) continue
+          const exact = children.find(child => child.conversationId === agent.childConversationId)
+          const matches = !agent.childConversationId && agent.title && agent.title !== 'Subagent' &&
+            agents.filter(other => other.title === agent.title).length === 1
+            ? children.filter(child => child.title === agent.title) : []
+          const target = exact ?? (matches.length === 1 ? matches[0] : null)
+          if (!target || linked.has(target.id)) continue
+          const index = turns.findIndex(turn => turn.items.includes(agent))
+          const turn = turns[index]
+          const child = { ...agent, childThreadId: target.id }
+          if (exact && agent.status !== 'failed') {
+            child.status = target.ideRunning ? 'inProgress' : target.childStatus
+            child.completedAtMs = target.ideRunning ? null : target.updatedAt * 1000
+          }
+          turns[index] = { ...turn, items: turn.items.map(item => item === agent ? child : item) }
+          linked.add(target.id)
+        }
+        // Some IDE replays omit the invocation entirely. Keep the child accessible after it stops.
+        for (const child of children) {
+          if (child.ideRunning || linked.has(child.id)) continue
+          const index = Math.max(0, turns.findLastIndex(turn => turn.startedAt <= child.createdAt))
+          const turn = turns[index]
+          turns[index] = { ...turn, items: [...turn.items, {
+            type: 'providerSubagent', id: id + ':child:' + child.conversationId,
+            tool: 'invoke_subagent', title: child.title, prompt: '', output: child.preview,
+            status: child.childStatus, childThreadId: child.id, startedAtMs: child.createdAt * 1000,
+            completedAtMs: child.updatedAt * 1000, at: new Date(child.updatedAt * 1000).toISOString(),
+          }] }
+        }
+      }
       if (!running && (current.pendingBackgroundTasks?.length ?? 0) > 0 && turns.length > 0) {
         const lastTurn = turns.at(-1)
         const items = [...(lastTurn.items ?? [])]
         for (const task of current.pendingBackgroundTasks) {
           if (task.kind !== 'subagent') continue
+          if (task.childThreadId && turns.some(turn => turn.items.some(item =>
+            item.type === 'providerSubagent' && item.childThreadId === task.childThreadId))) continue
           const existing = items.find(item =>
             item.type === 'providerSubagent' &&
             ((task.childThreadId && item.childThreadId === task.childThreadId) ||

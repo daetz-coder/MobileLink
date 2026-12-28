@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { EventEmitter, once } = require('node:events');
-const { mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { appendFile, mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { PassThrough } = require('node:stream');
@@ -82,6 +82,35 @@ test('Claude Code history, queued edits, resume and archive survive the mobile b
     ['Review', 'sonnet', 'completed', 'Review complete'],
   ]);
 
+  assert.equal(projection.subagents[0].childThreadId, null);
+  const directory = join(logDirectory, sessionId, 'subagents');
+  await mkdir(directory, { recursive: true });
+  const childId = threadId + ':agent:a123abc';
+  const file = join(directory, 'agent-a123abc');
+  await writeFile(file + '.meta.json', JSON.stringify({ toolUseId: 'agent-1' }));
+  const lines = [
+    row('user', 'Read the code'),
+    row('assistant', [{ type: 'tool_use', name: 'Read', id: 'read', input: {} }]),
+    row('user', [{ type: 'tool_result', tool_use_id: 'read', content: 'File contents' }]),
+    row('assistant', 'Review complete'),
+  ].map(entry => ({ ...entry, isSidechain: true, agentId: 'a123abc' }));
+  lines.push({ ...lines[0], agentId: 'unrelated' });
+  await writeFile(file + '.jsonl', lines.map(entry => JSON.stringify(entry)).join('\n'));
+  const linked = (await bridge.detail(threadId)).projection;
+  assert.equal(linked.subagents[0].childThreadId, childId);
+  assert.equal(linked.turnItems.find(item => item.type === 'subagent').childThreadId, childId);
+  const childView = (await bridge.detail(childId, { bounded: true })).projection;
+  assert.equal(childView.thread.lineage.parentThreadId, threadId);
+  assert.equal(childView.thread.lineage.relationshipToParent, 'subagent');
+  assert.deepEqual(childView.messages.map(message => message.text), ['Read the code', 'Review complete']);
+  assert.equal(childView.turnItems.find(item => item.type === 'dynamic_tool').output, 'File contents');
+  assert.equal(await bridge.workspaceForThread(childId), root);
+  const childUpdate = { ...row('assistant', 'Later update'), isSidechain: true, agentId: 'a123abc' };
+  await appendFile(file + '.jsonl', '\n' + JSON.stringify(childUpdate) + '\n');
+  const refreshed = (await bridge.detail(childId)).projection;
+  assert.deepEqual(refreshed.messages.map(message => message.text), ['Read the code', 'Review complete', 'Later update']);
+  await assert.rejects(bridge.detail(threadId + ':agent:../escape'));
+  await assert.rejects(bridge.prompt(childId, randomUUID(), 'read only'));
   const firstRun = once(started, 'run');
   const firstId = randomUUID();
   await bridge.prompt(threadId, firstId, 'Follow up');

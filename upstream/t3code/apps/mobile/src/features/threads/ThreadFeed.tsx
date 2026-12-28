@@ -2640,14 +2640,19 @@ function renderFeedEntry(
           showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
             ? "mb-5 px-1"
             : "mb-1 px-1",
-          hasWideBlock && "w-full",
+          (Platform.OS === "android" || hasWideBlock) && "w-full",
         )}
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
       >
         {renderedText.trim().length > 0 ? (
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
             <AssistantMarkdownContent
-              markdown={renderedText}
+              // Re-measure Android's native paragraphs once the stream settles. A recycled
+              // cell or a partial Markdown block can otherwise leave its old height above the time.
+              key={Platform.OS === "android" ? `${message.id}:${showAssistantMeta}` : undefined}
+              markdown={
+                Platform.OS === "android" && showAssistantMeta ? renderedText.trimEnd() : renderedText
+              }
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}

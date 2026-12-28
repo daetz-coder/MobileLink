@@ -524,7 +524,7 @@ export function projectTurns(t, turns, queued, defaultModel) {
               [t.id, thread.lineage.parentThreadId].includes(update.childThreadId))) continue;
           let agent = agents.get(update.id);
           const childThreadId = update.childThreadId ?? null;
-          if (!agent && childThreadId) {
+          if (!agent && childThreadId && raw.type !== "providerSubagent") {
             const pending = [...agents.entries()].find(([, entry]) =>
               entry.record.runId === turn.id && entry.record.childThreadId === null &&
               (!update.prompt || !entry.record.prompt || entry.record.prompt === update.prompt));
@@ -539,6 +539,9 @@ export function projectTurns(t, turns, queued, defaultModel) {
           const itemStart = Number.isFinite(raw.startedAtMs) ? new Date(raw.startedAtMs).toISOString() : started;
           const itemEnd = Number.isFinite(raw.completedAtMs) ? new Date(raw.completedAtMs).toISOString() : at;
           if (!agent) {
+            // A bounded page may start with an interaction, after the spawn.
+            if (!update.status && raw.type === "subAgentActivity" && raw.kind === "interacted")
+              update.status = "idle";
             if (!update.status) continue;
             const itemId = raw.id + ":subagent:" + update.id;
             const provider = thread.providerInstanceId;
