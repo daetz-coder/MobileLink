@@ -56,8 +56,9 @@ export interface ThreadSearchResultsState {
    * Every environment asked failed to answer, so an empty result says nothing about matches. One
    * environment failing beside another that answered still counts as an answer.
    */
-  readonly partial?: boolean;
   readonly failed: boolean;
+  /** At least one chat or environment could not be searched. */
+  readonly partial?: boolean;
   /** Rows of matching older settled threads, which shells that omit them do not hold. */
   readonly rows: ReadonlyArray<{
     readonly environmentId: EnvironmentId;

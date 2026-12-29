@@ -2475,6 +2475,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   waitingForMacUnlock: Schema.optional(Schema.Boolean),
   runtimeModeInherited: Schema.optional(Schema.Boolean),
   desktopOfflineSince: Schema.optional(Schema.String),
+  pendingChildRequest: Schema.optional(OrchestrationV2PendingRuntimeRequestSummary),
   activeSubagentCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),

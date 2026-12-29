@@ -104,8 +104,23 @@ export function createCatalogSync({ openDesktop, requestSources, readCatalogShel
         }
       }
       const threads = pending.size === 0 ? snapshot.threads : snapshot.threads.map((thread) => {
+        if (thread.desktopOfflineSince) return thread;
         const request = pending.get(thread.id);
-        return request ? { ...thread, pendingRuntimeRequest: request } : thread;
+        // The native catalog may omit child shells. Surface the oldest child
+        // request separately so the parent never answers a child's RPC.
+        let childRequest;
+        for (const task of thread.pendingBackgroundTasks ?? []) {
+          if (task.kind !== "subagent" || !task.childThreadId) continue;
+          const candidate = pending.get(task.childThreadId);
+          if (candidate && (!childRequest || candidate.createdAt < childRequest.createdAt))
+            childRequest = candidate;
+        }
+        if (!request && !childRequest) return thread;
+        return {
+          ...thread,
+          ...(request ? { pendingRuntimeRequest: request } : {}),
+          ...(childRequest ? { pendingChildRequest: childRequest } : {}),
+        };
       });
       const geminiProjectRoots = [
         ...snapshot.projects,

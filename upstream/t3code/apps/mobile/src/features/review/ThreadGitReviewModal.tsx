@@ -78,7 +78,9 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
         Dialog.alert(gt("Notifications disabled"), gt("Allow notifications in your phone settings."));
         return;
       }
-      const data = await taskPushRequest(connection, { threadId, follow: !following });
+      // A permission prompt or a failed initial read leaves the state unknown.
+      const current = following ?? (await taskPushRequest(connection, { threadId })).following;
+      const data = await taskPushRequest(connection, { threadId, follow: !current });
       setFollowing(data.following === true);
     };
     await run().catch(() => {

@@ -373,7 +373,9 @@ export function presentThreadShell(
       thread.pendingRuntimeRequest?.kind === "user_input"
         ? iso(thread.pendingRuntimeRequest.createdAt)
         : null,
-    pendingSubagentRequest,
+    pendingSubagentRequest: pendingSubagentRequest ?? (thread.pendingChildRequest
+      ? thread.pendingChildRequest.kind === "user_input" ? "user_input" : "approval"
+      : null),
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],

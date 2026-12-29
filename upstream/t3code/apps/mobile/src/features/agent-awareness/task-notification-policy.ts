@@ -32,7 +32,7 @@ function terminalKind(thread: EnvironmentThreadShell): Terminal | null {
 }
 
 function attentionFor(thread: EnvironmentThreadShell) {
-  const request = thread.source.pendingRuntimeRequest;
+  const request = thread.source.pendingRuntimeRequest ?? thread.source.pendingChildRequest;
   if (request && request.kind !== "auth_refresh") {
     const kind: Attention = request.kind === "user_input" ? "input" : "approval";
     return { kind, key: request.id, at: DateTime.toEpochMillis(request.createdAt) };
@@ -88,7 +88,7 @@ export function createTaskNotificationTracker(startedAt: number) {
         observed.delete(key);
         continue;
       }
-      if (thread.connectionPhase !== "connected") continue;
+      if (thread.connectionPhase !== "connected" || thread.source.desktopOfflineSince) continue;
       const project = scopedProjectKey(thread.environmentId, thread.projectId);
       const terminal = terminalKind(thread);
       const listed = isListedThreadLineage(thread.lineage);

@@ -133,3 +133,21 @@ it("alerts once per genuine approval or user choice while the project keeps runn
     ),
   ).toEqual(["review"]);
 });
+
+it("alerts on a hidden child approval without assigning its request to the parent", () => {
+  const observe = createTaskNotificationTracker(START);
+  const working = shell("A", "running");
+  const source = {
+    ...working.source,
+    pendingChildRequest: {
+      id: RuntimeRequestId.make("child-approval"),
+      kind: "command" as const,
+      createdAt: DateTime.makeUnsafe(START + 1),
+    },
+  };
+  const row = { ...presentThreadShell(working.environmentId, source), connectionPhase: "connected" as const };
+  expect(row.pendingSubagentRequest).toBe("approval");
+  expect(row.hasPendingApprovals).toBe(false);
+  expect(observe([row], START + 1).notices.map(n => n.kind)).toEqual(["approval"]);
+  expect(observe([row], START + 2).notices).toEqual([]);
+});

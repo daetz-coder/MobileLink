@@ -72,7 +72,7 @@ it("ignores invalid search keys", () => {
   }
 });
 
-it("merges successful environments, and reports a failure only when none answered", () => {
+it("marks partial results across environments and reports failure only when none answered", () => {
   const result: OrchestrationSearchThreadsResult = {
     matches: [
       {
@@ -100,6 +100,7 @@ it("merges successful environments, and reports a failure only when none answere
   const state = registry.get(searchAtom(makeThreadSearchKey([envB, envA], "needle")));
   expect(state).toEqual({
     matches: [{ ...result.matches[0], environmentId: envA }],
+    partial: true,
     isLoading: false,
     failed: false,
     rows: [],
@@ -114,6 +115,20 @@ it("merges successful environments, and reports a failure only when none answere
   });
 
   registry.dispose();
+});
+
+it("reports unreadable chats even if the other chats in the same environment have no matches", () => {
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: () => Atom.make(AsyncResult.success({ matches: [], failedThreads: 1 })),
+    labelPrefix: "test:partial-thread-search",
+  });
+  const registry = AtomRegistry.make();
+  try {
+    const state = registry.get(search.results(makeThreadSearchKey([envA], "needle")));
+    expect(state).toMatchObject({ matches: [], partial: true, failed: false });
+  } finally {
+    registry.dispose();
+  }
 });
 
 it("asks environments that omit older settled threads for their rows, with the caller's scope", () => {

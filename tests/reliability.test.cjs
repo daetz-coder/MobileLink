@@ -170,3 +170,22 @@ test("new text files count the last line without newline, binary files are exclu
   const result = await readGitStatus(cwd);
   assert.equal(result.local.workingTree.insertions, 2);
 });
+
+test("hidden child approvals reach the parent catalog without changing the response owner", async () => {
+  const { createCatalogSync } = await import("../bridge/native-host/catalog.mjs");
+  const request = { id: "child-request", kind: "command", createdAt: new Date().toISOString() };
+  const sync = createCatalogSync({
+    openDesktop: () => ({ close() {} }),
+    requestSources: new Map([[{ summaries: () => [{ threadId: "child", request }] }, {}]]),
+    readCatalogShell: async () => ({
+      snapshotSequence: 1, projects: [],
+      threads: [{ id: "parent", pendingRuntimeRequest: null,
+        pendingBackgroundTasks: [{ kind: "subagent", childThreadId: "child" }] }],
+    }),
+  });
+  try {
+    const { threads } = await sync.readCatalog();
+    assert.deepEqual(threads[0].pendingChildRequest, request);
+    assert.equal(threads[0].pendingRuntimeRequest, null);
+  } finally { sync.close(); }
+});
