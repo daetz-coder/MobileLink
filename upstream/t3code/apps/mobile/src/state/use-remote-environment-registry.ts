@@ -21,6 +21,8 @@ import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-pro
 import { serverEnvironment } from "./server";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
 
+const loadPushRegistration = () => import("../features/agent-awareness/task-push");
+
 const connectionPairingUrlAtom = Atom.make("").pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:connection-pairing-url"),
@@ -182,7 +184,21 @@ export function useRemoteConnections() {
       text: m(msg("Remove")),
       style: "destructive",
       onPress: () => {
-        void controller.removeEnvironment(environmentId);
+        const connection = appAtomRegistry.get(savedConnectionsByIdAtom)[environmentId];
+        const forget = () => { void controller.removeEnvironment(environmentId); };
+        if (!connection || !environmentId.startsWith("mobilecodex-")) return forget();
+        void loadPushRegistration()
+          .then(({ unregisterTaskPush }) => unregisterTaskPush(environmentId, connection))
+          .then(forget, () => {
+            const zh = Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh");
+            Dialog.alert(
+              zh ? "未能取消 Mac 推送" : "Could not unregister notifications",
+              zh ? "请联网后重试。仅移除本机连接可能仍会收到通知。" :
+                "Reconnect and retry. Removing only on this device may leave notifications enabled.",
+              [{ text: m(msg("Cancel")), style: "cancel" },
+               { text: zh ? "仅移除本机连接" : "Remove locally", style: "destructive", onPress: forget }],
+            );
+          });
       },
     } as const;
     Dialog.alert(

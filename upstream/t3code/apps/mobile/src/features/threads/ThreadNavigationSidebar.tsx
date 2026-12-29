@@ -1,3 +1,4 @@
+import { CatalogWarning } from "./CatalogWarning";
 import { ProjectChatArrangement } from "./ProjectChatArrangement";
 import { useProjectChatOrder, useProjectThreadSections, ProjectThreadSection } from "./ProjectThreadSection";
 import { useGT, useMessages } from "gt-react-native";
@@ -545,6 +546,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }
   };
   const header = (
+    <>
     <WorkspaceListHeader
       accessibilityLabel={gt("{appName}, Threads", { appName: "MobileLink" })}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
@@ -584,6 +586,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         onRequestVisibility: props.onRequestVisibility,
       }}
     />
+    <CatalogWarning warning={threadSearch.warning} offline={threads.find((row) => row.source.desktopOfflineSince)?.source.desktopOfflineSince} />
+    </>
   );
   const showAddEnvironment =
     !catalogState.isLoadingConnections &&

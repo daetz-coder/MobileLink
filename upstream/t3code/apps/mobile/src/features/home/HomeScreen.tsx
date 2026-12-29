@@ -1,3 +1,4 @@
+import { CatalogWarning } from "../threads/CatalogWarning";
 import { markLaunch } from "../../lib/launchTiming";
 import { ProjectChatArrangement } from "../threads/ProjectChatArrangement";
 import { useProjectChatOrder, useProjectThreadSections, ProjectThreadSection } from "../threads/ProjectThreadSection";
@@ -799,6 +800,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      <CatalogWarning warning={threadSearch.warning} offline={props.threads.find((row) => row.source.desktopOfflineSince)?.source.desktopOfflineSince} />
       {Platform.OS !== "ios" && Platform.OS !== "android" && !hasSearchQuery && props.selectedEnvironmentId === null && props.selectedProjectKey === null ? (
         <MarkAllChatsRead threads={props.threads} />
       ) : null}

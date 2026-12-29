@@ -1,4 +1,5 @@
 import { applyCodexPermissions, codexMode, codexPermissions, observeCodexPermissions } from "./codex-permissions.mjs";
+import { createTurnReceipts } from "./turn-receipts.mjs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -222,6 +223,7 @@ export function threadShell(t, archived = false, defaultModel = "default") {
 
 // Terminal turn times are immutable until the desktop reports new activity.
 const recentTurnTimes = new Map();
+const timingAttempts = new Map();
 const activeTimedThreads = new Set();
 const activeTimedSince = new Map();
 const subagentCountCache = new WeakMap();
@@ -311,6 +313,9 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
     cursor = page.nextCursor;
   } while (cursor);
   // thread/list is ordered by last activity. Request timestamps without message bodies.
+  // Probe a bounded batch of uncached rows on every refresh. A failed probe
+  // must not permanently starve later rows, even on a busy desktop.
+  let extra = 0;
   const timedRows = threads.filter((row, index) => {
     if (row.status === "running") {
       activeTimedThreads.add(row.id);
@@ -323,7 +328,18 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       Object.assign(row, cached.timing);
       return false;
     }
-    return !archived && index < 10;
+    if (archived) return false;
+    if (index < 10) return true;
+    // Recent failures need timely notifications. Backfill older history more
+    // slowly, and bound it to the size of the timing cache to avoid churn.
+    if (index >= 1024) return false;
+    if (Date.parse(row.updatedAt) < Date.now() - 86400_000 && extra >= 2) return false;
+    const lastAttempt = timingAttempts.get(row.id);
+    if (lastAttempt && Date.now() - lastAttempt < 30_000) return false;
+    if (extra++ >= 12) return false;
+    timingAttempts.set(row.id, Date.now());
+    if (timingAttempts.size > 2048) timingAttempts.delete(timingAttempts.keys().next().value);
+    return true;
   });
   const activeQueueIds = new Set(threads.filter((row) => row.status === "running").map((row) => row.id));
   let timedIndex = 0;
@@ -350,6 +366,7 @@ export async function shellSnapshot(client, archived = false, defaultModel, queu
       activeTimedSince.delete(row.id);
       const turn = page.data[0];
       if (!turn) continue;
+      timingAttempts.delete(row.id);
       const active = turn.status === "inProgress";
       const terminal = ["completed", "interrupted", "failed", "cancelled", "rolled_back"].includes(turn.status);
       const timing = {
@@ -765,7 +782,9 @@ export async function detailSnapshot(
   };
 }
 
-export async function dispatch(client, queue, c, attachments) {
+const defaultReceipts = createTurnReceipts();
+
+export async function dispatch(client, queue, c, attachments, receipts = defaultReceipts) {
   const { threadId } = c;
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(threadId))
     throw Error("Invalid thread ID");
@@ -823,8 +842,9 @@ export async function dispatch(client, queue, c, attachments) {
           (item.clientId === c.messageId || item.id === c.messageId),
       );
     const effort = c.modelSelection?.options?.find((option) => option.id === "reasoningEffort")?.value;
+    const deliver = (method, payload) => receipts(client, c, () => client.call(method, payload));
     const startMessage = async () => {
-      await client.call("turn/start", {
+      await deliver("turn/start", {
         threadId,
         input,
         clientUserMessageId: c.messageId,
@@ -849,7 +869,7 @@ export async function dispatch(client, queue, c, attachments) {
       await client.call("thread/resume", { threadId, excludeTurns: true });
       if (c.dispatchMode?.type === "steer_active") {
         if (messageInTurn(await latestTurn())) return;
-        await client.call("turn/steer", {
+        await deliver("turn/steer", {
           threadId,
           expectedTurnId: c.dispatchMode.targetRunId,
           clientUserMessageId: c.messageId,
@@ -877,7 +897,7 @@ export async function dispatch(client, queue, c, attachments) {
           if (messageInTurn(latest)) return;
           const active = latest?.status === "inProgress" ? latest : undefined;
           if (!active) throw Error("The turn has ended. Send a new message instead.");
-          await client.call("turn/steer", {
+          await deliver("turn/steer", {
             threadId, expectedTurnId: active.id, clientUserMessageId: c.messageId, input,
           });
         } else {

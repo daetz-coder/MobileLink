@@ -49,23 +49,29 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
   const [forking, setForking] = useState(false);
   const fork = useRef({ busy: false, requestId: "" });
   const [following, setFollowing] = useState<boolean>();
+  const forkRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => forkRequest.current?.abort(), [threadId, base, token]);
+  const [loadingFollow, setLoadingFollow] = useState(taskPushAvailable);
   const [savingFollow, setSavingFollow] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the paired Mac's follow subscription
   useEffect(() => {
     if (!connection || !taskPushAvailable || !base || !token) return;
+    setLoadingFollow(true);
     const controller = new AbortController();
     void taskPushPermission().then(async (allowed) => {
       if (allowed && !controller.signal.aborted) {
         const data = await taskPushRequest(connection, { threadId }, controller.signal);
         if (!controller.signal.aborted) setFollowing(data.following === true);
       }
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (!controller.signal.aborted) setLoadingFollow(false);
+    });
     return () => controller.abort();
   }, [base, connection, threadId, token]);
 
   async function toggleFollow() {
-    if (!connection || savingFollow) return;
+    if (!connection || loadingFollow || savingFollow) return;
     setSavingFollow(true);
     const run = async () => {
       if (!await taskPushPermission(true)) {
@@ -119,9 +125,12 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
     if (!fork.current.requestId) fork.current.requestId = uuidv4();
     fork.current.busy = true;
     setForking(true);
+    const controller = new AbortController();
+    forkRequest.current = controller;
     const send = async () => {
       const response = await fetch(new URL("/api/mobilecodex/threads/" + encodeURIComponent(threadId) + "/fork", base).href, {
         method: "POST",
+        signal: controller.signal,
         headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
         body: JSON.stringify({ requestId: fork.current.requestId }),
         redirect: "error",
@@ -129,10 +138,10 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
       if (!response.ok) throw Error("Could not fork chat");
       const result = await response.json();
       if (typeof result.threadId !== "string") throw Error("Invalid fork result");
-      onFork(ThreadId.make(result.threadId));
+      if (!controller.signal.aborted) onFork(ThreadId.make(result.threadId));
     };
     await send().catch(() => {
-      Dialog.alert(gt("Could not fork chat"), gt("Try again."));
+      if (!controller.signal.aborted) Dialog.alert(gt("Could not fork chat"), gt("Try again."));
     }).finally(() => {
       fork.current.busy = false;
       setForking(false);
@@ -146,6 +155,11 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
     untracked: gt("Untracked file"),
   };
 
+  function closeWorkspace() {
+    forkRequest.current?.abort();
+    onClose();
+  }
+
   function handleRequestClose() {
     if (view === "git" && file) {
       openFile();
@@ -155,7 +169,7 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
       setDirectory((current) => current.slice(0, -1));
       return;
     }
-    onClose();
+    closeWorkspace();
   }
 
   return (
@@ -163,11 +177,11 @@ export function ThreadGitReviewModal({ environmentId, threadId, cwd, onClose, on
       <Modal animationType="slide" presentationStyle="fullScreen" onRequestClose={handleRequestClose}>
         <SafeAreaProvider style={{ flex: 1 }}>
           <SafeAreaView style={{ flex: 1 }} className="bg-sheet">
-            <SheetHeader presentation="inline" title={gt("Workspace")} onClose={onClose}
+            <SheetHeader presentation="inline" title={gt("Workspace")} onClose={closeWorkspace}
               actions={[
                 ...(taskPushAvailable ? [{ icon: "bell.badge" as const,
                   accessibilityLabel: following ? gt("Stop following task") : gt("Follow task"),
-                  onPress: () => void toggleFollow(), loading: savingFollow }] : []),
+                  onPress: () => void toggleFollow(), disabled: loadingFollow || !base || !token, loading: loadingFollow || savingFollow }] : []),
                 ...(onFork ? [{ icon: "square.on.square" as const, accessibilityLabel: gt("Fork chat"),
                   onPress: () => void forkChat(), loading: forking }] : []),
               ]} />

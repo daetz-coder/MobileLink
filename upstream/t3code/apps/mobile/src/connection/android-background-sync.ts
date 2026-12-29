@@ -92,6 +92,14 @@ export function installAndroidBackgroundSync() {
   if (!native?.startBackgroundSync) return () => {};
   let stopObservingShells: (() => void) | undefined;
   let retryAfter = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  function scheduleRetry() {
+    clearTimeout(retry);
+    retryAfter = Date.now() + 30_000;
+    retry = setTimeout(() => {
+      if (stopObservingShells) startIfNeeded();
+    }, 30_000);
+  }
   const stop = () => {
     session?.cancel();
     session = undefined;
@@ -101,7 +109,7 @@ export function installAndroidBackgroundSync() {
     const id = String(++serial);
     const resetFailedStart = () => {
       if (session?.id !== id) return;
-      retryAfter = Date.now() + 30_000;
+      scheduleRetry();
       stop();
     };
     const startTimeout = setTimeout(resetFailedStart, 10_000);
@@ -134,13 +142,15 @@ export function installAndroidBackgroundSync() {
       startIfNeeded();
     } else {
       stopObservingShells?.();
+      clearTimeout(retry);
+      retryAfter = 0;
       stopObservingShells = undefined;
       stop();
     }
   };
   const stopped = DeviceEventEmitter.addListener("mobilelinkSyncStopped", (id: string) => {
     if (session?.id === id) {
-      retryAfter = Date.now() + 30_000;
+      scheduleRetry();
       stop();
     }
   });
@@ -148,5 +158,5 @@ export function installAndroidBackgroundSync() {
     if (state === "active") { retryAfter = 0; updatePreference(); }
   });
   const unsub = registry.subscribe(mobilePreferencesAtom, updatePreference, { immediate: true });
-  return () => { unsub(); resumed.remove(); stopped.remove(); stopObservingShells?.(); stop(); };
+  return () => { unsub(); resumed.remove(); stopped.remove(); stopObservingShells?.(); clearTimeout(retry); stop(); };
 }

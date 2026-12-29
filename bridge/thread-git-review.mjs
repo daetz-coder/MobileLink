@@ -1,5 +1,6 @@
+import { constants } from "node:fs";
 import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { open, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 const maxFiles = 500;
@@ -166,6 +167,21 @@ export async function readGitStatus(cwd) {
   return cachedRead("status", cwd, () => readGitStatusNow(cwd));
 }
 
+// Bound extra I/O on repositories with generated trees. Never read links or pipes.
+async function newFileLines(cwd, path) {
+  const file = await open(resolve(cwd, path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || !info.size || info.size > 256 * 1024) return 0;
+    const buffer = Buffer.alloc(info.size);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    if (!bytesRead || buffer.subarray(0, bytesRead).includes(0)) return 0;
+    let lines = buffer[bytesRead - 1] === 10 ? 0 : 1;
+    for (let i = 0; i < bytesRead; i++) if (buffer[i] === 10) lines++;
+    return lines;
+  } finally { await file.close(); }
+}
+
 async function readGitStatusNow(cwd) {
   const repo = await repository(cwd);
   const remote = { hasUpstream: false, aheadCount: 0, behindCount: 0, pr: null };
@@ -190,6 +206,13 @@ async function readGitStatusNow(cwd) {
       totals.deletions += Number(deletes) || 0;
       counts.set(path, totals);
     }
+  }
+  const untracked = status.files.slice(0, maxFiles).filter(file => file.untracked).slice(0, 64);
+  for (let i = 0; i < untracked.length; i += 8) {
+    await Promise.all(untracked.slice(i, i + 8).map(async ({ path }) => {
+      const insertions = await newFileLines(cwd, path).catch(() => 0);
+      counts.set(path, { insertions, deletions: 0 });
+    }));
   }
   for (const { path, previousPath } of status.files.slice(0, maxFiles)) {
     const current = counts.get(path);

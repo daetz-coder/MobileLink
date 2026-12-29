@@ -660,6 +660,7 @@ function ThreadRouteContent(
               `Source conversation: ${selectedThread.title} (${sourcePath})`,
               result.workspace ? `Workspace: ${result.workspace}` : "",
               result.branch ? `Branch: ${result.branch}` : "",
+              result.truncated ? "Partial result. Verify omitted files, commands and summary in the original chat." : "",
               result.files.length ? `Changed files:\n${result.files.join("\n")}` : "",
               result.tests.length ? `Tests:\n${result.tests.map((test) =>
                 `${test.command} (exit ${test.exitCode ?? "unknown"})`).join("\n")}` : "",

@@ -4,13 +4,15 @@ export function threadSearchReader(readDetail) {
   const cache = new Map();
   const loading = new Map();
   let cacheSize = 0;
-  async function readMessages(threadId, client) {
+  async function readMessages(threadId, client, signal) {
     const pages = [];
     const cursors = new Set();
     let cursor = null;
     do {
+      signal?.throwIfAborted();
       cursors.add(cursor);
       const { projection, historyCursor } = await readDetail(threadId, client, cursor);
+      signal?.throwIfAborted();
       pages.push(projection.visibleTurnItems.flatMap(({ item }) => {
         if (!["user_message", "assistant_message"].includes(item.type) || !item.text) return [];
         return [{ id: item.messageId, runId: item.runId ?? null, text: item.text, lowerText: item.text.toLowerCase(),
@@ -25,14 +27,16 @@ export function threadSearchReader(readDetail) {
     }
     return [...messages.values()];
   }
-  function read(thread, client) {
+  function read(thread, client, signal) {
     const cacheable = thread.status !== "running" && thread.updatedAt;
     const key = cacheable ? JSON.stringify([thread.id, thread.updatedAt]) : null;
     if (key !== null && cache.has(key)) return Promise.resolve(cache.get(key).messages);
-    if (key !== null && loading.has(key)) return loading.get(key);
-    const request = readMessages(thread.id, client).then((messages) => {
+    // A cancelled search must not poison a concurrent reader of the same chat.
+    if (!signal && key !== null && loading.has(key)) return loading.get(key);
+    const request = readMessages(thread.id, client, signal).then((messages) => {
       const size = messages.reduce((sum, item) => sum + item.text.length * 4 + 128, 0);
       if (key !== null && size <= cacheLimit) {
+        if (cache.has(key)) return messages;
         while (cacheSize + size > cacheLimit || cache.size >= 512) {
           const oldest = cache.keys().next().value;
           cacheSize -= cache.get(oldest).size;
@@ -42,8 +46,8 @@ export function threadSearchReader(readDetail) {
         cacheSize += size;
       }
       return messages;
-    }).finally(() => { if (key !== null) loading.delete(key); });
-    if (key !== null) loading.set(key, request);
+    }).finally(() => { if (!signal && key !== null) loading.delete(key); });
+    if (!signal && key !== null) loading.set(key, request);
     return request;
   }
 
@@ -56,11 +60,12 @@ export function threadSearchReader(readDetail) {
       const candidates = threads.filter((thread) => !thread.deletedAt && (!projectIds || projectIds.has(thread.projectId)));
       const matches = [];
       let successful = 0;
+      let failedThreads = 0;
       let lastError;
       for (let index = 0; index < candidates.length && matches.length < limit && !signal.aborted; index += 4) {
         const batch = await Promise.allSettled(candidates.slice(index, index + 4).map(async (thread) => {
           if (signal.aborted) return null;
-          const messages = await read(thread, client);
+          const messages = await read(thread, client, signal);
           let hits = 0;
           let best;
           for (const message of messages) {
@@ -78,13 +83,14 @@ export function threadSearchReader(readDetail) {
             messageId: message.id, messageCreatedAt: message.createdAt, hits };
         }));
         for (const item of batch) {
-          if (item.status === "rejected") { lastError = item.reason; continue; }
+          if (item.status === "rejected") { failedThreads++; lastError = item.reason; continue; }
           successful++;
           if (item.value) matches.push(item.value);
         }
       }
+      if (signal.aborted) return { matches: [] };
       if (lastError && successful === 0) throw lastError;
-      return { matches: matches.slice(0, limit) };
+      return { matches: matches.slice(0, limit), ...(failedThreads ? { failedThreads } : {}) };
     },
     async find(thread, input, snapshotSequence, client) {
       const query = cleanQuery(input);
@@ -116,7 +122,7 @@ export function threadSearchReader(readDetail) {
 }
 
 function cleanQuery(input) {
-  const query = typeof input?.query === "string" ? input.query.trim().slice(0, 200).toLowerCase() : "";
+  const query = typeof input?.query === "string" ? input.query.trim().toLowerCase() : "";
   if (!query) throw Error("A search query is required");
   return query;
 }

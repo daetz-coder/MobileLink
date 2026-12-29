@@ -551,7 +551,7 @@ test("a repeated message dispatch commandId replays its accepted result", async 
   }
 });
 
-test("a failed dispatch command can be retried with the same commandId", async () => {
+test("a definitively unsent dispatch command can be retried with the same commandId", async () => {
   const threadId = "46464646-4646-4646-8464-646464646464";
   const messageId = "57575757-5757-4575-8575-575757575757";
   let attempts = 0;
@@ -561,7 +561,7 @@ test("a failed dispatch command can be retried with the same commandId", async (
       if (method === "thread/resume") return {};
       if (method === "turn/start") {
         attempts += 1;
-        if (attempts === 1) throw Error("desktop unavailable");
+        if (attempts === 1) throw Object.assign(Error("desktop unavailable"), { deliveryUnsent: true });
         return {};
       }
       throw Error("unexpected desktop call: " + method);

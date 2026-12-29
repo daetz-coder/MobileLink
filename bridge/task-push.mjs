@@ -13,7 +13,8 @@ const titles = {
 };
 
 function noticesFor(thread) {
-  if (thread.archivedAt || thread.deletedAt || thread.lineage?.relationshipToParent === "subagent") return [];
+  if (thread.archivedAt || thread.deletedAt || thread.desktopOfflineSince) return [];
+  const child = thread.lineage?.relationshipToParent === "subagent";
   const result = [];
   const request = thread.pendingRuntimeRequest;
   if (request?.id && request.kind !== "auth_refresh") {
@@ -23,7 +24,7 @@ function noticesFor(thread) {
       at: Date.parse(request.createdAt),
     });
   }
-  if (thread.latestRunId && (thread.status === "completed" || thread.status === "failed")) {
+  if (!child && thread.latestRunId && (thread.status === "completed" || thread.status === "failed")) {
     result.push({
       kind: thread.status, id: thread.status + ":" + thread.id + ":" + thread.latestRunId,
       at: Date.parse(thread.latestRunCompletedAt ?? thread.updatedAt),
@@ -42,7 +43,7 @@ function configuredToken(state) {
 }
 
 export function installTaskPush(app, {
-  state, environmentId, readCatalog, watchRequests,
+  state, environmentId, readCatalog, watchRequests, pendingRequests = () => [],
   accessToken = configuredToken(state), fetchPush = fetch,
 }) {
   const path = join(state, "task-push.json");
@@ -97,8 +98,31 @@ export function installTaskPush(app, {
       );
       const messages = [];
       const now = Date.now();
+      const byId = new Map(threads.map(thread => [thread.id, thread]));
+      // Native Codex normally omits child rows from thread/list. The approval
+      // is owned by the child socket, but the parent is visible on the phone.
+      const hidden = [];
+      const parentOf = new Map();
       for (const thread of threads) {
-        for (const notice of noticesFor(thread)) {
+        for (const task of thread.pendingBackgroundTasks ?? []) {
+          if (task.kind === "subagent" && task.childThreadId) parentOf.set(task.childThreadId, thread.id);
+        }
+      }
+      for (const { threadId, request } of pendingRequests()) {
+        if (byId.has(threadId) || !parentOf.has(threadId)) continue;
+        hidden.push({ id: threadId, pendingRuntimeRequest: request,
+          lineage: { relationshipToParent: "subagent", parentThreadId: parentOf.get(threadId) } });
+      }
+      const queued = new Set();
+      for (const source of [...threads, ...hidden]) {
+        const child = source.lineage?.relationshipToParent === "subagent";
+        const thread = child ? byId.get(source.lineage.rootThreadId) ??
+          byId.get(source.lineage.parentThreadId) ?? source : source;
+        if (thread.archivedAt || thread.deletedAt || thread.desktopOfflineSince) continue;
+        for (const notice of noticesFor(source)) {
+          if (child) notice.id = "request:" + thread.id + ":" + source.pendingRuntimeRequest.id;
+          if (queued.has(notice.id)) continue;
+          queued.add(notice.id);
           for (const [token, device] of Object.entries(devices)) {
             if (!Number.isFinite(notice.at) || notice.at < device.since ||
                 now - notice.at > 24 * 60 * 60_000 || device.sent[notice.id] ||

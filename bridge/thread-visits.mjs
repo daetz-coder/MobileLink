@@ -12,9 +12,10 @@ function parseTimestampMs(value) {
  * Persists per-thread read watermarks on the Mac bridge and advances them when
  * a user continues a conversation on the desktop/CLI/IDE.
  */
-export function threadVisits(state) {
+export function threadVisits(state, now = Date.now) {
+  const sane = ms => ms > now() + 60_000 ? now() : ms;
   const path = join(state, "thread-visits.json");
-  let baselineMs = Date.now();
+  let baselineMs = now();
   const visits = new Map();
   let persistTimer = null;
   let writeChain = Promise.resolve();
@@ -24,12 +25,12 @@ export function threadVisits(state) {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const savedBaseline = parseTimestampMs(parsed.baselineAt);
-      if (savedBaseline > 0) baselineMs = savedBaseline;
+      if (savedBaseline > 0) baselineMs = sane(savedBaseline);
       if (Array.isArray(parsed.visits)) {
         for (const entry of parsed.visits) {
           if (!Array.isArray(entry) || typeof entry[0] !== "string") continue;
           const ms = parseTimestampMs(entry[1]);
-          if (ms > 0) visits.set(entry[0], ms);
+          if (ms > 0) visits.set(entry[0], sane(ms));
         }
       }
     }
@@ -86,8 +87,9 @@ export function threadVisits(state) {
 
   function record(threadId, visitedAt) {
     if (typeof threadId !== "string" || !threadId) return false;
-    const ms = parseTimestampMs(visitedAt) || Date.now();
-    const previous = visits.get(threadId) ?? 0;
+    const ms = parseTimestampMs(visitedAt) || now();
+    if (ms > now() + 60_000) return false;
+    const previous = sane(visits.get(threadId) ?? 0);
     if (ms <= previous) return false;
     visits.set(threadId, ms);
     persistSync();
@@ -102,12 +104,12 @@ export function threadVisits(state) {
 
   function apply(thread) {
     if (!thread || typeof thread.id !== "string") return thread;
-    const savedMs = visits.get(thread.id) ?? 0;
+    const savedMs = sane(visits.get(thread.id) ?? 0);
     // Codex threadShell sets latestUserMessageAt to t.updatedAt, so use latestRunStartedAt for Codex.
     const isBridge = thread.id.startsWith("claude:") || thread.id.startsWith("antigravity:") || thread.id.startsWith("gemini:");
-    const userContinuationMs = isBridge
+    const userContinuationMs = sane(isBridge
       ? parseTimestampMs(thread.latestUserMessageAt)
-      : parseTimestampMs(thread.latestRunStartedAt);
+      : parseTimestampMs(thread.latestRunStartedAt));
     const completedMs = parseTimestampMs(thread.latestRunCompletedAt);
 
     let effectiveMs = Math.max(savedMs, userContinuationMs);

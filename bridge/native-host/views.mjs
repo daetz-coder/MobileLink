@@ -10,11 +10,18 @@ export function createThreadViews({ openDesktop, queue, pins, visits, claude, an
     try {
       const snapshot = await shellSnapshot(client, archived, await defaultModel(client), queue, options);
       if (pins) for (const thread of snapshot.threads) pins.apply(thread);
-      desktopCatalogs.set(Boolean(archived), snapshot);
+      desktopCatalogs.set(Boolean(archived), { snapshot, at: new Date().toISOString() });
       return snapshot;
     } catch (error) {
       if (!claude && !antigravity && !gemini) throw error;
-      return desktopCatalogs.get(Boolean(archived)) ?? {
+      const cached = desktopCatalogs.get(Boolean(archived));
+      if (cached) return {
+        ...cached.snapshot,
+        threads: cached.snapshot.threads.map(thread => ({
+          ...thread, desktopOfflineSince: cached.at, pendingRuntimeRequest: null,
+        })),
+      };
+      return {
         schemaVersion: 1, snapshotSequence: nextSequence(), threads: [], projects: [], archivedThreads: [],
       };
     }

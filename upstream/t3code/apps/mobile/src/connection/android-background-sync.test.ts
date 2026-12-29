@@ -99,3 +99,17 @@ it("releases a disconnected thread after the recovery window without starting an
     expect(mock.release).toHaveBeenCalledOnce();
   } finally { dispose(); }
 });
+
+it("retries after a transient failure with stable shells and cancels retries on disposal", async () => {
+  vi.useFakeTimers();
+  mock.enabled = true;
+  mock.active = true;
+  mock.start.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+  const stop = installAndroidBackgroundSync();
+  try {
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(mock.start).toHaveBeenCalledTimes(2);
+  } finally { stop(); }
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(mock.start).toHaveBeenCalledTimes(2);
+});

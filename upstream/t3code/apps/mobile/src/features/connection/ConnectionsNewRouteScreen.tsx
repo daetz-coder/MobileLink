@@ -23,6 +23,15 @@ import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 
+function validateRoute(url: string, mode: RouteMode) {
+  try {
+    const target = safePairingTarget(url);
+    return mode === "relay" && !isHttpsIpAddress(target.httpBaseUrl) ? "ip" : null;
+  } catch {
+    return "address";
+  }
+}
+
 const localForward = "http://127.0.0.1:3773";
 const routeModes = {
   relay: msg("IP HTTPS"),
@@ -128,14 +137,10 @@ function PairingForm({
 
   const handleSubmit = async () => {
     const pairingUrl = buildPairingUrl(hostInput, codeInput);
-    try {
-      const target = safePairingTarget(pairingUrl);
-      if (mode === "relay" && !isHttpsIpAddress(target.httpBaseUrl)) {
-        setSubmitError(gt("Use an HTTPS IP address for this route."));
-        return;
-      }
-    } catch {
-      setSubmitError(gt("Check the address. Use HTTPS, or the local address for an SSH tunnel."));
+    const issue = validateRoute(pairingUrl, mode);
+    if (issue) {
+      setSubmitError(issue === "ip" ? gt("Use an HTTPS IP address for this route.") :
+        gt("Check the address. Use HTTPS, or the local address for an SSH tunnel."));
       return;
     }
     setOwnAttempt(true);

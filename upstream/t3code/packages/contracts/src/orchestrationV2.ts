@@ -2474,6 +2474,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   queuedMessageCount: Schema.optional(NonNegativeInt),
   waitingForMacUnlock: Schema.optional(Schema.Boolean),
   runtimeModeInherited: Schema.optional(Schema.Boolean),
+  desktopOfflineSince: Schema.optional(Schema.String),
   activeSubagentCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -4324,6 +4325,7 @@ export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThre
 
 export const OrchestrationV2SearchThreadsResult = Schema.Struct({
   ...OrchestrationSearchThreadsResult.fields,
+  failedThreads: Schema.optionalKey(NonNegativeInt),
   snapshotSequence: Schema.optionalKey(NonNegativeInt),
   threads: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
 });

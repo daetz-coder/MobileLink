@@ -11,14 +11,20 @@ import { FilePreviewLoading } from "./FilePreviewFeedback";
 type Entry = { name: string; directory: boolean };
 type Directory = { entries: Entry[]; nextOffset: number | null };
 
-export function ThreadWorkspaceFiles({ base, token, threadId, path, setPath, onOpenFile }: {
+type WorkspaceProps = {
   readonly base: string | undefined;
   readonly token: string | undefined;
   readonly threadId: ThreadId;
   readonly path: string[];
   readonly setPath: (path: string[]) => void;
   readonly onOpenFile: (path: string) => void;
-}) {
+};
+
+export function ThreadWorkspaceFiles(props: WorkspaceProps) {
+  return <WorkspaceDirectory key={JSON.stringify([props.threadId, props.path, props.base])} {...props} />;
+}
+
+function WorkspaceDirectory({ base, token, threadId, path, setPath, onOpenFile }: WorkspaceProps) {
   const gt = useGT();
   const [page, setPage] = useState(0);
   const [data, setData] = useState<Directory>();
@@ -57,9 +63,6 @@ export function ThreadWorkspaceFiles({ base, token, threadId, path, setPath, onO
   }, [attempt, base, current, page, threadId, token]);
 
   function openPath(next: string[]) {
-    setData(undefined);
-    setFailed(false);
-    setPage(0);
     setPath(next);
   }
 

@@ -1,5 +1,5 @@
 import { useEffectEvent, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { Platform, Pressable, StyleSheet } from "react-native";
+import { Pressable, StyleSheet } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
@@ -31,15 +31,10 @@ type ZoomableImagePressableProps = Omit<ComponentProps<typeof Pressable>, "child
 };
 
 /**
- * Inline chat image that pinch-zooms in place on iOS. Key it by image source so a
+ * Inline chat image that pinch-zooms in place. Key it by image source so a
  * new source starts at fit; ordinary rerenders keep the zoom and offset.
  */
-export function ZoomableImagePressable({ onPinchStart, ...props }: ZoomableImagePressableProps) {
-  if (Platform.OS !== "ios") return <Pressable {...props} />;
-  return <IosZoomableImagePressable {...props} onPinchStart={onPinchStart} />;
-}
-
-function IosZoomableImagePressable({
+export function ZoomableImagePressable({
   children,
   onTouchStart,
   onPress,

@@ -35,24 +35,20 @@ function useAccountRefresh(targets: readonly LimitTarget[], focused: boolean) {
     if (pending.current.has(key)) return;
     pending.current.add(key);
     setBusy(new Set(pending.current));
-    let failed = true;
-    try {
-      const result = await refreshAccountLimits(registry, target, manual);
-      failed = result._tag === "Failure";
-    } catch {
-      // The last successful provider snapshot stays readable while disconnected.
-    } finally {
-      const finishedAt = Date.now();
-      setResults((last) => ({
-        ...last,
-        [key]: {
-          failed, finishedAt,
-          retries: manual || !last[key] || finishedAt - last[key].finishedAt >= 60_000 ? 0 : last[key].retries + 1,
-        },
-      }));
-      pending.current.delete(key);
-      setBusy(new Set(pending.current));
-    }
+    const failed = await refreshAccountLimits(registry, target, manual).then(
+      (result) => result._tag === "Failure",
+      () => true,
+    );
+    const finishedAt = Date.now();
+    setResults((last) => ({
+      ...last,
+      [key]: {
+        failed, finishedAt,
+        retries: manual || !last[key] || finishedAt - last[key].finishedAt >= 60_000 ? 0 : last[key].retries + 1,
+      },
+    }));
+    pending.current.delete(key);
+    setBusy(new Set(pending.current));
   }, [registry]);
   useEffect(() => {
     if (!focused || !targets.length) return;

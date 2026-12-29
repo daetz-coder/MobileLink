@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
-import { useGT } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
@@ -22,6 +22,8 @@ export type ThreadResult = {
   readonly status: string;
   readonly completedAt: string | null;
   readonly summary: string;
+  readonly truncated?: boolean;
+  readonly totalFiles?: number;
   readonly files: readonly string[];
   readonly tests: ReadonlyArray<{ readonly command: string; readonly exitCode: number | null }>;
 };
@@ -33,6 +35,7 @@ export function ThreadResultPanel(props: {
   readonly onReview?: (result: ThreadResult) => void;
 }) {
   const gt = useGT();
+  const zh = useLocale().startsWith("zh");
   const connection = useSavedRemoteConnection(props.environmentId);
   const base = connection?.httpBaseUrl;
   const token = connection?.bearerToken;
@@ -89,9 +92,13 @@ export function ThreadResultPanel(props: {
         {onReview ? <Button label={gt("Review with another engine")} size="compact" tone="secondary"
           onPress={() => onReview(result)} /> : null}
       </View>
+      {result.truncated ? <AppText textRole="footnote" className="text-amber-600">
+        {zh ? "结果已截断，请在原对话中核对完整记录。" : "Partial result. Check the original chat for the full record."}
+        {result.totalFiles ? " " + result.files.length + "/" + result.totalFiles : ""}
+      </AppText> : null}
       {result.tests.length > 0 ? <AppText accessibilityRole="header">{gt("Test commands")}</AppText> : null}
       {result.tests.map(({ command, exitCode }, index) => <AppText key={index} textRole="footnote">
-        {command} · {exitCode === null ? gt("No recorded exit code") : exitCode === 0 ? gt("Passed") : gt("Exit code {code}", { code: exitCode })}
+        {command} · {exitCode === null ? gt("No recorded exit code") : gt("Exit code {code}", { code: exitCode })}
       </AppText>)}
       {result.files.length > 0 ? <View className="items-start">
         <Button label={gt("Changed files")} icon={showFiles ? "chevron.up" : "chevron.down"} size="compact"

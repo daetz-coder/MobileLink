@@ -682,7 +682,7 @@ export function createRpcSocket(host) {
                 refreshCatalogWatchers?.();
                 for (const notify of detailWatchers.get(command.threadId) ?? []) notify();
               } else {
-                await dispatch(client, queue, await withCodexModelSettings(client, command), attachments);
+                await dispatch(client, queue, await withCodexModelSettings(client, command), attachments, host.turnReceipts);
                 if (command.type === "thread.delete") {
                   pins?.change(command.threadId, null);
                   visits?.clear(command.threadId);

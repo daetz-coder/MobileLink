@@ -17,7 +17,6 @@ import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { useSavedRemoteConnection } from "../../state/use-remote-environment-registry";
 import { uuidv4 } from "../../lib/uuid";
 import { scopedProjectKey } from "../../lib/scopedEntities";
-import * as Dialog from "../../components/ui/Dialog";
 
 type ChatEngine = "codex" | "claude" | "antigravity" | "gemini";
 type DesktopChat = { id: string; title: string };
@@ -220,6 +219,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   const [text, setText] = useState(review?.text ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState<{ environmentId: string; threadId: string }>();
   const operation = useRef({ signature: "", id: "", pending: false });
   const selected = projects.find((p) => scopedProjectKey(p.environmentId, p.id) === projectKey);
   const connection = useSavedRemoteConnection(selected?.environmentId ?? null);
@@ -287,7 +287,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
     setEffort(undefined);
   }
   async function submit() {
-    if (!selected || !connection?.bearerToken || (!text.trim() && !desktopId) || operation.current.pending) return;
+    if (unconfirmed || !selected || !connection?.bearerToken || (!text.trim() && !desktopId) || operation.current.pending) return;
     if ((pickedModel && !model) || (pickedEffort && !effort) || (pickedMode && !runtimeMode) || activeEngine !== engine) {
       setError(gt("Model unavailable"));
       return;
@@ -312,13 +312,18 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
       desktopId,
     ).then(
       (result) => {
+        if (result.warning) {
+          setUnconfirmed({ environmentId: selected.environmentId, threadId: result.threadId });
+          setError((zh ? "首条消息未确认，请复制原文并打开会话核对。" :
+            "First message unconfirmed. Copy your text and check the chat before resending.") + " " + result.warning);
+          return;
+        }
         navigation.dispatch(
           StackActions.replace("Thread", {
             environmentId: selected.environmentId,
             threadId: result.threadId,
           }),
         );
-        if (result.warning) Dialog.alert(gt("Check the first message"), result.warning);
       },
       (cause: unknown) => setError(
         cause instanceof Error && cause.message ? cause.message : gt("Could not create the chat. Try again."),
@@ -339,7 +344,7 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
   const defaultEffortLabel = defaultEffort
     ? `${defaultLabel} · ${defaultEffort.label}`
     : defaultLabel;
-  const canSend = Boolean(selected && connection?.bearerToken && (text.trim() || desktopId) && !busy);
+  const canSend = Boolean(!unconfirmed && selected && connection?.bearerToken && (text.trim() || desktopId) && !busy);
 
   function openPicker(field: Picker) {
     Keyboard.dismiss();
@@ -555,6 +560,12 @@ export function NewTaskRouteScreen({ folderProjectKey, review }: {
               </View>
             </View>
           </>
+        )}
+        {unconfirmed && (
+          <Pressable accessibilityRole="button" className="p-4" onPress={() =>
+            navigation.dispatch(StackActions.push("Thread", unconfirmed))}>
+            <AppText className="text-primary">{zh ? "打开已创建的会话核对" : "Check the created chat"}</AppText>
+          </Pressable>
         )}
         {!!error && (
           <AppText accessibilityRole="alert" className="px-4 text-destructive">

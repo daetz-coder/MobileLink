@@ -121,8 +121,9 @@ export function useThreadSearch(
   readonly isPending: boolean;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
+  readonly warning?: "partial" | "length";
 } {
-  // A pasted wall of text searches by its start rather than failing the request.
+  // Preserve the protocol bound and tell users when a pasted query exceeds it.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
   const debouncedQuery = useDebouncedValue(normalizedQuery, THREAD_SEARCH_DEBOUNCE_MS);
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(environmentIds)));
@@ -237,6 +238,9 @@ export function useThreadSearch(
     query: localMatches.length ? normalizedQuery : visible.query,
     isPending,
     failed: failed && !localMatches.length,
+    ...(query.trim().length > THREAD_SEARCH_QUERY_MAX_LENGTH
+      ? { warning: "length" as const }
+      : result.partial || (failed && localMatches.length) ? { warning: "partial" as const } : {}),
   };
 }
 

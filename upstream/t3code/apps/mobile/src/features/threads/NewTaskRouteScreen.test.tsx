@@ -10,7 +10,7 @@ const harness = vi.hoisted(() => ({
 }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => harness,
-  StackActions: { replace: (name: string, params: unknown) => ({ name, params }) },
+  StackActions: { push: (name: string, params: unknown) => ({ name, params }), replace: (name: string, params: unknown) => ({ name, params }) },
 }));
 vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({
@@ -106,6 +106,7 @@ vi.mock("../../components/ui/AppText", () => ({
   ),
 }));
 it.each([
+  { engine: "codex", folderProjectKey: "other-mac:p", environmentId: "other-mac", warning: true },
   { engine: "codex", folderProjectKey: undefined, environmentId: "e" },
   { engine: "antigravity", folderProjectKey: undefined, environmentId: "e" },
   { engine: "claude", folderProjectKey: "other-mac:p", environmentId: "other-mac" },
@@ -117,14 +118,14 @@ it.each([
   },
 ])(
   "creates a $engine chat on $environmentId",
-  async ({ engine, folderProjectKey, environmentId, chooseModel }) => {
+  async ({ engine, folderProjectKey, environmentId, chooseModel, warning }) => {
     harness.claudeAvailable = engine === "claude";
     harness.hasModels = chooseModel === true;
     harness.dispatch.mockClear();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const fetcher = vi
       .fn()
-      .mockResolvedValue({ ok: true, json: async () => ({ threadId: "desktop-id" }) });
+      .mockResolvedValue({ ok: true, json: async () => ({ threadId: "desktop-id", warning: warning ? "Lost reply" : undefined }) });
     vi.stubGlobal("fetch", fetcher);
     const el = document.createElement("div"),
       root = createRoot(el);
@@ -175,6 +176,15 @@ it.each([
         ...(engine === "antigravity" ? { runtimeMode: "approval-required" } : {}),
         ...(chooseModel ? { model: "other-codex", effort: "high", runtimeMode: "approval-required" } : {}),
       });
+      if (warning) {
+        expect(harness.dispatch).not.toHaveBeenCalled();
+        expect(el.textContent).toContain("Lost reply");
+        expect(input.value).toBe("hello");
+        await click("Send");
+        expect(fetcher).toHaveBeenCalledOnce();
+        const open = [...el.querySelectorAll("button")].find((button) => button.textContent === "Check the created chat");
+        await act(async () => open!.click());
+      }
       expect(harness.dispatch).toHaveBeenCalledWith({
         name: "Thread",
         params: { environmentId, threadId: "desktop-id" },

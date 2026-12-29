@@ -1,3 +1,4 @@
+import { createTurnReceipts } from "./turn-receipts.mjs";
 import manifest from "../package.json" with { type: "json" };
 import { createHash } from "node:crypto";
 import { compress } from "hono/compress";
@@ -116,6 +117,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
   if (state) {
     const taskPush = installTaskPush(app, {
       state, environmentId: environment.environmentId, readCatalog: catalogs.readCatalog,
+      pendingRequests: () => [...requestSources.keys()].flatMap(source => source.summaries()),
       watchRequests(enabled) {
         if (!enabled) {
           const prev = pushDesktop;
@@ -154,7 +156,7 @@ export function installNativeHost(app, { key, matches, nativeToken, queue, claud
     pageForItem: views.pageForItem,
     shell: views.shell, detail: views.detail, withDesktop: views.withDesktop, compactSnapshot: views.compactSnapshot,
     ...createDetailFingerprints({ compactSnapshot: views.compactSnapshot, state }),
-    threadSearch, dispatch,
+    threadSearch, dispatch, turnReceipts: createTurnReceipts(state),
   };
   installThreadRoutes(app, host);
   const rpc = createRpcSocket(host);

@@ -56,6 +56,7 @@ export interface ThreadSearchResultsState {
    * Every environment asked failed to answer, so an empty result says nothing about matches. One
    * environment failing beside another that answered still counts as an answer.
    */
+  readonly partial?: boolean;
   readonly failed: boolean;
   /** Rows of matching older settled threads, which shells that omit them do not hold. */
   readonly rows: ReadonlyArray<{
@@ -138,6 +139,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       let isLoading = false;
       let asked = 0;
       let failures = 0;
+      let partial = false;
 
       for (const environmentId of environmentIds) {
         const before = options.olderSettledBefore
@@ -163,6 +165,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         if (AsyncResult.isFailure(result)) failures += 1;
         const value = AsyncResult.getOrElse(result, () => null);
         if (value !== null) {
+          partial ||= (value.failedThreads ?? 0) > 0;
           matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
           if (value.threads !== undefined && value.threads.length > 0) {
             rows.push({
@@ -176,6 +179,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       return {
         matches,
         isLoading,
+        ...(partial || (failures > 0 && failures < asked) ? { partial: true } : {}),
         failed: asked > 0 && failures === asked,
         rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
       };

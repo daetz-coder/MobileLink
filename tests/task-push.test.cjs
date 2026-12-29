@@ -133,3 +133,43 @@ it('stops watching desktop requests immediately when the last push device is rem
     await rm(state, { recursive: true, force: true })
   }
 })
+
+it("routes child approvals to their parent once and stops after device removal", async t => {
+  const { Hono } = await import("hono");
+  const { installTaskPush } = await import("../bridge/task-push.mjs");
+  const state = await mkdtemp(join(tmpdir(), "mobilelink-approval-"));
+  const app = new Hono();
+  const sent = [];
+  const threads = [];
+  const push = installTaskPush(app, {
+    state, environmentId: "demo", accessToken: "fixture", watchRequests() {},
+    pendingRequests: () => [{ threadId: "hidden", request: { id: "hidden-id", kind: "user_input", createdAt: new Date().toISOString() } }],
+    readCatalog: async () => ({threads}),
+    fetchPush: async (_, {body}) => {
+      const batch = JSON.parse(body);
+      sent.push(...batch);
+      return Response.json({data: batch.map(() => ({status:"ok"}))});
+    },
+  });
+  t.after(async () => { push.close(); await rm(state, {recursive:true,force:true}); });
+  const register = remove => app.request("/api/mobilecodex/task-push", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({token:"ExpoPushToken[valid_test_token]",remove}),
+  });
+  await register(false);
+  const pendingRuntimeRequest = {kind:"command",id:"a",createdAt:new Date().toISOString()};
+  threads.push({id:"parent"}, {id:"child",lineage:{relationshipToParent:"subagent",parentThreadId:"parent"}, pendingRuntimeRequest});
+  await push.tick();
+  assert.deepEqual(sent.map(row => row.data.threadId), ["parent"]);
+  threads[0].pendingRuntimeRequest = pendingRuntimeRequest;
+  await push.tick();
+  assert.equal(sent.length,1);
+  threads[0].pendingBackgroundTasks = [{ kind: "subagent", childThreadId: "hidden" }];
+  await push.tick();
+  assert.equal(sent[1].data.threadId, "parent");
+  assert.equal(sent[1].data.mobilelinkTaskKind, "input");
+  await register(true);
+  threads[0].pendingRuntimeRequest = {...pendingRuntimeRequest,id:"b"};
+  await push.tick();
+  assert.equal(sent.length,2);
+});

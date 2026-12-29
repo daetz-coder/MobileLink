@@ -1,3 +1,4 @@
+import { CatalogWarning } from "../threads/CatalogWarning";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
@@ -641,6 +642,7 @@ export function CommandPalette(props: {
                 }
                 recycleItems
                 contentContainerStyle={{ paddingBottom: 8 }}
+                ListHeaderComponent={search.warning ? <CatalogWarning warning={search.warning} /> : null}
                 ListEmptyComponent={
                   <Text className="p-5 text-center text-foreground-muted">
                     {search.isPending
