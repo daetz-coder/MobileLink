@@ -4,7 +4,6 @@ import {
   BUILT_IN_THEMES,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
-  T3_CODE_DARK_THEME_COLORS,
   MOBILE_THEME_IDS,
   getThemeColorsForAppearance,
 } from "@t3tools/shared/themePalettes";
@@ -19,6 +18,7 @@ import {
   createMobileThemeVariables,
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
+  getMobileThemeColors,
   getMobileThemeVariables,
   resolveMobileThemeIds,
   themeColorWithAlpha,
@@ -67,13 +67,13 @@ describe("mobile themes", () => {
     );
   });
 
-  it.each(MOBILE_THEME_IDS)("uses the web color roles for %s in both appearances", (themeId) => {
+  it.each(MOBILE_THEME_IDS)("maps the palette roles for %s in both appearances", (themeId) => {
     for (const appearance of ["light", "dark"] as const) {
       const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId);
       const colors = theme
         ? getThemeColorsForAppearance(theme, appearance)!
         : appearance === "dark"
-          ? T3_CODE_DARK_THEME_COLORS
+          ? getMobileThemeColors(DEFAULT_MOBILE_THEME_ID, "dark")
           : T3_CODE_LIGHT_THEME_COLORS;
       const variables =
         themeId === DEFAULT_MOBILE_THEME_ID
@@ -222,6 +222,21 @@ describe("mobile themes", () => {
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
+  });
+
+  it.each(["android", "ios"])("keeps the dark conversation layers distinct on %s", (platform) => {
+    const v = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "dark", platform);
+    const canvas = v["--color-thread-canvas"];
+    const composer = flattenThemeColor(v["--color-composer-surface"], canvas);
+    const group = v["--color-grouped-card"];
+    const chevron = flattenThemeColor(v["--color-chevron"], group);
+    expect(contrastRatio(composer, canvas)).toBeGreaterThanOrEqual(1.25);
+    expect(contrastRatio(v["--color-user-bubble"], canvas)).toBeGreaterThanOrEqual(1.4);
+    expect(contrastRatio(v["--color-md-code-bg"], canvas)).toBeGreaterThanOrEqual(1.15);
+    expect(contrastRatio(chevron, group)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(v["--color-placeholder"], composer)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(v["--color-foreground-muted"], canvas)).toBeGreaterThanOrEqual(6);
+    expect(contrastRatio(v["--color-primary"], canvas)).toBeGreaterThanOrEqual(6);
   });
 
   it("migrates one theme choice to both appearances and preserves independent choices", () => {

@@ -2,6 +2,7 @@ package expo.modules.t3nativecontrols
 
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -12,6 +13,7 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.graphics.Paint
+import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -30,10 +32,37 @@ object MobileLinkLaunchOverlay {
 
   private const val PROGRESS_TAG = "mobilelink-launch-progress"
 
+  fun setThemeMode(context: Context, mode: String) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val nightMode = when (mode) {
+        "dark" -> UiModeManager.MODE_NIGHT_YES
+        "light" -> UiModeManager.MODE_NIGHT_NO
+        else -> UiModeManager.MODE_NIGHT_AUTO
+      }
+      context.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(nightMode)
+    } else {
+      context.getSharedPreferences(TAG, Context.MODE_PRIVATE).edit().putString("mode", mode).apply()
+    }
+  }
+
+  private fun launchContext(activity: Activity): Context {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return activity
+    val mode = activity.getSharedPreferences(TAG, Context.MODE_PRIVATE).getString("mode", null)
+    val night = when (mode) {
+      "dark" -> Configuration.UI_MODE_NIGHT_YES
+      "light" -> Configuration.UI_MODE_NIGHT_NO
+      else -> return activity
+    }
+    val config = Configuration(activity.resources.configuration)
+    config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+    return activity.createConfigurationContext(config)
+  }
+
   fun show(activity: Activity, @DrawableRes logo: Int, @ColorRes background: Int) {
     val window = activity.window
     val decor = window.decorView as ViewGroup
-    val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+    val launch = launchContext(activity)
+    val dark = launch.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
       Configuration.UI_MODE_NIGHT_YES
     WindowCompat.getInsetsController(window, decor).apply {
       isAppearanceLightStatusBars = !dark
@@ -41,14 +70,14 @@ object MobileLinkLaunchOverlay {
     }
     val overlay = FrameLayout(activity).apply {
       tag = TAG
-      setBackgroundResource(background)
+      setBackgroundColor(launch.getColor(background))
       isClickable = true
       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
     val logoSize = activity.dp(288)
     overlay.addView(
       ImageView(activity).apply {
-        setImageResource(logo)
+        setImageDrawable(launch.getDrawable(logo))
         scaleType = ImageView.ScaleType.FIT_CENTER
       },
       FrameLayout.LayoutParams(logoSize, logoSize, Gravity.CENTER),
@@ -70,7 +99,7 @@ object MobileLinkLaunchOverlay {
       gravity = Gravity.CENTER
       includeFontPadding = false
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-      setTextColor(if (dark) 0xffaaaaaa.toInt() else 0xff626262.toInt())
+      setTextColor(if (dark) 0xffa5adba.toInt() else 0xff626262.toInt())
       translationY = activity.dp(110).toFloat()
     }
     overlay.addView(caption, FrameLayout.LayoutParams(
@@ -111,8 +140,8 @@ object MobileLinkLaunchOverlay {
   private fun Context.dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
   private class LaunchProgress(context: Context, dark: Boolean, private val caption: TextView) : View(context) {
-    private val track = if (dark) 0xff343434.toInt() else 0xffe2e2e2.toInt()
-    private val accent = if (dark) 0xffcccccc.toInt() else 0xff575757.toInt()
+    private val track = if (dark) 0xff343a44.toInt() else 0xffe2e2e2.toInt()
+    private val accent = if (dark) 0xff91b7f7.toInt() else 0xff575757.toInt()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var position = 0.5f
     private val motionEnabled = Settings.Global.getFloat(

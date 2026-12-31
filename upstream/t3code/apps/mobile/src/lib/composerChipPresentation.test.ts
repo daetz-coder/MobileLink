@@ -129,7 +129,11 @@ describe("contextChipAccent", () => {
 
   it("keeps an accent that already reads everywhere", () => {
     const theme = getMobileThemeVariables("t3-code", "dark");
-    expect(contextChipAccent("#009f6e", theme, theme["--color-md-body"])).toBe("#009f6e");
+    const accent = "#81d4b1";
+    for (const { surface } of chipSurfaces(theme)) {
+      expect(contrastRatio(accent, surface)).toBeGreaterThanOrEqual(5);
+    }
+    expect(contextChipAccent(accent, theme, theme["--color-md-body"])).toBe(accent);
   });
 });
 

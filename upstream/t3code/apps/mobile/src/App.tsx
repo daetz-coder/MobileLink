@@ -234,18 +234,24 @@ const SPLASH_WAIT_MS = 500;
 const nativeLaunchOverlay =
   Platform.OS === "android"
     ? requireOptionalNativeModule<{
+        setLaunchThemeMode?: (mode: string) => Promise<void>;
         showLaunchWorkspaceLoading?: () => Promise<void>;
         hideLaunchOverlay?: (animated: boolean) => Promise<void>;
       }>("T3NativeControls")
     : null;
 
 function SplashScreenCoordinator({ navigationReady }: { readonly navigationReady: boolean }) {
-  const { isReady } = useAppearancePreferences();
+  const { isReady, themeMode } = useAppearancePreferences();
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
   const reduceMotion = useReducedMotion();
   const [waitEnded, setWaitEnded] = useState(false);
   const hidden = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native splash appears before React can load the saved theme
+  useEffect(() => {
+    if (isReady) void nativeLaunchOverlay?.setLaunchThemeMode?.(themeMode).catch(() => {});
+  }, [isReady, themeMode]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the limit on how long the native splash screen waits for cached shells and their rows
   useEffect(() => {

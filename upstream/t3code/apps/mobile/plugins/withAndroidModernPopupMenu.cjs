@@ -53,9 +53,10 @@ const SUBMENU_ARROW_DRAWABLE = `<?xml version="1.0" encoding="utf-8"?>
 </vector>
 `;
 
+const { dark } = require("../generated-uniwind-default-theme-variables.json");
 const COLORS = {
   light: { background: "#F7F7F7", itemText: "#262626" },
-  night: { background: "#161616", itemText: "#F5F5F5" },
+  night: { background: dark["--color-card-alt"], itemText: dark["--color-foreground"] },
 };
 
 function assignStyleItem(style, name, value) {

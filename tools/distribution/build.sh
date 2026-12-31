@@ -46,7 +46,7 @@ prebuild_fingerprint=$(python3 - "$mobile" "$root/upstream/t3code/pnpm-lock.yaml
 import hashlib, os, sys
 mobile, lockfile = sys.argv[1:]
 h = hashlib.sha256()
-for rel in ("app.config.ts", "package.json", "eas.json"):
+for rel in ("app.config.ts", "package.json", "eas.json", "generated-uniwind-default-theme-variables.json"):
     p = os.path.join(mobile, rel)
     if os.path.isfile(p):
         h.update(rel.encode())
@@ -56,7 +56,7 @@ if os.path.isfile(lockfile):
     h.update(b"pnpm-lock.yaml")
     with open(lockfile, "rb") as f:
         h.update(f.read())
-for folder in ("assets", "modules"):
+for folder in ("assets", "modules", "plugins"):
     base = os.path.join(mobile, folder)
     if not os.path.isdir(base):
         continue

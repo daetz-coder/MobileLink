@@ -26,6 +26,10 @@ class T3NativeControlsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
+    AsyncFunction("setLaunchThemeMode") { mode: String ->
+      appContext.reactContext?.let { MobileLinkLaunchOverlay.setThemeMode(it, mode) }
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("showLaunchWorkspaceLoading") {
       appContext.currentActivity?.let(MobileLinkLaunchOverlay::showWorkspaceLoading)
     }.runOnQueue(Queues.MAIN)

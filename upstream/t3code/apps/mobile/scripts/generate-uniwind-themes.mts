@@ -184,6 +184,11 @@ export const renderUniwindThemesCSS = () => {
       renderVariant(appearance, {
         ...getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance),
         ...adaptiveVariablesFor(appearance),
+        // Repeated status labels should stay quieter than conversation titles.
+        ...(appearance === "dark" && {
+          "--color-adaptive-emerald-700-300": "#81bfaa",
+          "--color-adaptive-sky-600-400": "#91b7f7",
+        }),
       }),
     ),
     ...BUILT_IN_THEME_IDS.flatMap((themeId) =>

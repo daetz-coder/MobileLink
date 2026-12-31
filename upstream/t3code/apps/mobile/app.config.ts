@@ -1,5 +1,6 @@
 import type { ExpoConfig } from "expo/config";
 
+import themeVariables from "./generated-uniwind-default-theme-variables.json";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 type AppVariant = "development" | "preview" | "production";
@@ -26,7 +27,7 @@ const iconBackground = "#FFFFFF";
 const splashIcon = "./assets/mobilelink/splash.png";
 const notificationColor = "#FA3302";
 const splashBackground = "#FCFCFC";
-const splashBackgroundDark = "#0A0A0A";
+const splashBackgroundDark = themeVariables.dark["--color-screen"];
 
 if (
   isIosPersonalTeamBuild &&

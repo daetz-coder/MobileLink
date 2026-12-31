@@ -448,12 +448,67 @@ export function createMobileThemeVariables(
   };
 }
 
+// Keep native controls, Markdown, and the generated Uniwind styles on the same palette.
+const MOBILE_DARK_COLORS: ThemeColors = {
+  ...T3_CODE_DARK_THEME_COLORS,
+  canvas: "#141619",
+  chrome: "#1c1f24",
+  toolbar: "#1c1f24",
+  toolbarForeground: "#e6e9ef",
+  toolbarBorder: "#383d46",
+  toolbarControl: "#252930",
+  toolbarControlForeground: "#e6e9ef",
+  toolbarControlHover: "#1c1f24",
+  surface: "#20242a",
+  surfaceRaised: "#30353d",
+  surfaceOverlay: "#292e36",
+  text: "#e6e9ef",
+  textMuted: "#b5bdca",
+  mutedForeground: "#a5adba",
+  secondaryLabel: "#99a2b1",
+  iconMuted: "#a5adba",
+  placeholder: "#a5adba",
+  border: "#3b414b",
+  input: "#515a68",
+  secondary: "#343a44",
+  secondaryForeground: "#e6e9ef",
+  muted: "#22262d",
+  focus: "#91b7f7",
+  accent: "#91b7f7",
+  accentForeground: "#10233f",
+  accentSurface: "#29394f",
+  accentSurfaceForeground: "#c9ddff",
+  messageSurface: "#304362",
+  messageForeground: "#eaf1ff",
+  messageAction: "#91b7f7",
+  messageActionForeground: "#10233f",
+  messageActionHover: "#afccff",
+  codeBackground: "#242931",
+  codeForeground: "#dce6f6",
+  sidebar: "#1c1f24",
+  sidebarForeground: "#e6e9ef",
+  sidebarMutedForeground: "#a5adba",
+  sidebarControlSurface: "#292e36",
+  sidebarRowHover: "#242931",
+  sidebarRowActive: "#2b3038",
+  sidebarRowSelected: "#2b3038",
+  sidebarBorder: "#383d46",
+  terminalBackground: "#141619",
+  terminalForeground: "#e6e9ef",
+  errorSurface: "#40242a",
+  errorForeground: "#ff989e",
+  warningSurface: "#392e1e",
+  warningForeground: "#efc17f",
+  updateSurface: "#25354c",
+  updateForeground: "#a6c8ff",
+};
+
 export function getMobileThemeColors(
   themeId: SharedMobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemeColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID) {
-    return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
+    return appearance === "dark" ? MOBILE_DARK_COLORS : T3_CODE_LIGHT_THEME_COLORS;
   }
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
@@ -499,6 +554,9 @@ export function getMobileThemeVariables(
         : undefined,
   );
 
+  if (themeId === DEFAULT_MOBILE_THEME_ID && appearance === "dark") {
+    baseVariables["--color-chevron"] = themeColorWithAlpha(colors.iconMuted, 0.76);
+  }
   return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
 }
 
@@ -506,8 +564,14 @@ export function getMobileThemePreviewColors(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemePreviewColors {
-  if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
-    return STANDARD_THEME_PREVIEW_COLORS[appearance];
+  if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you") {
+    if (appearance === "light") return STANDARD_THEME_PREVIEW_COLORS.light;
+    return {
+      canvas: MOBILE_DARK_COLORS.canvas,
+      accent: MOBILE_DARK_COLORS.sidebarRowActive,
+      messageAction: MOBILE_DARK_COLORS.messageAction,
+    };
+  }
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
   const colors = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
   return {
